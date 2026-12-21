@@ -1,0 +1,334 @@
+import Charts
+import SwiftUI
+
+enum StatsDashboardMode {
+    case global
+    case singleRepo(SavedRepository)
+}
+
+struct StatsDashboardView: View {
+    let mode: StatsDashboardMode
+    var externalStats: StatsSnapshot? = nil
+    var externalLoading: Bool = false
+    var onRefresh: (() async -> Void)? = nil
+
+    @Environment(AppStore.self) private var store
+    @Environment(\.colorScheme) private var scheme
+    @State private var selectedDay: DailyContribution?
+
+    private var stats: StatsSnapshot? {
+        switch mode {
+        case .global: return store.globalStats
+        case .singleRepo: return externalStats
+        }
+    }
+
+    private var isLoading: Bool {
+        switch mode {
+        case .global: return store.isLoadingGlobalStats
+        case .singleRepo: return externalLoading
+        }
+    }
+
+    private var accentIndex: Int {
+        switch mode {
+        case .global: return 3
+        case let .singleRepo(repo): return repo.accentIndex
+        }
+    }
+
+    private var titleText: String {
+        switch mode {
+        case .global: return "全局提交统计"
+        case let .singleRepo(repo): return "\(repo.name) 仓库洞察"
+        }
+    }
+
+    private var subtitleText: String {
+        switch mode {
+        case .global: return "汇总全部本地仓库近一年的提交活动、连续天数与项目投入分布"
+        case .singleRepo: return "分析本仓库近一年的提交热力图、周频次趋势、贡献者与热点文件"
+        }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                GradientHeroBanner(accentIndex: accentIndex) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(titleText)
+                                .font(.system(size: 24, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white)
+                            Text(subtitleText)
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.84))
+                        }
+                        Spacer()
+                        Button {
+                            Task {
+                                if let onRefresh {
+                                    await onRefresh()
+                                } else {
+                                    await store.loadGlobalStats(force: true)
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                Text(isLoading ? "统计中..." : "刷新数据")
+                                    .font(.system(size: 12, weight: .semibold))
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(Color.white.opacity(0.2), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isLoading)
+                    }
+                } content: {
+                    HStack(spacing: 12) {
+                        HeroKPITile(
+                            title: "近一年总提交",
+                            value: "\(stats?.totalCommits ?? 0)",
+                            subtitle: "活跃 \(stats?.activeDays ?? 0) 天"
+                        )
+                        HeroKPITile(
+                            title: "当前连续提交",
+                            value: "\(stats?.currentStreak ?? 0)",
+                            subtitle: "天"
+                        )
+                        HeroKPITile(
+                            title: "最长连续提交",
+                            value: "\(stats?.longestStreak ?? 0)",
+                            subtitle: "天"
+                        )
+                        HeroKPITile(
+                            title: "近 7 天 / 今日",
+                            value: "\(stats?.weekCommits ?? 0)",
+                            subtitle: "今日 +\(stats?.todayCommits ?? 0)"
+                        )
+                    }
+                }
+
+                // Full-width Heatmap Card
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Label("年度提交热力图（52 周）", systemImage: "square.grid.3x3.fill")
+                            .font(.system(size: 14.5, weight: .semibold))
+                        Spacer()
+                        if isLoading {
+                            ProgressView().controlSize(.small)
+                        }
+                    }
+
+                    if let stats, !stats.weeks.isEmpty {
+                        ContributionHeatmapView(weeks: stats.weeks, compact: false) { day in
+                            selectedDay = day
+                        }
+                    } else if !isLoading {
+                        Text("暂无提交记录可展示")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, minHeight: 110)
+                    } else {
+                        ProgressView("正在分析 Git 提交日志...")
+                            .frame(maxWidth: .infinity, minHeight: 110)
+                    }
+
+                    if let day = selectedDay {
+                        Divider().padding(.vertical, 4)
+                        HStack(alignment: .center, spacing: 12) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(DateDisplay.fullDateString(from: day.date))
+                                    .font(.system(size: 12.5, weight: .bold))
+                                Text(day.count == 0 ? "当天没有提交记录" : "共 \(day.count) 次提交")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if !day.repoBreakdown.isEmpty {
+                                HStack(spacing: 6) {
+                                    ForEach(day.repoBreakdown.sorted(by: { $0.value > $1.value }), id: \.key) { name, count in
+                                        StatusBadgePill(text: "\(name) · \(count)", tint: GitXTheme.accentColor(for: SavedRepository.stableAccentIndex(for: name)))
+                                    }
+                                }
+                            }
+                        }
+                        .padding(10)
+                        .background(GitXTheme.subtleFill(scheme: scheme), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                }
+                .glassCard(cornerRadius: 20, padding: 18)
+
+                if let stats {
+                    HStack(alignment: .top, spacing: 16) {
+                        // Weekly Trend Chart (Swift Charts)
+                        VStack(alignment: .leading, spacing: 12) {
+                            Label("近 12 周提交趋势", systemImage: "chart.bar.fill")
+                                .font(.system(size: 14, weight: .semibold))
+                            Chart(stats.weeklyTrend) { point in
+                                BarMark(
+                                    x: .value("周", point.label),
+                                    y: .value("提交数", point.count)
+                                )
+                                .foregroundStyle(GitXTheme.accentGradient(for: accentIndex))
+                                .cornerRadius(6)
+                            }
+                            .chartYAxis {
+                                AxisMarks(position: .leading)
+                            }
+                            .frame(height: 210)
+                        }
+                        .glassCard(cornerRadius: 20, padding: 18)
+                        .frame(maxWidth: .infinity)
+
+                        // Right Card: Global Repo Distribution OR Single Repo Authors
+                        switch mode {
+                        case .global:
+                            VStack(alignment: .leading, spacing: 12) {
+                                Label("项目提交占比排行", systemImage: "square.stack.3d.up.fill")
+                                    .font(.system(size: 14, weight: .semibold))
+                                if stats.repoActivity.isEmpty {
+                                    Text("暂无活跃仓库数据")
+                                        .font(.system(size: 12.5))
+                                        .foregroundStyle(.secondary)
+                                        .frame(maxWidth: .infinity, minHeight: 160)
+                                } else {
+                                    VStack(spacing: 10) {
+                                        ForEach(stats.repoActivity.prefix(8)) { item in
+                                            HStack(spacing: 10) {
+                                                RepoAvatarBadge(name: item.name, accentIndex: item.accentIndex, size: 22, cornerRadius: 6)
+                                                VStack(alignment: .leading, spacing: 3) {
+                                                    HStack {
+                                                        Text(item.name)
+                                                            .font(.system(size: 12, weight: .semibold))
+                                                            .lineLimit(1)
+                                                        Spacer()
+                                                        Text("\(item.commitCount) 次 (\(Int(item.share * 100))%)")
+                                                            .font(.system(size: 11, weight: .medium, design: .rounded))
+                                                            .foregroundStyle(.secondary)
+                                                    }
+                                                    GeometryReader { geo in
+                                                        ZStack(alignment: .leading) {
+                                                            Capsule()
+                                                                .fill(GitXTheme.subtleFill(scheme: scheme))
+                                                            Capsule()
+                                                                .fill(GitXTheme.accentGradient(for: item.accentIndex))
+                                                                .frame(width: max(4, geo.size.width * item.share))
+                                                        }
+                                                    }
+                                                    .frame(height: 6)
+                                                }
+                                            }
+                                            .contentShape(Rectangle())
+                                            .onTapGesture {
+                                                store.selectedDestination = .repository(item.id)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            .glassCard(cornerRadius: 20, padding: 18)
+                            .frame(maxWidth: .infinity)
+
+                        case .singleRepo:
+                            VStack(alignment: .leading, spacing: 12) {
+                                Label("贡献者分布", systemImage: "person.2.fill")
+                                    .font(.system(size: 14, weight: .semibold))
+                                if stats.authors.isEmpty {
+                                    Text("暂无贡献者数据")
+                                        .font(.system(size: 12.5))
+                                        .foregroundStyle(.secondary)
+                                        .frame(maxWidth: .infinity, minHeight: 160)
+                                } else {
+                                    VStack(spacing: 10) {
+                                        ForEach(stats.authors) { author in
+                                            VStack(alignment: .leading, spacing: 3) {
+                                                HStack {
+                                                    Text(author.name)
+                                                        .font(.system(size: 12, weight: .semibold))
+                                                        .lineLimit(1)
+                                                    Spacer()
+                                                    Text("\(author.commitCount) 次 (\(Int(author.share * 100))%)")
+                                                        .font(.system(size: 11, design: .rounded))
+                                                        .foregroundStyle(.secondary)
+                                                }
+                                                GeometryReader { geo in
+                                                    ZStack(alignment: .leading) {
+                                                        Capsule().fill(GitXTheme.subtleFill(scheme: scheme))
+                                                        Capsule()
+                                                            .fill(GitXTheme.accentGradient(for: accentIndex))
+                                                            .frame(width: max(4, geo.size.width * author.share))
+                                                    }
+                                                }
+                                                .frame(height: 6)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            .glassCard(cornerRadius: 20, padding: 18)
+                            .frame(maxWidth: .infinity)
+                        }
+                    }
+
+                    // Hot files card for single-repo view
+                    if case .singleRepo = mode, !stats.hotFiles.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Label("高频修改文件（热点排行）", systemImage: "flame")
+                                .font(.system(size: 14, weight: .semibold))
+                            let maxCount = max(1, stats.hotFiles.first?.changeCount ?? 1)
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 280), spacing: 10)], spacing: 8) {
+                                ForEach(stats.hotFiles) { file in
+                                    HStack(spacing: 8) {
+                                        Text(file.path)
+                                            .font(.system(size: 11.5, design: .monospaced))
+                                            .lineLimit(1)
+                                            .truncationMode(.middle)
+                                        Spacer()
+                                        Text("\(file.changeCount)")
+                                            .font(.system(size: 11, weight: .bold, design: .rounded))
+                                            .foregroundStyle(GitXTheme.accentColor(for: accentIndex))
+                                            .padding(.horizontal, 7)
+                                            .padding(.vertical, 2)
+                                            .background(GitXTheme.accentColor(for: accentIndex).opacity(0.14), in: Capsule())
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 7)
+                                    .background {
+                                        GeometryReader { geo in
+                                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                                .fill(GitXTheme.subtleFill(scheme: scheme))
+                                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                                .fill(GitXTheme.accentColor(for: accentIndex).opacity(0.08))
+                                                .frame(width: geo.size.width * CGFloat(file.changeCount) / CGFloat(maxCount))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        .glassCard(cornerRadius: 20, padding: 18)
+                    }
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 18)
+            .padding(.bottom, modeBottomPadding)
+        }
+        .task {
+            if case .global = mode, store.globalStats == nil {
+                await store.loadGlobalStats()
+            }
+        }
+    }
+
+    private var modeBottomPadding: CGFloat {
+        switch mode {
+        case .global: return 92
+        case .singleRepo: return 28
+        }
+    }
+}
