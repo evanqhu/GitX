@@ -50,6 +50,22 @@ struct GitXApp: App {
 
                 Divider()
 
+                Button("切换侧边栏") {
+                    withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+                        store.isSidebarVisible.toggle()
+                    }
+                }
+                .keyboardShortcut("\\", modifiers: .command)
+
+                Button("切换深色 / 浅色模式") {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        store.toggleDarkMode()
+                    }
+                }
+                .keyboardShortcut("d", modifiers: [.command, .shift])
+
+                Divider()
+
                 Button("刷新所有仓库状态") {
                     Task { await store.refreshAllStatuses() }
                 }

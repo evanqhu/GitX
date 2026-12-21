@@ -358,3 +358,29 @@ struct LargeUntrackedDiffTests {
         #expect(files[0].hunks[0].lines.count == 4000)
     }
 }
+
+@MainActor
+struct AppStoreThemeTests {
+    @Test func switchesAndPersistsThemeModes() {
+        let tempDir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("GitXThemeTest-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let persistence = RepoStorePersistence(baseDirectory: tempDir)
+        let store = AppStore(persistence: persistence)
+
+        store.setThemeMode(.dark)
+        #expect(store.settings.themeMode == .dark)
+        #expect(persistence.loadSettings().themeMode == .dark)
+
+        store.toggleDarkMode()
+        #expect(store.settings.themeMode == .light)
+        #expect(persistence.loadSettings().themeMode == .light)
+
+        store.toggleDarkMode()
+        #expect(store.settings.themeMode == .dark)
+
+        store.setThemeMode(.system)
+        #expect(store.settings.themeMode == .system)
+    }
+}

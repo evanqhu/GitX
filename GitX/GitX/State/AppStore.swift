@@ -28,6 +28,7 @@ final class AppStore {
     var toast: ToastItem?
 
     // Sheet & overlay state
+    var isSidebarVisible: Bool = true
     var showCloneSheet: Bool = false
     var showScanSheet: Bool = false
     var showSourcetreeImportSheet: Bool = false
@@ -44,6 +45,43 @@ final class AppStore {
         self.groups = catalog.groups.sorted { $0.sortOrder < $1.sortOrder }
         self.repositories = catalog.repositories
         self.settings = persistence.loadSettings()
+        if NSApp != nil {
+            applyAppearance()
+        }
+    }
+
+    // MARK: - Theme & Appearance
+
+    func setThemeMode(_ mode: AppThemeMode) {
+        settings.themeMode = mode
+        saveSettings()
+        applyAppearance()
+    }
+
+    func toggleDarkMode() {
+        let isCurrentlyDark: Bool
+        switch settings.themeMode {
+        case .dark:
+            isCurrentlyDark = true
+        case .light:
+            isCurrentlyDark = false
+        case .system:
+            let match = NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua])
+            isCurrentlyDark = (match == .darkAqua)
+        }
+        setThemeMode(isCurrentlyDark ? .light : .dark)
+    }
+
+    func applyAppearance() {
+        guard let app = NSApp else { return }
+        switch settings.themeMode {
+        case .system:
+            app.appearance = nil
+        case .light:
+            app.appearance = NSAppearance(named: .aqua)
+        case .dark:
+            app.appearance = NSAppearance(named: .darkAqua)
+        }
     }
 
     // MARK: - Computed Summaries
@@ -133,6 +171,7 @@ final class AppStore {
     // MARK: - Bootstrap & Refresh
 
     func bootstrap() async {
+        applyAppearance()
         await refreshAllStatuses()
         if !repositories.isEmpty && globalStats == nil {
             await loadGlobalStats()

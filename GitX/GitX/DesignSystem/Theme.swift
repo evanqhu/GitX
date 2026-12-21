@@ -62,19 +62,49 @@ enum GitXTheme {
     }
 
     static func canvasBackground(scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(hex: 0x0F1117) : Color(hex: 0xF6F7FB)
+        scheme == .dark ? Color(hex: 0x0C0E14) : Color(hex: 0xF6F7FB)
     }
 
     static func cardSurface(scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(hex: 0x181B24).opacity(0.92) : Color.white.opacity(0.88)
+        scheme == .dark ? Color(hex: 0x161A24).opacity(0.94) : Color.white.opacity(0.90)
     }
 
     static func cardBorder(scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color.white.opacity(0.09) : Color.black.opacity(0.06)
+        scheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.065)
     }
 
     static func subtleFill(scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.04)
+        scheme == .dark ? Color.white.opacity(0.07) : Color.black.opacity(0.04)
+    }
+
+    static func sidebarBackground(scheme: ColorScheme) -> some View {
+        ZStack {
+            LinearGradient(
+                colors: scheme == .dark
+                    ? [Color(hex: 0x131620), Color(hex: 0x0E1018)]
+                    : [Color(hex: 0xFBFBFD), Color(hex: 0xF3F5FA)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            RadialGradient(
+                colors: [
+                    Color(hex: 0x4A8EF7).opacity(scheme == .dark ? 0.14 : 0.08),
+                    Color.clear
+                ],
+                center: .topLeading,
+                startRadius: 10,
+                endRadius: 320
+            )
+            RadialGradient(
+                colors: [
+                    Color(hex: 0xF06A4E).opacity(scheme == .dark ? 0.08 : 0.05),
+                    Color.clear
+                ],
+                center: .bottomTrailing,
+                startRadius: 10,
+                endRadius: 280
+            )
+        }
     }
 }
 
@@ -254,16 +284,16 @@ struct FloatingGlassDock: View {
                             Text(tab.rawValue)
                                 .font(.system(size: 12.5, weight: isActive ? .semibold : .medium))
                         }
-                        .foregroundStyle(isActive ? Color(hex: 0x1D4ED8) : Color.primary.opacity(0.78))
+                        .foregroundStyle(isActive ? (scheme == .dark ? Color(hex: 0x93C5FD) : Color(hex: 0x1D4ED8)) : Color.primary.opacity(0.78))
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
                         .background {
                             if isActive {
                                 Capsule(style: .continuous)
-                                    .fill(scheme == .dark ? Color.white.opacity(0.18) : Color(hex: 0xE8F1FF))
+                                    .fill(scheme == .dark ? Color(hex: 0x2563EB).opacity(0.28) : Color(hex: 0xE8F1FF))
                                     .overlay {
                                         Capsule(style: .continuous)
-                                            .strokeBorder(Color(hex: 0x4A8EF7).opacity(0.28), lineWidth: 1)
+                                            .strokeBorder(Color(hex: 0x4A8EF7).opacity(scheme == .dark ? 0.48 : 0.28), lineWidth: 1)
                                     }
                                     .matchedGeometryEffect(id: "dock-active", in: dockNamespace)
                             }
@@ -284,7 +314,7 @@ struct FloatingGlassDock: View {
             Button(action: onAddRepo) {
                 Image(systemName: "plus")
                     .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(Color(hex: 0x1E8E62))
+                    .foregroundStyle(scheme == .dark ? Color(hex: 0x34D399) : Color(hex: 0x1E8E62))
                     .frame(width: 40, height: 40)
                     .background(.ultraThinMaterial, in: Circle())
                     .overlay {
