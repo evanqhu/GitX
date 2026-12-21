@@ -65,7 +65,7 @@ struct FlatFileTreeRow: Identifiable, Hashable, Sendable {
 final class RepositoryWorkspaceModel {
     let repository: SavedRepository
 
-    var selectedTab: WorkspaceTab = .changes
+    var selectedTab: WorkspaceTab = .history
     var branchesSubTab: BranchesSubTab = .branches
     var statusSummary: RepositoryStatusSummary = .init()
     var isBusy: Bool = false
@@ -227,13 +227,13 @@ final class RepositoryWorkspaceModel {
         await loadInitial()
     }
 
-    /// Lean initial load: single git status snapshot + lightweight branch list for header switcher & ref drawer.
-    /// History loads lazily when entering the History tab.
+    /// Default tab is Commit History, so load status/changes, branches, and history concurrently.
     func loadInitial() async {
         hasLoadedInitial = true
         async let statusTask: Void = refreshStatusAndChanges()
         async let branchesTask = GitService.branches(at: repository.path)
-        _ = await statusTask
+        async let historyTask: Void = loadHistoryIfNeeded()
+        _ = await (statusTask, historyTask)
         if let fetchedBranches = try? await branchesTask {
             branches = fetchedBranches
         }
