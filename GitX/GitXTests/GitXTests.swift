@@ -439,3 +439,71 @@ struct AppStoreTabsTests {
         #expect(store.selectedDestination == .repository(r3.id))
     }
 }
+
+@MainActor
+struct MultiWindowTabTransferTests {
+    @Test func defaultsWorkspaceToHistoryTab() {
+        let tempDir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("GitXDefaultTab-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = AppStore(persistence: RepoStorePersistence(baseDirectory: tempDir))
+        let repo = SavedRepository(name: "Demo", path: "/tmp/demo")
+        let model = store.workspaceModel(for: repo)
+        #expect(model.selectedTab == .history)
+    }
+
+    @Test func detachesTransfersReordersAndGuardsSecondaryWindowTabs() {
+        let tempDir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("GitXMultiWin-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = AppStore(persistence: RepoStorePersistence(baseDirectory: tempDir))
+        let r1 = SavedRepository(name: "Alpha", path: "/tmp/alpha")
+        let r2 = SavedRepository(name: "Beta", path: "/tmp/beta")
+        let r3 = SavedRepository(name: "Gamma", path: "/tmp/gamma")
+        store.repositories = [r1, r2, r3]
+
+        let win1 = store.primarySession
+        store.openRepository(r1.id, in: win1)
+        store.openRepository(r2.id, in: win1)
+        store.openRepository(r3.id, in: win1)
+        let cachedR2 = store.workspaceModel(for: r2)
+
+        // Reorder r3 before r1 inside Window 1
+        store.reorderTab(r3.id, before: r1.id, in: win1)
+        #expect(win1.openTabRepoIds == [r3.id, r1.id, r2.id])
+
+        // Tear off r2 into Window 2
+        let win2Id = store.detachTabToNewWindow(r2.id, from: win1.id)
+        #expect(win2Id != nil)
+        guard let win2 = win2Id.flatMap({ store.session(for: $0) }) else { return }
+        #expect(!win2.isPrimary)
+        #expect(win2.openTabRepoIds == [r2.id])
+        #expect(!win1.openTabRepoIds.contains(r2.id))
+        // Shared workspace cache is preserved across windows
+        #expect(store.workspaceModel(for: r2) === cachedR2)
+
+        // Guard prevents detaching sole tab of secondary window
+        #expect(store.detachTabToNewWindow(r2.id, from: win2.id) == nil)
+
+        // Transfer r1 from Window 1 into Window 2
+        store.transferTab(r1.id, from: win1.id, to: win2.id, before: r2.id)
+        #expect(win2.openTabRepoIds == [r1.id, r2.id])
+        #expect(!win1.openTabRepoIds.contains(r1.id))
+
+        // Transfer duplicate r1 within Window 2 does not duplicate
+        store.transferTab(r1.id, from: win2.id, to: win2.id, before: nil)
+        #expect(win2.openTabRepoIds.filter { $0 == r1.id }.count == 1)
+
+        // Payload codec round-trip
+        let encoded = TabDragPayload.encode(sessionId: win1.id, repoId: r3.id)
+        let decoded = TabDragPayload.decode(encoded)
+        #expect(decoded?.sourceSessionId == win1.id)
+        #expect(decoded?.repoId == r3.id)
+
+        let sidebarDecoded = TabDragPayload.decode(r3.id.uuidString)
+        #expect(sidebarDecoded?.sourceSessionId == nil)
+        #expect(sidebarDecoded?.repoId == r3.id)
+    }
+}
