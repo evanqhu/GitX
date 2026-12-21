@@ -2,19 +2,57 @@ import SwiftUI
 
 struct MainView: View {
     @Environment(AppStore.self) private var store
-    @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    @Environment(\.colorScheme) private var scheme
+    @State private var sidebarWidth: CGFloat = 264
+    @State private var dragStartWidth: CGFloat?
 
     var body: some View {
         @Bindable var bindableStore = store
 
         ZStack {
-            NavigationSplitView(columnVisibility: $columnVisibility) {
-                SidebarView()
-                    .navigationSplitViewColumnWidth(min: 230, ideal: 262, max: 320)
-            } detail: {
-                ZStack {
-                    AmbientCanvasBackground(accentIndex: activeAccentIndex)
+            AmbientCanvasBackground(accentIndex: activeAccentIndex)
 
+            HStack(spacing: 0) {
+                if store.isSidebarVisible {
+                    SidebarView()
+                        .frame(width: sidebarWidth)
+                        .transition(.move(edge: .leading).combined(with: .opacity))
+
+                    // Crisp hairline divider with interactive resize handle
+                    Rectangle()
+                        .fill(Color.clear)
+                        .frame(width: 6)
+                        .overlay {
+                            Rectangle()
+                                .fill(GitXTheme.cardBorder(scheme: scheme))
+                                .frame(width: 1)
+                        }
+                        .contentShape(Rectangle())
+                        .onHover { hovering in
+                            if hovering {
+                                NSCursor.resizeLeftRight.push()
+                            } else {
+                                NSCursor.pop()
+                            }
+                        }
+                        .gesture(
+                            DragGesture(minimumDistance: 1)
+                                .onChanged { value in
+                                    let base = dragStartWidth ?? sidebarWidth
+                                    if dragStartWidth == nil {
+                                        dragStartWidth = sidebarWidth
+                                    }
+                                    sidebarWidth = min(340, max(228, base + value.translation.width))
+                                }
+                                .onEnded { _ in
+                                    dragStartWidth = nil
+                                }
+                        )
+                        .padding(.horizontal, -3)
+                        .zIndex(5)
+                }
+
+                ZStack {
                     Group {
                         switch store.selectedDestination {
                         case .dashboard:
@@ -30,6 +68,38 @@ struct MainView: View {
                             }
                         }
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.top, store.isSidebarVisible ? 0 : 28)
+
+                    if !store.isSidebarVisible {
+                        VStack {
+                            HStack {
+                                Button {
+                                    withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+                                        store.isSidebarVisible = true
+                                    }
+                                } label: {
+                                    Image(systemName: "sidebar.left")
+                                        .font(.system(size: 12.5, weight: .semibold))
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 28, height: 28)
+                                        .background(GitXTheme.cardSurface(scheme: scheme), in: Circle())
+                                        .overlay {
+                                            Circle()
+                                                .strokeBorder(GitXTheme.cardBorder(scheme: scheme), lineWidth: 1)
+                                        }
+                                        .shadow(color: Color.black.opacity(scheme == .dark ? 0.25 : 0.08), radius: 6, x: 0, y: 2)
+                                }
+                                .buttonStyle(.plain)
+                                .help("展开侧边栏 (⌘\\)")
+                                .padding(.leading, 78)
+                                .padding(.top, 10)
+                                Spacer()
+                            }
+                            Spacer()
+                        }
+                        .zIndex(10)
+                    }
 
                     // OfferLoop-style floating glass dock only on global overview / stats views
                     if store.selectedDestination == .dashboard || store.selectedDestination == .globalStats {
@@ -42,8 +112,9 @@ struct MainView: View {
                         }
                     }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .navigationSplitViewStyle(.balanced)
+            .ignoresSafeArea(edges: .top)
 
             if store.showQuickSwitcher {
                 QuickSwitcherOverlay()

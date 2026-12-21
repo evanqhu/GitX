@@ -5,6 +5,7 @@ struct SidebarView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.colorScheme) private var scheme
     @State private var sidebarSearch = ""
+    @State private var showAddPopover = false
 
     // Drag & Drop state (hover state is isolated per row view to avoid full sidebar re-renders)
     @State private var draggingRepoId: UUID?
@@ -16,11 +17,17 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Brand header (keeps space clear for macOS traffic lights)
+            // Header strip aligned cleanly beside macOS traffic lights
             HStack(spacing: 8) {
                 HStack(spacing: 6) {
                     Circle()
-                        .fill(Color(hex: 0xF06A4E))
+                        .fill(
+                            LinearGradient(
+                                colors: [Color(hex: 0xF06A4E), Color(hex: 0xF29F3D)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
                         .frame(width: 8, height: 8)
                     Text("GitX")
                         .font(.system(size: 13.5, weight: .bold, design: .rounded))
@@ -30,42 +37,39 @@ struct SidebarView: View {
                 .padding(.vertical, 5)
                 .background {
                     Capsule(style: .continuous)
-                        .fill(scheme == .dark ? Color.white.opacity(0.08) : Color.white.opacity(0.85))
+                        .fill(GitXTheme.cardSurface(scheme: scheme))
                         .overlay {
                             Capsule(style: .continuous)
                                 .strokeBorder(GitXTheme.cardBorder(scheme: scheme), lineWidth: 1)
                         }
+                        .shadow(color: Color.black.opacity(scheme == .dark ? 0.2 : 0.05), radius: 6, x: 0, y: 2)
                 }
 
                 Spacer()
 
                 Button {
-                    withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
-                        store.showQuickSwitcher = true
+                    withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+                        store.isSidebarVisible = false
                     }
                 } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 10.5, weight: .semibold))
-                        Text("⌘K")
-                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                    }
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(GitXTheme.subtleFill(scheme: scheme), in: Capsule())
+                    Image(systemName: "sidebar.left")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 26, height: 26)
+                        .background(GitXTheme.subtleFill(scheme: scheme), in: Circle())
                 }
                 .buttonStyle(.plain)
-                .help("快速切换仓库 (⌘K)")
+                .help("收起侧边栏 (⌘\\)")
             }
-            .padding(.horizontal, 14)
+            .padding(.leading, 74)
+            .padding(.trailing, 12)
             .padding(.top, 10)
             .padding(.bottom, 10)
 
-            // Search box
-            HStack(spacing: 6) {
+            // Elevated Search Capsule with embedded ⌘K
+            HStack(spacing: 7) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 11.5))
+                    .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(.secondary)
                 TextField("过滤仓库...", text: $sidebarSearch)
                     .textFieldStyle(.plain)
@@ -79,44 +83,71 @@ struct SidebarView: View {
                             .foregroundStyle(.tertiary)
                     }
                     .buttonStyle(.plain)
+                } else {
+                    Button {
+                        withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                            store.showQuickSwitcher = true
+                        }
+                    } label: {
+                        Text("⌘K")
+                            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(GitXTheme.subtleFill(scheme: scheme), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .help("快速切换仓库 (⌘K)")
                 }
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            .padding(.vertical, 7)
             .background {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(GitXTheme.subtleFill(scheme: scheme))
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(GitXTheme.cardSurface(scheme: scheme))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .strokeBorder(GitXTheme.cardBorder(scheme: scheme), lineWidth: 1)
+                    }
+                    .shadow(color: Color.black.opacity(scheme == .dark ? 0.16 : 0.03), radius: 5, x: 0, y: 2)
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 10)
 
+            // Pinned quick-navigation cards (always visible above scroll area)
+            HStack(spacing: 8) {
+                quickNavCard(
+                    title: "全局总览",
+                    icon: "square.grid.2x2.fill",
+                    tint: Color(hex: 0x4A8EF7),
+                    badge: store.dirtyCount > 0 ? "\(store.dirtyCount)" : nil,
+                    isSelected: store.selectedDestination == .dashboard
+                ) {
+                    store.selectedDestination = .dashboard
+                }
+
+                quickNavCard(
+                    title: "数据统计",
+                    icon: "chart.bar.xaxis",
+                    tint: Color(hex: 0x39B87A),
+                    badge: (store.globalStats?.todayCommits ?? 0) > 0 ? "+\(store.globalStats!.todayCommits)" : nil,
+                    isSelected: store.selectedDestination == .globalStats
+                ) {
+                    store.selectedDestination = .globalStats
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 10)
+
+            Rectangle()
+                .fill(GitXTheme.cardBorder(scheme: scheme))
+                .frame(height: 1)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 6)
+
+            // Scrollable groups & repositories
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 4) {
-                    // Pinned global destinations
-                    sidebarPrimaryRow(
-                        title: "全局总览",
-                        icon: "square.grid.2x2.fill",
-                        tint: Color(hex: 0x4A8EF7),
-                        badge: store.dirtyCount > 0 ? "\(store.dirtyCount)" : nil,
-                        isSelected: store.selectedDestination == .dashboard
-                    ) {
-                        store.selectedDestination = .dashboard
-                    }
-
-                    sidebarPrimaryRow(
-                        title: "数据统计",
-                        icon: "chart.bar.xaxis",
-                        tint: Color(hex: 0x39B87A),
-                        badge: store.globalStats?.todayCommits ?? 0 > 0 ? "+\(store.globalStats!.todayCommits)" : nil,
-                        isSelected: store.selectedDestination == .globalStats
-                    ) {
-                        store.selectedDestination = .globalStats
-                    }
-
-                    Divider()
-                        .padding(.vertical, 8)
-                        .padding(.horizontal, 6)
-
+                LazyVStack(alignment: .leading, spacing: 3) {
                     // Pinned repositories
                     let pinned = filteredRepos(store.repositories.filter(\.isPinned))
                     if !pinned.isEmpty {
@@ -142,41 +173,50 @@ struct SidebarView: View {
                         let isGroupTargeted = dropTargetGroupId == group.id
 
                         if !groupRepos.isEmpty || sidebarSearch.isEmpty {
-                            HStack(spacing: 6) {
+                            HStack(spacing: 7) {
                                 Image(systemName: group.isExpanded ? "chevron.down" : "chevron.right")
-                                    .font(.system(size: 9, weight: .bold))
-                                    .foregroundStyle(isGroupTargeted ? Color(hex: 0x3B82F6) : Color.secondary.opacity(0.6))
-                                    .frame(width: 11)
-                                Image(systemName: group.isExpanded ? "folder.fill" : "folder")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(isGroupTargeted ? Color(hex: 0x3B82F6) : Color.secondary)
+                                    .font(.system(size: 8.5, weight: .bold))
+                                    .foregroundStyle(isGroupTargeted ? Color(hex: 0x3B82F6) : Color.secondary.opacity(0.65))
+                                    .frame(width: 10)
+
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .fill(isGroupTargeted ? Color(hex: 0x3B82F6).opacity(0.22) : Color(hex: 0x4A8EF7).opacity(scheme == .dark ? 0.16 : 0.11))
+                                        .frame(width: 20, height: 20)
+                                    Image(systemName: group.isExpanded ? "folder.fill" : "folder")
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .foregroundStyle(isGroupTargeted ? Color(hex: 0x3B82F6) : (scheme == .dark ? Color(hex: 0x7AB0FF) : Color(hex: 0x3B82F6)))
+                                }
+
                                 Text(group.name)
                                     .font(.system(size: 11.5, weight: .semibold))
-                                    .foregroundStyle(isGroupTargeted ? Color(hex: 0x2563EB) : .secondary)
+                                    .foregroundStyle(isGroupTargeted ? Color(hex: 0x3B82F6) : .primary.opacity(0.8))
+
                                 Spacer()
+
                                 Text("\(groupRepos.count)")
                                     .font(.system(size: 10, weight: .semibold, design: .rounded))
-                                    .foregroundStyle(isGroupTargeted ? Color(hex: 0x2563EB) : Color.secondary.opacity(0.7))
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1)
+                                    .foregroundStyle(isGroupTargeted ? Color(hex: 0x3B82F6) : .secondary)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1.5)
                                     .background(
-                                        isGroupTargeted ? Color(hex: 0x3B82F6).opacity(0.16) : Color.clear,
+                                        isGroupTargeted ? Color(hex: 0x3B82F6).opacity(0.18) : GitXTheme.subtleFill(scheme: scheme),
                                         in: Capsule()
                                     )
                             }
                             .padding(.horizontal, 8)
                             .padding(.vertical, 5)
                             .background {
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
                                     .fill(isGroupTargeted ? Color(hex: 0x3B82F6).opacity(0.12) : Color.clear)
                                     .overlay {
                                         if isGroupTargeted {
-                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            RoundedRectangle(cornerRadius: 9, style: .continuous)
                                                 .strokeBorder(Color(hex: 0x3B82F6).opacity(0.65), lineWidth: 1.5)
                                         }
                                     }
                             }
-                            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                             .onTapGesture {
                                 withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
                                     store.toggleGroupExpanded(group.id)
@@ -208,13 +248,13 @@ struct SidebarView: View {
                                         Text("拖拽仓库到此分组")
                                             .font(.system(size: 10.5, weight: .medium))
                                     }
-                                    .foregroundStyle(isGroupTargeted ? Color(hex: 0x2563EB) : Color.secondary.opacity(0.75))
+                                    .foregroundStyle(isGroupTargeted ? Color(hex: 0x3B82F6) : Color.secondary.opacity(0.75))
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 10)
                                     .padding(.horizontal, 8)
                                     .background {
                                         RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                            .fill(isGroupTargeted ? Color(hex: 0x3B82F6).opacity(0.10) : GitXTheme.subtleFill(scheme: scheme).opacity(0.45))
+                                            .fill(isGroupTargeted ? Color(hex: 0x3B82F6).opacity(0.10) : GitXTheme.subtleFill(scheme: scheme).opacity(0.5))
                                             .overlay {
                                                 RoundedRectangle(cornerRadius: 9, style: .continuous)
                                                     .strokeBorder(
@@ -246,7 +286,7 @@ struct SidebarView: View {
                                 }
                             }
 
-                            Spacer().frame(height: 4)
+                            Spacer().frame(height: 5)
                         }
                     }
 
@@ -296,66 +336,52 @@ struct SidebarView: View {
                 .padding(.bottom, 16)
             }
 
-            Divider()
+            Rectangle()
+                .fill(GitXTheme.cardBorder(scheme: scheme))
+                .frame(height: 1)
 
-            // Bottom action bar
+            // Modern Footer Bar: Custom Add-Repo Popover + Inline 3-State Theme Switcher + Refresh
             HStack(spacing: 6) {
-                Menu {
-                    Button {
-                        store.addLocalRepositoryPanel()
-                    } label: {
-                        Label("添加已有本地仓库...", systemImage: "folder.badge.plus")
-                    }
-                    Button {
-                        store.showCloneSheet = true
-                    } label: {
-                        Label("从 URL 克隆...", systemImage: "arrow.down.circle")
-                    }
-                    Button {
-                        store.initNewRepositoryPanel()
-                    } label: {
-                        Label("初始化全新仓库...", systemImage: "plus.square")
-                    }
-                    Divider()
-                    Button {
-                        store.showScanSheet = true
-                    } label: {
-                        Label("扫描文件夹批量导入...", systemImage: "doc.text.magnifyingglass")
-                    }
-                    if SourcetreeImporter.canImport() {
-                        Button {
-                            store.showSourcetreeImportSheet = true
-                        } label: {
-                            Label("从 Sourcetree 导入...", systemImage: "square.and.arrow.down.on.square")
-                        }
-                    }
-                    Divider()
-                    Button {
-                        store.showNewGroupSheet = true
-                    } label: {
-                        Label("新建分组...", systemImage: "folder.badge.gearshape")
-                    }
+                Button {
+                    showAddPopover.toggle()
                 } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: "plus.circle.fill")
-                            .font(.system(size: 13))
-                        Text("添加仓库")
-                            .font(.system(size: 12, weight: .semibold))
+                        Image(systemName: "plus")
+                            .font(.system(size: 10.5, weight: .bold))
+                        Text("添加")
+                            .font(.system(size: 11.5, weight: .semibold))
                     }
-                    .foregroundStyle(.primary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
+                    .foregroundStyle(scheme == .dark ? Color(hex: 0x93C5FD) : Color(hex: 0x1D4ED8))
+                    .padding(.horizontal, 10)
+                    .frame(height: 28)
+                    .background {
+                        Capsule(style: .continuous)
+                            .fill(scheme == .dark ? Color(hex: 0x2563EB).opacity(0.22) : Color(hex: 0xE8F1FF))
+                            .overlay {
+                                Capsule(style: .continuous)
+                                    .strokeBorder(Color(hex: 0x4A8EF7).opacity(scheme == .dark ? 0.35 : 0.25), lineWidth: 1)
+                            }
+                    }
                 }
-                .menuStyle(.borderlessButton)
+                .buttonStyle(.plain)
+                .popover(isPresented: $showAddPopover, arrowEdge: .top) {
+                    AddRepoPopoverContent(isPresented: $showAddPopover)
+                        .environment(store)
+                }
 
                 Spacer()
+
+                // Inline 3-state theme switcher pill (Light / Dark / System)
+                SidebarThemeSwitcher()
 
                 Button {
                     Task { await store.refreshAllStatuses() }
                 } label: {
                     Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(.secondary)
+                        .frame(width: 28, height: 28)
+                        .background(GitXTheme.subtleFill(scheme: scheme), in: Circle())
                         .rotationEffect(.degrees(store.isRefreshingStatuses ? 360 : 0))
                         .animation(store.isRefreshingStatuses ? .linear(duration: 0.8).repeatForever(autoreverses: false) : .default, value: store.isRefreshingStatuses)
                 }
@@ -363,11 +389,10 @@ struct SidebarView: View {
                 .help("刷新所有仓库状态 (⌘R)")
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 9)
+            .padding(.vertical, 10)
         }
         .background {
-            Rectangle()
-                .fill(.ultraThinMaterial)
+            GitXTheme.sidebarBackground(scheme: scheme)
                 .ignoresSafeArea()
         }
     }
@@ -406,15 +431,58 @@ struct SidebarView: View {
         return list.filter { $0.name.lowercased().contains(q) || $0.path.lowercased().contains(q) }
     }
 
+    private func quickNavCard(
+        title: String,
+        icon: String,
+        tint: Color,
+        badge: String?,
+        isSelected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(isSelected ? .white : tint)
+                Text(title)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(isSelected ? .white : .primary.opacity(0.86))
+                    .lineLimit(1)
+                if let badge {
+                    Text(badge)
+                        .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(isSelected ? tint : tint)
+                        .padding(.horizontal, 4.5)
+                        .padding(.vertical, 1)
+                        .background(isSelected ? Color.white.opacity(0.92) : tint.opacity(0.16), in: Capsule())
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 7)
+            .background {
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(isSelected ? AnyShapeStyle(LinearGradient(colors: [tint, tint.opacity(0.82)], startPoint: .topLeading, endPoint: .bottomTrailing)) : AnyShapeStyle(GitXTheme.cardSurface(scheme: scheme)))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .strokeBorder(isSelected ? Color.white.opacity(0.28) : GitXTheme.cardBorder(scheme: scheme), lineWidth: 1)
+                    }
+                    .shadow(color: isSelected ? tint.opacity(0.28) : Color.black.opacity(scheme == .dark ? 0.14 : 0.03), radius: isSelected ? 8 : 4, x: 0, y: 2)
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
     private func sectionHeader(_ title: String, count: Int, isDropTargeted: Bool = false) -> some View {
         HStack {
             Text(title)
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(isDropTargeted ? Color(hex: 0x2563EB) : .secondary)
+                .foregroundStyle(isDropTargeted ? Color(hex: 0x3B82F6) : .secondary)
             Spacer()
             Text("\(count)")
-                .font(.system(size: 10, weight: .medium, design: .rounded))
-                .foregroundStyle(isDropTargeted ? Color(hex: 0x2563EB) : Color.secondary.opacity(0.65))
+                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                .foregroundStyle(isDropTargeted ? Color(hex: 0x3B82F6) : Color.secondary.opacity(0.75))
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
@@ -431,57 +499,13 @@ struct SidebarView: View {
         .contentShape(Rectangle())
     }
 
-    private func sidebarPrimaryRow(
-        title: String,
-        icon: String,
-        tint: Color,
-        badge: String?,
-        isSelected: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 9) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(isSelected ? tint : tint.opacity(0.15))
-                        .frame(width: 24, height: 24)
-                    Image(systemName: icon)
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(isSelected ? .white : tint)
-                }
-                Text(title)
-                    .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
-                    .foregroundStyle(.primary)
-                Spacer()
-                if let badge {
-                    Text(badge)
-                        .font(.system(size: 10.5, weight: .bold, design: .rounded))
-                        .foregroundStyle(tint)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(tint.opacity(0.14), in: Capsule())
-                }
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background {
-                if isSelected {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(scheme == .dark ? Color.white.opacity(0.12) : Color.white.opacity(0.9))
-                        .shadow(color: Color.black.opacity(scheme == .dark ? 0.2 : 0.05), radius: 5, x: 0, y: 2)
-                }
-            }
-            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        }
-        .buttonStyle(.plain)
-    }
-
     private func repoRow(_ repo: SavedRepository, indent: CGFloat = 0) -> some View {
         let isSelected = store.selectedDestination == .repository(repo.id)
         let summary = store.statusSummaries[repo.id]
         let isInsertTarget = dropTargetRepoId == repo.id
+        let accent = GitXTheme.accentColor(for: repo.accentIndex)
 
-        return SidebarHoverableRow(isSelected: isSelected) {
+        return SidebarHoverableRow(isSelected: isSelected, accentColor: accent) {
             HStack(spacing: 8) {
                 RepoAvatarBadge(name: repo.name, accentIndex: repo.accentIndex, size: 22, cornerRadius: 6)
 
@@ -530,7 +554,7 @@ struct SidebarView: View {
             }
             .padding(.leading, 8 + indent)
             .padding(.trailing, 8)
-            .padding(.vertical, 5)
+            .padding(.vertical, 5.5)
         }
         .overlay(alignment: .top) {
             if isInsertTarget {
@@ -557,7 +581,7 @@ struct SidebarView: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(GitXTheme.cardSurface(scheme: scheme), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(GitXTheme.cardBorder(scheme: scheme), lineWidth: 1)
@@ -607,8 +631,176 @@ struct SidebarView: View {
     }
 }
 
+// MARK: - Inline 3-State Theme Switcher
+
+private struct SidebarThemeSwitcher: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.colorScheme) private var scheme
+    @Namespace private var themeNamespace
+
+    private var options: [(mode: AppThemeMode, icon: String, tip: String)] {
+        [
+            (.light, "sun.max.fill", "浅色主题"),
+            (.dark, "moon.fill", "深色主题"),
+            (.system, "circle.lefthalf.filled", "跟随系统")
+        ]
+    }
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options, id: \.mode) { option in
+                let isSelected = store.settings.themeMode == option.mode
+                Button {
+                    withAnimation(.spring(response: 0.25, dampingFraction: 0.82)) {
+                        store.setThemeMode(option.mode)
+                    }
+                } label: {
+                    Image(systemName: option.icon)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(isSelected ? activeIconColor(for: option.mode) : Color.secondary)
+                        .frame(width: 24, height: 22)
+                        .background {
+                            if isSelected {
+                                Capsule(style: .continuous)
+                                    .fill(scheme == .dark ? Color.white.opacity(0.16) : Color.white)
+                                    .shadow(color: Color.black.opacity(scheme == .dark ? 0.25 : 0.08), radius: 3, x: 0, y: 1)
+                                    .matchedGeometryEffect(id: "theme-pill", in: themeNamespace)
+                            }
+                        }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help(option.tip)
+            }
+        }
+        .padding(3)
+        .background {
+            Capsule(style: .continuous)
+                .fill(GitXTheme.subtleFill(scheme: scheme))
+                .overlay {
+                    Capsule(style: .continuous)
+                        .strokeBorder(GitXTheme.cardBorder(scheme: scheme), lineWidth: 1)
+                }
+        }
+    }
+
+    private func activeIconColor(for mode: AppThemeMode) -> Color {
+        switch mode {
+        case .light: return Color(hex: 0xF59E0B)
+        case .dark: return Color(hex: 0x818CF8)
+        case .system: return .primary
+        }
+    }
+}
+
+// MARK: - Custom Add-Repository Popover
+
+private struct AddRepoPopoverContent: View {
+    @Binding var isPresented: Bool
+    @Environment(AppStore.self) private var store
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("添加仓库与分组")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 10)
+                .padding(.top, 4)
+                .padding(.bottom, 2)
+
+            popoverRow(title: "添加已有本地仓库", subtitle: "选择一个或多个 .git 目录", icon: "folder.badge.plus", tint: Color(hex: 0x4A8EF7)) {
+                isPresented = false
+                store.addLocalRepositoryPanel()
+            }
+            popoverRow(title: "从 URL 克隆仓库", subtitle: "支持 HTTPS / SSH 地址", icon: "arrow.down.circle.fill", tint: Color(hex: 0x32B5AD)) {
+                isPresented = false
+                store.showCloneSheet = true
+            }
+            popoverRow(title: "初始化全新仓库", subtitle: "在目标目录执行 git init", icon: "plus.square.fill", tint: Color(hex: 0x39B87A)) {
+                isPresented = false
+                store.initNewRepositoryPanel()
+            }
+
+            Divider().padding(.vertical, 4).padding(.horizontal, 8)
+
+            popoverRow(title: "扫描文件夹批量导入", subtitle: "自动发现多层级本地仓库", icon: "doc.text.magnifyingglass", tint: Color(hex: 0xF29F3D)) {
+                isPresented = false
+                store.showScanSheet = true
+            }
+            if SourcetreeImporter.canImport() {
+                popoverRow(title: "从 Sourcetree 导入", subtitle: "保留原有分组与项目清单", icon: "square.and.arrow.down.on.square.fill", tint: Color(hex: 0x8A63F2)) {
+                    isPresented = false
+                    store.showSourcetreeImportSheet = true
+                }
+            }
+
+            Divider().padding(.vertical, 4).padding(.horizontal, 8)
+
+            popoverRow(title: "新建分组文件夹", subtitle: "拖拽仓库即可归类整理", icon: "folder.badge.gearshape", tint: Color(hex: 0xEC5B8E)) {
+                isPresented = false
+                store.showNewGroupSheet = true
+            }
+        }
+        .padding(8)
+        .frame(width: 248)
+    }
+
+    private func popoverRow(
+        title: String,
+        subtitle: String,
+        icon: String,
+        tint: Color,
+        action: @escaping () -> Void
+    ) -> some View {
+        AddPopoverItemRow(title: title, subtitle: subtitle, icon: icon, tint: tint, action: action)
+    }
+}
+
+private struct AddPopoverItemRow: View {
+    let title: String
+    let subtitle: String
+    let icon: String
+    let tint: Color
+    let action: () -> Void
+    @State private var isHovered = false
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(tint.opacity(scheme == .dark ? 0.22 : 0.14))
+                        .frame(width: 28, height: 28)
+                    Image(systemName: icon)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(tint)
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.primary)
+                    Text(subtitle)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(isHovered ? GitXTheme.subtleFill(scheme: scheme) : Color.clear, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+    }
+}
+
+// MARK: - Isolated Hover Row
+
 private struct SidebarHoverableRow<Content: View>: View {
     let isSelected: Bool
+    let accentColor: Color
     @ViewBuilder let content: Content
     @State private var isHovered = false
     @Environment(\.colorScheme) private var scheme
@@ -618,11 +810,28 @@ private struct SidebarHoverableRow<Content: View>: View {
             .background {
                 if isSelected {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(scheme == .dark ? Color.white.opacity(0.12) : Color.white.opacity(0.9))
-                        .shadow(color: Color.black.opacity(scheme == .dark ? 0.2 : 0.05), radius: 5, x: 0, y: 2)
+                        .fill(GitXTheme.cardSurface(scheme: scheme))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(accentColor.opacity(scheme == .dark ? 0.42 : 0.28), lineWidth: 1)
+                        }
+                        .shadow(
+                            color: Color.black.opacity(scheme == .dark ? 0.25 : 0.05),
+                            radius: 6,
+                            x: 0,
+                            y: 2
+                        )
                 } else if isHovered {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .fill(GitXTheme.subtleFill(scheme: scheme))
+                }
+            }
+            .overlay(alignment: .leading) {
+                if isSelected {
+                    Capsule()
+                        .fill(accentColor)
+                        .frame(width: 3, height: 18)
+                        .padding(.leading, 2)
                 }
             }
             .onHover { isHovered = $0 }
