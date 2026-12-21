@@ -1,0 +1,476 @@
+import SwiftUI
+
+struct RepositoryWorkspaceView: View {
+    let repository: SavedRepository
+    @Environment(AppStore.self) private var store
+    @Environment(\.colorScheme) private var scheme
+    @State private var model: RepositoryWorkspaceModel
+    @State private var confirmForcePush = false
+
+    init(repository: SavedRepository, appStore: AppStore) {
+        self.repository = repository
+        self._model = State(initialValue: RepositoryWorkspaceModel(repository: repository, appStore: appStore))
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            workspaceHeader
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+                .padding(.bottom, 10)
+
+            if let error = model.errorMessage {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(Color(hex: 0xEF4444))
+                    Text(error)
+                        .font(.system(size: 12))
+                        .lineLimit(2)
+                    Spacer()
+                    Button {
+                        model.errorMessage = nil
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10, weight: .bold))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(Color(hex: 0xEF4444).opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .padding(.horizontal, 16)
+                .padding(.bottom, 8)
+            }
+
+            if model.statusSummary.isMissing {
+                VStack(spacing: 12) {
+                    Image(systemName: "folder.badge.questionmark")
+                        .font(.system(size: 38))
+                        .foregroundStyle(Color(hex: 0xF59E0B))
+                    Text("仓库已被移动或已删除")
+                        .font(.system(size: 17, weight: .bold))
+                    Text(repository.path)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                    Button("从列表移除记录", role: .destructive) {
+                        store.removeRepository(repository.id)
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                Group {
+                    switch model.selectedTab {
+                    case .changes:
+                        ChangesView(model: model)
+                    case .history:
+                        HistoryView(model: model)
+                    case .branches:
+                        BranchesStashesView(model: model)
+                    case .stats:
+                        StatsDashboardView(
+                            mode: .singleRepo(repository),
+                            externalStats: model.repoStats,
+                            externalLoading: model.isLoadingStats,
+                            onRefresh: { await model.loadStats(force: true) }
+                        )
+                        .task {
+                            if model.repoStats == nil {
+                                await model.loadStats()
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .sheet(isPresented: $model.showCreateBranchSheet) {
+            CreateBranchSheet(model: model)
+        }
+        .sheet(isPresented: $model.showSaveStashSheet) {
+            SaveStashSheet(model: model)
+        }
+        .sheet(isPresented: $model.showCreateTagSheet) {
+            CreateTagSheet(model: model)
+        }
+        .sheet(isPresented: $model.showRepoSettingsSheet) {
+            RepoSettingsSheet(model: model)
+        }
+        .confirmationDialog(
+            "确认使用 --force-with-lease 强制推送？",
+            isPresented: $confirmForcePush,
+            titleVisibility: .visible
+        ) {
+            Button("确认强制推送", role: .destructive) {
+                Task { await model.push(forceWithLease: true) }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("强制推送可能会覆盖远端分支上的提交历史，请确保你了解风险。")
+        }
+        .task {
+            await model.loadInitial()
+        }
+        .onDisappear {
+            model.stopWatching()
+        }
+    }
+
+    private var workspaceHeader: some View {
+        VStack(spacing: 10) {
+            // Row 1: Repo identity (flexible, truncates) + Unified Frosted Toolbar Groups (fixed single-line)
+            HStack(spacing: 12) {
+                HStack(spacing: 10) {
+                    RepoAvatarBadge(name: repository.name, accentIndex: repository.accentIndex, size: 36, cornerRadius: 10)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 7) {
+                            Text(repository.name)
+                                .font(.system(size: 16, weight: .bold, design: .rounded))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+
+                            // Branch quick switcher menu
+                            Menu {
+                                Section("本地分支") {
+                                    ForEach(model.localBranches) { branch in
+                                        Button {
+                                            if !branch.isCurrent {
+                                                Task { await model.checkoutBranch(branch.name) }
+                                            }
+                                        } label: {
+                                            HStack {
+                                                Text(branch.name)
+                                                if branch.isCurrent {
+                                                    Image(systemName: "checkmark")
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                Divider()
+                                Button {
+                                    model.branchStartPoint = nil
+                                    model.showCreateBranchSheet = true
+                                } label: {
+                                    Label("新建分支...", systemImage: "plus")
+                                }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "arrow.triangle.branch")
+                                        .font(.system(size: 10, weight: .semibold))
+                                    Text(model.statusSummary.currentBranch)
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .lineLimit(1)
+                                    Image(systemName: "chevron.down")
+                                        .font(.system(size: 8, weight: .bold))
+                                }
+                                .foregroundStyle(GitXTheme.accentColor(for: repository.accentIndex))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(GitXTheme.accentColor(for: repository.accentIndex).opacity(0.13), in: Capsule())
+                            }
+                            .menuStyle(.borderlessButton)
+                            .fixedSize()
+                        }
+
+                        Text(repository.abbreviatedPath)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                }
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+
+                // Right unified toolbar capsules (layoutPriority ensures zero wrapping)
+                HStack(spacing: 8) {
+                    // Primary Git Action Group
+                    HStack(spacing: 2) {
+                        WorkspaceSplitActionButton(
+                            title: "拉取",
+                            icon: "arrow.down.circle",
+                            badge: model.statusSummary.behindCount,
+                            badgeTint: Color(hex: 0x8B5CF6),
+                            isHighlighted: false,
+                            disabled: model.isBusy,
+                            primaryAction: { Task { await model.pull(rebase: false) } }
+                        ) {
+                            Button("Pull (默认合并)") { Task { await model.pull(rebase: false) } }
+                            Button("Pull --rebase") { Task { await model.pull(rebase: true) } }
+                        }
+
+                        WorkspaceSplitActionButton(
+                            title: "推送",
+                            icon: "arrow.up.circle",
+                            badge: model.statusSummary.aheadCount,
+                            badgeTint: Color(hex: 0x3B82F6),
+                            isHighlighted: model.statusSummary.aheadCount > 0,
+                            disabled: model.isBusy,
+                            primaryAction: { Task { await model.push() } }
+                        ) {
+                            Button("Push") { Task { await model.push() } }
+                            Button("Push 并推送标签 (--tags)") { Task { await model.push(tags: true) } }
+                            Divider()
+                            Button("强制推送 (--force-with-lease)", role: .destructive) {
+                                confirmForcePush = true
+                            }
+                        }
+
+                        Divider()
+                            .frame(height: 16)
+                            .padding(.horizontal, 4)
+
+                        WorkspaceToolbarPillButton(
+                            title: "抓取",
+                            icon: "arrow.triangle.2.circlepath",
+                            disabled: model.isBusy
+                        ) {
+                            Task { await model.fetch() }
+                        }
+
+                        WorkspaceToolbarPillButton(
+                            title: "贮藏",
+                            icon: "archivebox",
+                            disabled: model.isBusy
+                        ) {
+                            model.showSaveStashSheet = true
+                        }
+
+                        WorkspaceToolbarPillButton(
+                            title: "分支",
+                            icon: "plus.circle",
+                            disabled: model.isBusy
+                        ) {
+                            model.branchStartPoint = nil
+                            model.showCreateBranchSheet = true
+                        }
+                    }
+                    .padding(3)
+                    .background(toolbarGroupBackground)
+
+                    // Secondary Utility Icons Group
+                    HStack(spacing: 1) {
+                        WorkspaceIconPillButton(symbol: "folder", help: "在 Finder 中显示") {
+                            store.openInFinder(repository)
+                        }
+                        WorkspaceIconPillButton(symbol: "terminal", help: "在终端中打开") {
+                            store.openInTerminal(repository)
+                        }
+                        WorkspaceIconPillButton(symbol: "globe", help: "在浏览器打开远端") {
+                            store.openRemoteInBrowser(repository)
+                        }
+                        WorkspaceIconPillButton(symbol: "gearshape", help: "仓库设置") {
+                            model.showRepoSettingsSheet = true
+                        }
+                        WorkspaceIconPillButton(symbol: "arrow.clockwise", help: "刷新") {
+                            Task { await model.refreshAll() }
+                        }
+                    }
+                    .padding(3)
+                    .background(toolbarGroupBackground)
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                .layoutPriority(1)
+            }
+
+            // Row 2: Segmented Tabs + Live Status Summary Capsule
+            HStack(spacing: 10) {
+                GlassPillSegmentedControl(
+                    options: WorkspaceTab.allCases,
+                    selection: $model.selectedTab,
+                    label: { tab in
+                        if tab == .changes && model.statusSummary.totalDirtyCount > 0 {
+                            return "\(tab.rawValue) (\(model.statusSummary.totalDirtyCount))"
+                        }
+                        return tab.rawValue
+                    },
+                    icon: { $0.icon }
+                )
+
+                Spacer()
+
+                if model.isBusy {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.mini)
+                        Text(model.busyMessage)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(GitXTheme.subtleFill(scheme: scheme), in: Capsule())
+                } else {
+                    HStack(spacing: 6) {
+                        if model.statusSummary.aheadCount > 0 {
+                            StatusBadgePill(text: "待推送 \(model.statusSummary.aheadCount)", icon: "arrow.up", tint: Color(hex: 0x3B82F6))
+                        }
+                        if model.statusSummary.behindCount > 0 {
+                            StatusBadgePill(text: "待拉取 \(model.statusSummary.behindCount)", icon: "arrow.down", tint: Color(hex: 0x8B5CF6))
+                        }
+                        if model.statusSummary.conflictedCount > 0 {
+                            StatusBadgePill(text: "冲突 \(model.statusSummary.conflictedCount)", icon: "exclamationmark.triangle.fill", tint: Color(hex: 0xEF4444), filled: true)
+                        } else if model.statusSummary.totalDirtyCount > 0 {
+                            StatusBadgePill(text: "\(model.statusSummary.totalDirtyCount) 处未提交改动", icon: "circle.fill", tint: Color(hex: 0xF06A4E))
+                        } else {
+                            StatusBadgePill(text: "工作区干净", icon: "checkmark.circle.fill", tint: Color(hex: 0x10B981))
+                        }
+                    }
+                }
+            }
+        }
+        .glassCard(cornerRadius: 18, padding: 13)
+    }
+
+    private var toolbarGroupBackground: some View {
+        Capsule(style: .continuous)
+            .fill(scheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.035))
+            .overlay {
+                Capsule(style: .continuous)
+                    .strokeBorder(GitXTheme.cardBorder(scheme: scheme), lineWidth: 1)
+            }
+    }
+}
+
+// MARK: - Unified Workspace Toolbar Components
+
+private struct WorkspaceToolbarPillButton: View {
+    let title: String
+    let icon: String
+    var disabled: Bool = false
+    let action: () -> Void
+
+    @State private var isHovered = false
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 11.5, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 12, weight: .medium))
+                    .lineLimit(1)
+            }
+            .fixedSize(horizontal: true, vertical: false)
+            .foregroundStyle(isHovered ? Color.primary : Color.primary.opacity(0.84))
+            .padding(.horizontal, 10)
+            .frame(height: 28)
+            .background {
+                if isHovered {
+                    Capsule(style: .continuous)
+                        .fill(scheme == .dark ? Color.white.opacity(0.12) : Color.white.opacity(0.95))
+                        .shadow(color: Color.black.opacity(scheme == .dark ? 0.2 : 0.06), radius: 4, x: 0, y: 1)
+                }
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .opacity(disabled ? 0.5 : 1)
+        .onHover { isHovered = $0 }
+    }
+}
+
+private struct WorkspaceSplitActionButton<MenuContent: View>: View {
+    let title: String
+    let icon: String
+    let badge: Int
+    let badgeTint: Color
+    let isHighlighted: Bool
+    var disabled: Bool = false
+    let primaryAction: () -> Void
+    @ViewBuilder let menuContent: MenuContent
+
+    @State private var isHovered = false
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button(action: primaryAction) {
+                HStack(spacing: 5) {
+                    Image(systemName: icon)
+                        .font(.system(size: 11.5, weight: .semibold))
+                    Text(title)
+                        .font(.system(size: 12, weight: .semibold))
+                        .lineLimit(1)
+                    if badge > 0 {
+                        Text("\(badge)")
+                            .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(badgeTint, in: Capsule())
+                    }
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.leading, 10)
+                .padding(.trailing, 4)
+                .frame(height: 28)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(disabled)
+
+            Menu {
+                menuContent
+            } label: {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(isHighlighted ? Color(hex: 0x2563EB) : Color.secondary)
+                    .frame(width: 18, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .disabled(disabled)
+        }
+        .foregroundStyle(isHighlighted ? Color(hex: 0x2563EB) : Color.primary.opacity(0.88))
+        .background {
+            Capsule(style: .continuous)
+                .fill(
+                    isHighlighted
+                        ? Color(hex: 0x3B82F6).opacity(isHovered ? 0.2 : 0.14)
+                        : (isHovered ? (scheme == .dark ? Color.white.opacity(0.12) : Color.white.opacity(0.95)) : Color.clear)
+                )
+                .shadow(
+                    color: (isHovered && !isHighlighted) ? Color.black.opacity(scheme == .dark ? 0.2 : 0.06) : Color.clear,
+                    radius: 4,
+                    x: 0,
+                    y: 1
+                )
+        }
+        .opacity(disabled ? 0.5 : 1)
+        .onHover { isHovered = $0 }
+    }
+}
+
+private struct WorkspaceIconPillButton: View {
+    let symbol: String
+    let help: String
+    let action: () -> Void
+
+    @State private var isHovered = false
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(isHovered ? Color.primary : Color.secondary)
+                .frame(width: 28, height: 28)
+                .background {
+                    if isHovered {
+                        Circle()
+                            .fill(scheme == .dark ? Color.white.opacity(0.12) : Color.white.opacity(0.95))
+                            .shadow(color: Color.black.opacity(scheme == .dark ? 0.2 : 0.06), radius: 4, x: 0, y: 1)
+                    }
+                }
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .onHover { isHovered = $0 }
+    }
+}
