@@ -1,0 +1,505 @@
+import SwiftUI
+
+enum GitXTheme {
+    // OfferLoop-inspired vibrant accent gradient pairs
+    static let accentPairs: [(start: Color, end: Color, name: String)] = [
+        (Color(hex: 0xF06A4E), Color(hex: 0xD94E3B), "珊瑚橙红"),
+        (Color(hex: 0x4A8EF7), Color(hex: 0x2F66E8), "钴蓝"),
+        (Color(hex: 0xF29F3D), Color(hex: 0xDC6B28), "琥珀橙"),
+        (Color(hex: 0x39B87A), Color(hex: 0x1E8E62), "翡翠绿"),
+        (Color(hex: 0x32B5AD), Color(hex: 0x1C8B94), "青碧"),
+        (Color(hex: 0x8A63F2), Color(hex: 0x6242D4), "紫罗兰"),
+        (Color(hex: 0xEC5B8E), Color(hex: 0xC83A6B), "玫粉"),
+        (Color(hex: 0x5B6DF2), Color(hex: 0x3C49C9), "靛蓝")
+    ]
+
+    static func accentGradient(for index: Int) -> LinearGradient {
+        let pair = accentPairs[abs(index) % accentPairs.count]
+        return LinearGradient(
+            colors: [pair.start, pair.end],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+    }
+
+    static func accentColor(for index: Int) -> Color {
+        accentPairs[abs(index) % accentPairs.count].start
+    }
+
+    static func graphLaneColor(_ index: Int) -> Color {
+        let colors: [Color] = [
+            Color(hex: 0x3B82F6),
+            Color(hex: 0xEC5B8E),
+            Color(hex: 0x10B981),
+            Color(hex: 0xF59E0B),
+            Color(hex: 0x8B5CF6),
+            Color(hex: 0x06B6D4),
+            Color(hex: 0xEF4444),
+            Color(hex: 0x6366F1)
+        ]
+        return colors[abs(index) % colors.count]
+    }
+
+    // Heatmap intensity palette (warm emerald-teal inspired, crisp in both light & dark)
+    static func heatmapColor(level: Int, scheme: ColorScheme) -> Color {
+        if scheme == .dark {
+            switch level {
+            case ...0: return Color.white.opacity(0.07)
+            case 1: return Color(hex: 0x1F5E48)
+            case 2: return Color(hex: 0x268562)
+            case 3: return Color(hex: 0x33B07F)
+            default: return Color(hex: 0x4ED8A0)
+            }
+        } else {
+            switch level {
+            case ...0: return Color.black.opacity(0.055)
+            case 1: return Color(hex: 0xBCEAD5)
+            case 2: return Color(hex: 0x73D2A9)
+            case 3: return Color(hex: 0x2EB17C)
+            default: return Color(hex: 0x147A53)
+            }
+        }
+    }
+
+    static func canvasBackground(scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(hex: 0x0F1117) : Color(hex: 0xF6F7FB)
+    }
+
+    static func cardSurface(scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(hex: 0x181B24).opacity(0.92) : Color.white.opacity(0.88)
+    }
+
+    static func cardBorder(scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color.white.opacity(0.09) : Color.black.opacity(0.06)
+    }
+
+    static func subtleFill(scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.04)
+    }
+}
+
+extension Color {
+    init(hex: UInt32, opacity: Double = 1.0) {
+        let r = Double((hex >> 16) & 0xFF) / 255.0
+        let g = Double((hex >> 8) & 0xFF) / 255.0
+        let b = Double(hex & 0xFF) / 255.0
+        self.init(.sRGB, red: r, green: g, blue: b, opacity: opacity)
+    }
+}
+
+// MARK: - Ambient Soft Canvas Background
+
+struct AmbientCanvasBackground: View {
+    var accentIndex: Int = 2
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        ZStack {
+            GitXTheme.canvasBackground(scheme: scheme)
+
+            // Soft top ambient radial glow reminiscent of OfferLoop
+            RadialGradient(
+                colors: [
+                    GitXTheme.accentColor(for: accentIndex).opacity(scheme == .dark ? 0.16 : 0.14),
+                    Color.clear
+                ],
+                center: .topTrailing,
+                startRadius: 20,
+                endRadius: 680
+            )
+            RadialGradient(
+                colors: [
+                    Color(hex: 0x4A8EF7).opacity(scheme == .dark ? 0.10 : 0.08),
+                    Color.clear
+                ],
+                center: .topLeading,
+                startRadius: 20,
+                endRadius: 560
+            )
+        }
+        .ignoresSafeArea()
+    }
+}
+
+// MARK: - GlassCard Modifier & Container
+
+struct GlassCardModifier: ViewModifier {
+    var cornerRadius: CGFloat = 18
+    var padding: CGFloat = 16
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        content
+            .padding(padding)
+            .background {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(GitXTheme.cardSurface(scheme: scheme))
+                    .shadow(
+                        color: Color.black.opacity(scheme == .dark ? 0.28 : 0.06),
+                        radius: 14,
+                        x: 0,
+                        y: 6
+                    )
+                    .shadow(
+                        color: Color.black.opacity(scheme == .dark ? 0.15 : 0.025),
+                        radius: 2,
+                        x: 0,
+                        y: 1
+                    )
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(GitXTheme.cardBorder(scheme: scheme), lineWidth: 1)
+            }
+    }
+}
+
+extension View {
+    func glassCard(cornerRadius: CGFloat = 18, padding: CGFloat = 16) -> some View {
+        modifier(GlassCardModifier(cornerRadius: cornerRadius, padding: padding))
+    }
+}
+
+// MARK: - GlassPillSegmentedControl
+
+struct GlassPillSegmentedControl<Option: Hashable & Identifiable>: View {
+    let options: [Option]
+    @Binding var selection: Option
+    let label: (Option) -> String
+    var icon: ((Option) -> String)? = nil
+
+    @Namespace private var namespace
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(options) { option in
+                let isSelected = selection == option
+                Button {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                        selection = option
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        if let icon {
+                            Image(systemName: icon(option))
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        Text(label(option))
+                            .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(isSelected ? (scheme == .dark ? Color.white : Color.primary) : Color.secondary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background {
+                        if isSelected {
+                            Capsule(style: .continuous)
+                                .fill(scheme == .dark ? Color.white.opacity(0.16) : Color.white)
+                                .shadow(color: Color.black.opacity(scheme == .dark ? 0.25 : 0.08), radius: 5, x: 0, y: 2)
+                                .matchedGeometryEffect(id: "pill-active", in: namespace)
+                        }
+                    }
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(4)
+        .background {
+            Capsule(style: .continuous)
+                .fill(scheme == .dark ? Color.white.opacity(0.07) : Color.black.opacity(0.045))
+                .overlay {
+                    Capsule(style: .continuous)
+                        .strokeBorder(GitXTheme.cardBorder(scheme: scheme), lineWidth: 1)
+                }
+        }
+    }
+}
+
+// MARK: - FloatingGlassDock
+
+struct FloatingGlassDock: View {
+    @Binding var selection: NavigationDestination
+    var onAddRepo: () -> Void
+    @Namespace private var dockNamespace
+    @Environment(\.colorScheme) private var scheme
+
+    private enum DockTab: String, CaseIterable, Identifiable {
+        case dashboard = "全局总览"
+        case stats = "数据统计"
+        var id: String { rawValue }
+        var icon: String {
+            switch self {
+            case .dashboard: return "square.grid.2x2"
+            case .stats: return "chart.bar.xaxis"
+            }
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            HStack(spacing: 4) {
+                ForEach(DockTab.allCases) { tab in
+                    let isActive = (tab == .dashboard && selection == .dashboard)
+                        || (tab == .stats && selection == .globalStats)
+                    Button {
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                            selection = tab == .dashboard ? .dashboard : .globalStats
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: tab.icon)
+                                .font(.system(size: 12.5, weight: .semibold))
+                            Text(tab.rawValue)
+                                .font(.system(size: 12.5, weight: isActive ? .semibold : .medium))
+                        }
+                        .foregroundStyle(isActive ? Color(hex: 0x1D4ED8) : Color.primary.opacity(0.78))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background {
+                            if isActive {
+                                Capsule(style: .continuous)
+                                    .fill(scheme == .dark ? Color.white.opacity(0.18) : Color(hex: 0xE8F1FF))
+                                    .overlay {
+                                        Capsule(style: .continuous)
+                                            .strokeBorder(Color(hex: 0x4A8EF7).opacity(0.28), lineWidth: 1)
+                                    }
+                                    .matchedGeometryEffect(id: "dock-active", in: dockNamespace)
+                            }
+                        }
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(5)
+            .background(.ultraThinMaterial, in: Capsule(style: .continuous))
+            .overlay {
+                Capsule(style: .continuous)
+                    .strokeBorder(scheme == .dark ? Color.white.opacity(0.16) : Color.white.opacity(0.85), lineWidth: 1)
+            }
+            .shadow(color: Color.black.opacity(scheme == .dark ? 0.38 : 0.12), radius: 18, x: 0, y: 8)
+
+            Button(action: onAddRepo) {
+                Image(systemName: "plus")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(Color(hex: 0x1E8E62))
+                    .frame(width: 40, height: 40)
+                    .background(.ultraThinMaterial, in: Circle())
+                    .overlay {
+                        Circle()
+                            .strokeBorder(scheme == .dark ? Color.white.opacity(0.16) : Color.white.opacity(0.85), lineWidth: 1)
+                    }
+                    .shadow(color: Color.black.opacity(scheme == .dark ? 0.35 : 0.12), radius: 14, x: 0, y: 6)
+            }
+            .buttonStyle(.plain)
+            .help("添加本地仓库")
+        }
+    }
+}
+
+// MARK: - GradientHeroBanner & KPI Tile
+
+struct HeroKPITile: View {
+    let title: String
+    let value: String
+    let subtitle: String?
+
+    init(title: String, value: String, subtitle: String? = nil) {
+        self.title = title
+        self.value = value
+        self.subtitle = subtitle
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(Color.white.opacity(0.82))
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(value)
+                    .font(.system(size: 24, weight: .bold, design: .rounded))
+                    .foregroundStyle(Color.white)
+                    .contentTransition(.numericText())
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Color.white.opacity(0.75))
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .background {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color.white.opacity(0.18))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.26), lineWidth: 1)
+                }
+        }
+    }
+}
+
+struct GradientHeroBanner<HeaderAccessory: View, Content: View>: View {
+    let accentIndex: Int
+    @ViewBuilder let headerAccessory: HeaderAccessory
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            headerAccessory
+            content
+        }
+        .padding(20)
+        .background {
+            ZStack {
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .fill(GitXTheme.accentGradient(for: accentIndex))
+
+                // Subtle glossy sheen
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.22), Color.clear, Color.black.opacity(0.10)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+            }
+            .shadow(
+                color: GitXTheme.accentColor(for: accentIndex).opacity(0.32),
+                radius: 18,
+                x: 0,
+                y: 8
+            )
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.28), lineWidth: 1)
+        }
+    }
+}
+
+// MARK: - RepoAvatarBadge
+
+struct RepoAvatarBadge: View {
+    let name: String
+    let accentIndex: Int
+    var size: CGFloat = 34
+    var cornerRadius: CGFloat = 10
+
+    private var glyph: String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let first = trimmed.first else { return "G" }
+        return String(first).uppercased()
+    }
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .fill(GitXTheme.accentGradient(for: accentIndex))
+                .shadow(color: GitXTheme.accentColor(for: accentIndex).opacity(0.28), radius: 5, x: 0, y: 2)
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.3), lineWidth: 1)
+            Text(glyph)
+                .font(.system(size: size * 0.44, weight: .bold, design: .rounded))
+                .foregroundStyle(.white)
+        }
+        .frame(width: size, height: size)
+    }
+}
+
+// MARK: - StatusBadgePill
+
+struct StatusBadgePill: View {
+    let text: String
+    var icon: String? = nil
+    var tint: Color = .secondary
+    var filled: Bool = false
+
+    var body: some View {
+        HStack(spacing: 3.5) {
+            if let icon {
+                Image(systemName: icon)
+                    .font(.system(size: 9.5, weight: .semibold))
+            }
+            Text(text)
+                .font(.system(size: 10.5, weight: .semibold))
+                .lineLimit(1)
+        }
+        .foregroundStyle(filled ? Color.white : tint)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .background {
+            Capsule(style: .continuous)
+                .fill(filled ? tint : tint.opacity(0.13))
+        }
+    }
+}
+
+// MARK: - Toast Overlay
+
+struct ToastOverlay: View {
+    let toast: ToastItem
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: toast.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(toast.isError ? Color(hex: 0xEF4444) : Color(hex: 0x10B981))
+            Text(toast.message)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(.primary)
+                .lineLimit(2)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(.ultraThinMaterial, in: Capsule(style: .continuous))
+        .overlay {
+            Capsule(style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
+        }
+        .shadow(color: Color.black.opacity(0.14), radius: 14, x: 0, y: 6)
+    }
+}
+
+// MARK: - Relative Time Formatter
+
+enum DateDisplay {
+    private static let relative: RelativeDateTimeFormatter = {
+        let fmt = RelativeDateTimeFormatter()
+        fmt.locale = Locale(identifier: "zh_CN")
+        fmt.unitsStyle = .short
+        return fmt
+    }()
+
+    private static let fullDate: DateFormatter = {
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "zh_CN")
+        fmt.dateFormat = "yyyy年M月d日 EEEE"
+        return fmt
+    }()
+
+    private static let compactDateTime: DateFormatter = {
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "zh_CN")
+        fmt.dateFormat = "yyyy-MM-dd HH:mm"
+        return fmt
+    }()
+
+    static func relativeString(from date: Date?) -> String {
+        guard let date else { return "—" }
+        return relative.localizedString(for: date, relativeTo: Date())
+    }
+
+    static func fullDateString(from date: Date) -> String {
+        fullDate.string(from: date)
+    }
+
+    static func compactDateTimeString(from date: Date) -> String {
+        compactDateTime.string(from: date)
+    }
+}
