@@ -29,6 +29,37 @@ enum BranchesSubTab: String, CaseIterable, Identifiable, Sendable {
     var id: String { rawValue }
 }
 
+struct FlatFileTreeRow: Identifiable, Hashable, Sendable {
+    let id: String
+    let name: String
+    let depth: Int
+    let isDirectory: Bool
+    let change: GitFileChange?
+
+    static func flatten(changes: [GitFileChange], staged: Bool) -> [FlatFileTreeRow] {
+        let tree = FileTreeNode.buildTree(from: changes, staged: staged)
+        var result: [FlatFileTreeRow] = []
+        result.reserveCapacity(changes.count + 8)
+
+        func walk(_ nodes: [FileTreeNode], depth: Int) {
+            for node in nodes {
+                result.append(FlatFileTreeRow(
+                    id: node.id,
+                    name: node.name,
+                    depth: depth,
+                    isDirectory: node.isDirectory,
+                    change: node.change
+                ))
+                if !node.children.isEmpty {
+                    walk(node.children, depth: depth + 1)
+                }
+            }
+        }
+        walk(tree, depth: 0)
+        return result
+    }
+}
+
 @Observable
 @MainActor
 final class RepositoryWorkspaceModel {
@@ -41,10 +72,22 @@ final class RepositoryWorkspaceModel {
     var busyMessage: String = ""
     var errorMessage: String?
 
-    // Changes & Diff
-    var changes: [GitFileChange] = []
-    var fileFilterText: String = ""
-    var useTreeView: Bool = false
+    // Changes & Diff (cached derived lists so typing in composer doesn't re-filter or rebuild trees)
+    var changes: [GitFileChange] = [] {
+        didSet { rebuildFilteredFileLists() }
+    }
+    var fileFilterText: String = "" {
+        didSet { rebuildFilteredFileLists() }
+    }
+    var useTreeView: Bool = false {
+        didSet { rebuildTreeLists() }
+    }
+    private(set) var stagedFiles: [GitFileChange] = []
+    private(set) var unstagedFiles: [GitFileChange] = []
+    private(set) var stagedTreeRows: [FlatFileTreeRow] = []
+    private(set) var unstagedTreeRows: [FlatFileTreeRow] = []
+    private(set) var hasStagedChanges: Bool = false
+
     var selectedFile: GitFileChange?
     var selectedFileIsStaged: Bool = false
     var activeDiffFiles: [DiffFile] = []
@@ -60,6 +103,8 @@ final class RepositoryWorkspaceModel {
     // History & Graph
     var commits: [GitCommit] = []
     var graphRows: [CommitGraphRow] = []
+    var maxLanesOverall: Int = 2
+    private var commitRelativeDates: [String: String] = [:]
     var historyAllBranches: Bool = true
     var historyIncludeRemotes: Bool = true
     var historyTopoOrder: Bool = true
@@ -70,6 +115,7 @@ final class RepositoryWorkspaceModel {
     var selectedCommitDiffFiles: [DiffFile] = []
     var isLoadingHistory: Bool = false
     var hasMoreCommits: Bool = true
+    private var historyLoadedOnce: Bool = false
 
     // Branches / Stashes / Tags / Remotes
     var branches: [GitBranch] = []
@@ -78,6 +124,7 @@ final class RepositoryWorkspaceModel {
     var remotes: [GitRemote] = []
     var selectedStash: GitStash?
     var selectedStashDiffFiles: [DiffFile] = []
+    private var metaLoadedOnce: Bool = false
 
     // Single-repo Stats
     var repoStats: StatsSnapshot?
@@ -94,6 +141,8 @@ final class RepositoryWorkspaceModel {
     private var watcher: DirectoryWatcher?
     private weak var appStore: AppStore?
     private var diffLoadTask: Task<Void, Never>?
+    private var commitSelectTask: Task<Void, Never>?
+    private var commitFileDiffTask: Task<Void, Never>?
 
     init(repository: SavedRepository, appStore: AppStore) {
         self.repository = repository
@@ -117,22 +166,43 @@ final class RepositoryWorkspaceModel {
     func stopWatching() {
         watcher?.stop()
         watcher = nil
+        diffLoadTask?.cancel()
+        commitSelectTask?.cancel()
+        commitFileDiffTask?.cancel()
     }
 
-    // MARK: - Computed Lists
+    // MARK: - Cached Derived Lists
 
-    var stagedFiles: [GitFileChange] {
-        filterFiles(changes.filter { $0.isStaged && !$0.isConflicted })
-    }
-
-    var unstagedFiles: [GitFileChange] {
-        filterFiles(changes.filter { $0.isUnstaged || $0.isUntracked || $0.isConflicted })
-    }
-
-    private func filterFiles(_ list: [GitFileChange]) -> [GitFileChange] {
+    private func rebuildFilteredFileLists() {
         let query = fileFilterText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !query.isEmpty else { return list }
-        return list.filter { $0.path.lowercased().contains(query) }
+        let stagedRaw = changes.filter { $0.isStaged && !$0.isConflicted }
+        let unstagedRaw = changes.filter { $0.isUnstaged || $0.isUntracked || $0.isConflicted }
+
+        hasStagedChanges = !stagedRaw.isEmpty
+        if query.isEmpty {
+            stagedFiles = stagedRaw
+            unstagedFiles = unstagedRaw
+        } else {
+            stagedFiles = stagedRaw.filter { $0.path.lowercased().contains(query) }
+            unstagedFiles = unstagedRaw.filter { $0.path.lowercased().contains(query) }
+        }
+        if useTreeView {
+            rebuildTreeLists()
+        }
+    }
+
+    private func rebuildTreeLists() {
+        guard useTreeView else {
+            stagedTreeRows = []
+            unstagedTreeRows = []
+            return
+        }
+        stagedTreeRows = FlatFileTreeRow.flatten(changes: stagedFiles, staged: true)
+        unstagedTreeRows = FlatFileTreeRow.flatten(changes: unstagedFiles, staged: false)
+    }
+
+    func relativeDate(for commit: GitCommit) -> String {
+        commitRelativeDates[commit.hash] ?? DateDisplay.relativeString(from: commit.authorDate)
     }
 
     var localBranches: [GitBranch] { branches.filter { !$0.isRemote } }
@@ -141,16 +211,20 @@ final class RepositoryWorkspaceModel {
     var canCommit: Bool {
         let hasMessage = !commitSummary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         if isAmend { return hasMessage && !isBusy }
-        return hasMessage && !changes.filter({ $0.isStaged }).isEmpty && !isBusy
+        return hasMessage && hasStagedChanges && !isBusy
     }
 
     // MARK: - Loading & Refresh
 
+    /// Lean initial load: single git status snapshot + lightweight branch list for the header switcher.
+    /// History, tags, stashes, and remotes load lazily when their tabs or sheets open.
     func loadInitial() async {
-        await refreshStatusAndChanges()
-        async let b = loadBranchesAndMeta()
-        async let h = loadHistory(reset: true)
-        _ = await (b, h)
+        async let statusTask: Void = refreshStatusAndChanges()
+        async let branchesTask = GitService.branches(at: repository.path)
+        _ = await statusTask
+        if let fetchedBranches = try? await branchesTask {
+            branches = fetchedBranches
+        }
         startWatchingIfNeeded()
     }
 
@@ -164,7 +238,7 @@ final class RepositoryWorkspaceModel {
         case .history:
             await loadHistory(reset: true)
         case .branches:
-            await loadBranchesAndMeta()
+            await loadBranchesAndMeta(force: true)
         case .stats:
             await loadStats(force: true)
         }
@@ -177,27 +251,27 @@ final class RepositoryWorkspaceModel {
             appStore?.statusSummaries[repository.id] = .missing
             return
         }
-        async let summaryTask = GitService.statusSummary(at: path)
-        async let changesTask = GitService.workingChanges(at: path)
 
-        let summary = await summaryTask
-        statusSummary = summary
-        appStore?.statusSummaries[repository.id] = summary
+        let snapshot = await GitService.workspaceSnapshot(at: path)
+        statusSummary = snapshot.summary
+        appStore?.statusSummaries[repository.id] = snapshot.summary
+        changes = snapshot.changes
 
-        if let parsed = try? await changesTask {
-            changes = parsed.changes
-            // Keep selected file valid
-            if let sel = selectedFile {
-                let stillExists = parsed.changes.first { $0.path == sel.path && (selectedFileIsStaged ? $0.isStaged : ($0.isUnstaged || $0.isUntracked || $0.isConflicted)) }
-                if let updated = stillExists {
-                    selectedFile = updated
-                    await loadDiff(for: updated, staged: selectedFileIsStaged)
-                } else {
-                    autoSelectFirstFile()
+        if let sel = selectedFile {
+            let stillExists = snapshot.changes.first {
+                $0.path == sel.path && (selectedFileIsStaged ? $0.isStaged : ($0.isUnstaged || $0.isUntracked || $0.isConflicted))
+            }
+            if let updated = stillExists {
+                selectedFile = updated
+                diffLoadTask?.cancel()
+                diffLoadTask = Task { [weak self] in
+                    await self?.loadDiff(for: updated, staged: self?.selectedFileIsStaged ?? false)
                 }
             } else {
                 autoSelectFirstFile()
             }
+        } else {
+            autoSelectFirstFile()
         }
     }
 
@@ -370,7 +444,9 @@ final class RepositoryWorkspaceModel {
                 appStore?.showToast("提交成功")
             }
             await refreshStatusAndChanges()
-            await loadHistory(reset: true)
+            if historyLoadedOnce {
+                await loadHistory(reset: true)
+            }
             Task { await appStore?.loadGlobalStats(force: true) }
         } catch {
             errorMessage = error.localizedDescription
@@ -401,27 +477,33 @@ final class RepositoryWorkspaceModel {
     func pull(rebase: Bool = false) async {
         await performAction(rebase ? "Pull (Rebase)" : "拉取") {
             try await GitService.pull(at: self.repository.path, rebase: rebase)
-            await self.loadHistory(reset: true)
-            await self.loadBranchesAndMeta()
+            if self.historyLoadedOnce { await self.loadHistory(reset: true) }
+            if self.metaLoadedOnce { await self.loadBranchesAndMeta(force: true) }
         }
     }
 
     func push(tags: Bool = false, forceWithLease: Bool = false) async {
         await performAction(forceWithLease ? "强推 (with-lease)" : "推送") {
             try await GitService.push(at: self.repository.path, tags: tags, forceWithLease: forceWithLease)
-            await self.loadBranchesAndMeta()
+            if self.metaLoadedOnce { await self.loadBranchesAndMeta(force: true) }
         }
     }
 
     func fetch(prune: Bool = true) async {
         await performAction("抓取远端") {
             try await GitService.fetch(at: self.repository.path, prune: prune)
-            await self.loadHistory(reset: true)
-            await self.loadBranchesAndMeta()
+            if self.historyLoadedOnce { await self.loadHistory(reset: true) }
+            if self.metaLoadedOnce { await self.loadBranchesAndMeta(force: true) }
         }
     }
 
     // MARK: - History
+
+    func loadHistoryIfNeeded() async {
+        if !historyLoadedOnce {
+            await loadHistory(reset: true)
+        }
+    }
 
     func loadHistory(reset: Bool = false) async {
         if isLoadingHistory { return }
@@ -440,17 +522,39 @@ final class RepositoryWorkspaceModel {
                 limit: pageSize,
                 skip: skip
             )
+            let updatedCommits: [GitCommit]
             if reset {
-                commits = fetched
+                updatedCommits = fetched
             } else {
                 let existing = Set(commits.map(\.hash))
-                commits.append(contentsOf: fetched.filter { !existing.contains($0.hash) })
+                updatedCommits = commits + fetched.filter { !existing.contains($0.hash) }
             }
+
+            // Build graph layout and relative dates off the main thread.
+            let computed = await Task.detached(priority: .userInitiated) { () -> ([CommitGraphRow], Int, [String: String]) in
+                let rows = CommitGraphLayout.build(commits: updatedCommits)
+                let maxLanes = min(8, max(2, rows.map(\.maxLaneCount).max() ?? 2))
+                let now = Date()
+                let formatter = RelativeDateTimeFormatter()
+                formatter.locale = Locale(identifier: "zh_CN")
+                formatter.unitsStyle = .short
+                var dates: [String: String] = [:]
+                dates.reserveCapacity(updatedCommits.count)
+                for commit in updatedCommits {
+                    dates[commit.hash] = formatter.localizedString(for: commit.authorDate, relativeTo: now)
+                }
+                return (rows, maxLanes, dates)
+            }.value
+
+            commits = updatedCommits
+            graphRows = computed.0
+            maxLanesOverall = computed.1
+            commitRelativeDates = computed.2
             hasMoreCommits = fetched.count == pageSize
-            graphRows = CommitGraphLayout.build(commits: commits)
+            historyLoadedOnce = true
 
             if reset, let first = commits.first {
-                await selectCommit(first)
+                selectCommit(first)
             } else if reset {
                 selectedCommit = nil
                 selectedCommitFiles = []
@@ -461,32 +565,46 @@ final class RepositoryWorkspaceModel {
         }
     }
 
-    func selectCommit(_ commit: GitCommit) async {
+    func selectCommit(_ commit: GitCommit) {
         selectedCommit = commit
         selectedCommitFilePath = nil
         selectedCommitDiffFiles = []
-        do {
-            let files = try await GitService.commitFiles(at: repository.path, hash: commit.hash)
-            selectedCommitFiles = files
-            if let first = files.first {
-                await selectCommitFile(first.path)
+        commitSelectTask?.cancel()
+        commitFileDiffTask?.cancel()
+        commitSelectTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let files = try await GitService.commitFiles(at: self.repository.path, hash: commit.hash)
+                guard !Task.isCancelled else { return }
+                self.selectedCommitFiles = files
+                if let first = files.first {
+                    self.selectCommitFile(first.path)
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.selectedCommitFiles = []
             }
-        } catch {
-            selectedCommitFiles = []
         }
     }
 
-    func selectCommitFile(_ filePath: String) async {
+    func selectCommitFile(_ filePath: String) {
         guard let commit = selectedCommit else { return }
         selectedCommitFilePath = filePath
-        do {
-            selectedCommitDiffFiles = try await GitService.commitFileDiff(
-                at: repository.path,
-                hash: commit.hash,
-                filePath: filePath
-            )
-        } catch {
-            selectedCommitDiffFiles = []
+        commitFileDiffTask?.cancel()
+        commitFileDiffTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let diff = try await GitService.commitFileDiff(
+                    at: self.repository.path,
+                    hash: commit.hash,
+                    filePath: filePath
+                )
+                guard !Task.isCancelled else { return }
+                self.selectedCommitDiffFiles = diff
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.selectedCommitDiffFiles = []
+            }
         }
     }
 
@@ -519,7 +637,8 @@ final class RepositoryWorkspaceModel {
 
     // MARK: - Branches, Stashes, Tags, Remotes
 
-    func loadBranchesAndMeta() async {
+    func loadBranchesAndMeta(force: Bool = false) async {
+        if metaLoadedOnce && !force { return }
         async let b = GitService.branches(at: repository.path)
         async let t = GitService.tags(at: repository.path)
         async let s = GitService.stashes(at: repository.path)
@@ -529,6 +648,7 @@ final class RepositoryWorkspaceModel {
         tags = (try? await t) ?? []
         stashes = (try? await s) ?? []
         remotes = (try? await r) ?? []
+        metaLoadedOnce = true
 
         if let sel = selectedStash, let updated = stashes.first(where: { $0.ref == sel.ref }) {
             selectedStash = updated
@@ -543,32 +663,32 @@ final class RepositoryWorkspaceModel {
     func checkoutBranch(_ name: String) async {
         await performAction("切换至 \(name)") {
             try await GitService.checkoutBranch(at: self.repository.path, name: name)
-            await self.loadBranchesAndMeta()
-            await self.loadHistory(reset: true)
+            await self.loadBranchesAndMeta(force: true)
+            if self.historyLoadedOnce { await self.loadHistory(reset: true) }
         }
     }
 
     func createBranch(name: String, startPoint: String?, checkout: Bool) async {
         await performAction("创建分支 \(name)") {
             try await GitService.createBranch(at: self.repository.path, name: name, startPoint: startPoint, checkout: checkout)
-            await self.loadBranchesAndMeta()
-            await self.loadHistory(reset: true)
+            await self.loadBranchesAndMeta(force: true)
+            if self.historyLoadedOnce { await self.loadHistory(reset: true) }
         }
     }
 
     func deleteBranch(_ name: String, force: Bool = false) async {
         await performAction("删除分支 \(name)") {
             try await GitService.deleteBranch(at: self.repository.path, name: name, force: force)
-            await self.loadBranchesAndMeta()
-            await self.loadHistory(reset: true)
+            await self.loadBranchesAndMeta(force: true)
+            if self.historyLoadedOnce { await self.loadHistory(reset: true) }
         }
     }
 
     func mergeBranch(_ name: String) async {
         await performAction("合并分支 \(name)") {
             try await GitService.mergeBranch(at: self.repository.path, name: name)
-            await self.loadBranchesAndMeta()
-            await self.loadHistory(reset: true)
+            await self.loadBranchesAndMeta(force: true)
+            if self.historyLoadedOnce { await self.loadHistory(reset: true) }
         }
     }
 
@@ -582,8 +702,8 @@ final class RepositoryWorkspaceModel {
             for branch in merged {
                 try? await GitService.deleteBranch(at: repository.path, name: branch, force: false)
             }
-            await loadBranchesAndMeta()
-            await loadHistory(reset: true)
+            await loadBranchesAndMeta(force: true)
+            if historyLoadedOnce { await loadHistory(reset: true) }
             appStore?.showToast("已清理 \(merged.count) 个已合并分支")
         } catch {
             appStore?.showToast("清理失败：\(error.localizedDescription)", isError: true)
@@ -593,7 +713,7 @@ final class RepositoryWorkspaceModel {
     func saveStash(message: String, includeUntracked: Bool) async {
         await performAction("保存贮藏") {
             try await GitService.saveStash(at: self.repository.path, message: message, includeUntracked: includeUntracked)
-            await self.loadBranchesAndMeta()
+            await self.loadBranchesAndMeta(force: true)
         }
     }
 
@@ -605,37 +725,37 @@ final class RepositoryWorkspaceModel {
     func applyStash(_ stash: GitStash) async {
         await performAction("应用贮藏") {
             try await GitService.applyStash(at: self.repository.path, ref: stash.ref)
-            await self.loadBranchesAndMeta()
+            await self.loadBranchesAndMeta(force: true)
         }
     }
 
     func popStash(_ stash: GitStash) async {
         await performAction("弹出贮藏") {
             try await GitService.popStash(at: self.repository.path, ref: stash.ref)
-            await self.loadBranchesAndMeta()
+            await self.loadBranchesAndMeta(force: true)
         }
     }
 
     func dropStash(_ stash: GitStash) async {
         await performAction("删除贮藏") {
             try await GitService.dropStash(at: self.repository.path, ref: stash.ref)
-            await self.loadBranchesAndMeta()
+            await self.loadBranchesAndMeta(force: true)
         }
     }
 
     func createTag(name: String, target: String?, message: String?) async {
         await performAction("创建标签 \(name)") {
             try await GitService.createTag(at: self.repository.path, name: name, target: target, message: message)
-            await self.loadBranchesAndMeta()
-            await self.loadHistory(reset: true)
+            await self.loadBranchesAndMeta(force: true)
+            if self.historyLoadedOnce { await self.loadHistory(reset: true) }
         }
     }
 
     func deleteTag(_ name: String) async {
         await performAction("删除标签 \(name)") {
             try await GitService.deleteTag(at: self.repository.path, name: name)
-            await self.loadBranchesAndMeta()
-            await self.loadHistory(reset: true)
+            await self.loadBranchesAndMeta(force: true)
+            if self.historyLoadedOnce { await self.loadHistory(reset: true) }
         }
     }
 

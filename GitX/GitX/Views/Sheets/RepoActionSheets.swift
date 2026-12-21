@@ -209,6 +209,7 @@ struct RepoSettingsSheet: View {
         .padding(20)
         .frame(width: 500)
         .task {
+            await model.loadBranchesAndMeta()
             userName = await GitService.readLocalConfig(at: model.repository.path, key: "user.name")
             userEmail = await GitService.readLocalConfig(at: model.repository.path, key: "user.email")
             remoteURL = model.remotes.first(where: { $0.name == "origin" })?.fetchURL ?? ""
@@ -227,7 +228,7 @@ struct RepoSettingsSheet: View {
                    model.remotes.contains(where: { $0.name == "origin" }) {
                     try await GitService.setRemoteURL(at: model.repository.path, name: "origin", url: remoteURL)
                 }
-                await model.loadBranchesAndMeta()
+                await model.loadBranchesAndMeta(force: true)
             } else {
                 try gitignoreText.write(to: gitignoreURL, atomically: true, encoding: .utf8)
                 await model.refreshStatusAndChanges()

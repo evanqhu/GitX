@@ -158,14 +158,13 @@ struct HistoryView: View {
         } message: {
             Text(resetTarget?.mode == "--hard" ? "Hard Reset 会丢弃工作区与暂存区中的所有未提交改动！" : "将当前分支指针移动到目标提交。")
         }
-    }
-
-    private var maxLanesOverall: Int {
-        min(8, max(2, model.graphRows.map(\.maxLaneCount).max() ?? 2))
+        .task {
+            await model.loadHistoryIfNeeded()
+        }
     }
 
     private var graphColumnWidth: CGFloat {
-        max(56, CGFloat(maxLanesOverall) * laneSpacing + 18)
+        max(56, CGFloat(model.maxLanesOverall) * laneSpacing + 18)
     }
 
     private func commitRow(_ row: CommitGraphRow) -> some View {
@@ -260,7 +259,7 @@ struct HistoryView: View {
                 .lineLimit(1)
                 .frame(width: 110, alignment: .leading)
 
-            Text(DateDisplay.relativeString(from: row.commit.authorDate))
+            Text(model.relativeDate(for: row.commit))
                 .font(.system(size: 11))
                 .foregroundStyle(.tertiary)
                 .frame(width: 84, alignment: .trailing)
@@ -270,7 +269,7 @@ struct HistoryView: View {
         .background(isSelected ? GitXTheme.accentColor(for: model.repository.accentIndex).opacity(0.14) : Color.clear)
         .contentShape(Rectangle())
         .onTapGesture {
-            Task { await model.selectCommit(row.commit) }
+            model.selectCommit(row.commit)
         }
         .contextMenu {
             Button("复制 Commit Hash") {
@@ -381,7 +380,7 @@ struct HistoryView: View {
                         .foregroundStyle(.secondary)
 
                     ScrollView {
-                        VStack(spacing: 2) {
+                        LazyVStack(spacing: 2) {
                             ForEach(model.selectedCommitFiles) { file in
                                 let isSelected = model.selectedCommitFilePath == file.path
                                 HStack(spacing: 6) {
@@ -410,7 +409,7 @@ struct HistoryView: View {
                                 .background(isSelected ? GitXTheme.accentColor(for: model.repository.accentIndex).opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                                 .contentShape(Rectangle())
                                 .onTapGesture {
-                                    Task { await model.selectCommitFile(file.path) }
+                                    model.selectCommitFile(file.path)
                                 }
                             }
                         }

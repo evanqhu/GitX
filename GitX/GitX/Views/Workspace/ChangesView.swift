@@ -2,15 +2,13 @@ import SwiftUI
 
 struct ChangesView: View {
     @Bindable var model: RepositoryWorkspaceModel
-    @Environment(AppStore.self) private var store
     @Environment(\.colorScheme) private var scheme
     @State private var filePendingDiscard: GitFileChange?
 
     var body: some View {
         HSplitView {
-            // Left: File status lists + Commit Composer
+            // Left: File status lists + isolated Commit Composer
             VStack(spacing: 10) {
-                // Toolbar
                 HStack(spacing: 8) {
                     HStack(spacing: 5) {
                         Image(systemName: "magnifyingglass")
@@ -37,23 +35,23 @@ struct ChangesView: View {
                     .help(model.useTreeView ? "切换为平铺列表" : "切换为目录树视图")
                 }
 
-                // Staged & Unstaged sections
+                // Staged & Unstaged sections (virtualized LazyVStack)
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        // Staged
+                    LazyVStack(alignment: .leading, spacing: 12) {
                         fileSection(
                             title: "已暂存 (Staged)",
                             files: model.stagedFiles,
+                            treeRows: model.stagedTreeRows,
                             staged: true,
                             accent: Color(hex: 0x10B981),
                             bulkTitle: "全部取消",
                             bulkAction: { Task { await model.unstageAll() } }
                         )
 
-                        // Unstaged / Untracked / Conflicted
                         fileSection(
                             title: "未暂存 / 未跟踪",
                             files: model.unstagedFiles,
+                            treeRows: model.unstagedTreeRows,
                             staged: false,
                             accent: Color(hex: 0xF06A4E),
                             bulkTitle: "全部暂存",
@@ -64,15 +62,15 @@ struct ChangesView: View {
                 }
                 .frame(maxHeight: .infinity)
 
-                // Commit Composer Card
-                commitComposer
+                // Isolated subview so typing never re-renders file lists or DiffView
+                CommitComposerView(model: model)
             }
             .padding(.leading, 16)
             .padding(.trailing, 8)
             .padding(.bottom, 14)
             .frame(minWidth: 280, idealWidth: 340, maxWidth: 460)
 
-            // Right: Diff Viewer
+            // Right: Native Virtualized Diff Viewer
             VStack(alignment: .leading, spacing: 0) {
                 if let file = model.selectedFile {
                     DiffView(
@@ -133,6 +131,7 @@ struct ChangesView: View {
     private func fileSection(
         title: String,
         files: [GitFileChange],
+        treeRows: [FlatFileTreeRow],
         staged: Bool,
         accent: Color,
         bulkTitle: String,
@@ -169,14 +168,27 @@ struct ChangesView: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 8)
             } else if model.useTreeView {
-                let nodes = FileTreeNode.buildTree(from: files, staged: staged)
-                VStack(alignment: .leading, spacing: 2) {
-                    ForEach(nodes) { node in
-                        treeNodeView(node, staged: staged, depth: 0)
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    ForEach(treeRows) { row in
+                        if row.isDirectory {
+                            HStack(spacing: 5) {
+                                Image(systemName: "folder.fill")
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(.secondary)
+                                Text(row.name)
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            .padding(.leading, CGFloat(row.depth * 14 + 6))
+                            .padding(.vertical, 3)
+                        } else if let change = row.change {
+                            fileRow(change, staged: staged, indent: CGFloat(row.depth * 14))
+                        }
                     }
                 }
             } else {
-                VStack(spacing: 2) {
+                LazyVStack(spacing: 2) {
                     ForEach(files) { file in
                         fileRow(file, staged: staged)
                     }
@@ -184,35 +196,6 @@ struct ChangesView: View {
             }
         }
         .glassCard(cornerRadius: 14, padding: 10)
-    }
-
-    private func treeNodeView(_ node: FileTreeNode, staged: Bool, depth: Int) -> AnyView {
-        if node.isDirectory {
-            return AnyView(
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 5) {
-                        Image(systemName: "folder.fill")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.secondary)
-                        Text(node.name)
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.leading, CGFloat(depth * 14 + 6))
-                    .padding(.vertical, 3)
-
-                    ForEach(node.children) { child in
-                        treeNodeView(child, staged: staged, depth: depth + 1)
-                    }
-                }
-            )
-        } else if let change = node.change {
-            return AnyView(
-                fileRow(change, staged: staged, indent: CGFloat(depth * 14))
-            )
-        } else {
-            return AnyView(EmptyView())
-        }
     }
 
     private func fileRow(_ file: GitFileChange, staged: Bool, indent: CGFloat = 0) -> some View {
@@ -301,7 +284,24 @@ struct ChangesView: View {
         }
     }
 
-    private var commitComposer: some View {
+    private func badgeColor(for kind: GitChangeKind) -> Color {
+        switch kind {
+        case .modified: return Color(hex: 0xF59E0B)
+        case .added: return Color(hex: 0x10B981)
+        case .deleted: return Color(hex: 0xEF4444)
+        case .renamed, .copied: return Color(hex: 0x3B82F6)
+        case .untracked: return Color(hex: 0x8B5CF6)
+        case .unmerged: return Color(hex: 0xDC2626)
+        }
+    }
+}
+
+private struct CommitComposerView: View {
+    @Bindable var model: RepositoryWorkspaceModel
+    @Environment(AppStore.self) private var store
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("提交说明")
@@ -385,16 +385,5 @@ struct ChangesView: View {
             }
         }
         .glassCard(cornerRadius: 14, padding: 12)
-    }
-
-    private func badgeColor(for kind: GitChangeKind) -> Color {
-        switch kind {
-        case .modified: return Color(hex: 0xF59E0B)
-        case .added: return Color(hex: 0x10B981)
-        case .deleted: return Color(hex: 0xEF4444)
-        case .renamed, .copied: return Color(hex: 0x3B82F6)
-        case .untracked: return Color(hex: 0x8B5CF6)
-        case .unmerged: return Color(hex: 0xDC2626)
-        }
     }
 }
