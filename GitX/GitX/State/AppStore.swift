@@ -9,28 +9,40 @@ struct ToastItem: Identifiable, Equatable {
     let isError: Bool
 }
 
+private final class WeakWindowBox {
+    weak var window: NSWindow?
+    var observer: NSObjectProtocol?
+
+    init(_ window: NSWindow) {
+        self.window = window
+    }
+
+    deinit {
+        if let observer {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+}
+
 @Observable
 @MainActor
 final class AppStore {
     var groups: [RepositoryGroup] = []
     var repositories: [SavedRepository] = []
     var statusSummaries: [UUID: RepositoryStatusSummary] = [:]
-    var openTabRepoIds: [UUID] = []
-    var pinnedTabRepoIds: Set<UUID> = []
-    var recentRepoIds: [UUID] = []
     var showRepoRefDrawer: Bool = true
-    var selectedDestination: NavigationDestination = .dashboard {
-        didSet {
-            if case let .repository(id) = selectedDestination {
-                recordRepositoryVisit(id)
-            }
-        }
-    }
     var searchText: String = ""
     var activeFilter: RepoFilter = .all
     var settings: AppSettings = AppSettings()
 
+    // Multi-window session management
+    let primarySession: WindowSession
+    var windowSessions: [UUID: WindowSession] = [:]
+    var activeWindowId: UUID?
+
     private var workspaceCache: [UUID: RepositoryWorkspaceModel] = [:]
+    private var windowRegistry: [UUID: WeakWindowBox] = [:]
+    private var pendingWindowOrigins: [UUID: NSPoint] = [:]
     private var isBootstrappingStore: Bool = true
 
     var globalStats: StatsSnapshot?
@@ -41,12 +53,10 @@ final class AppStore {
     var toast: ToastItem?
 
     // Sheet & overlay state
-    var isSidebarVisible: Bool = true
     var showCloneSheet: Bool = false
     var showScanSheet: Bool = false
     var showSourcetreeImportSheet: Bool = false
     var showNewGroupSheet: Bool = false
-    var showQuickSwitcher: Bool = false
     var showSettingsWindowHint: Bool = false
 
     private let persistence: RepoStorePersistence
@@ -62,14 +72,159 @@ final class AppStore {
         let validIds = Set(catalog.repositories.map(\.id))
         let restoredOpen = (catalog.openTabRepoIds ?? []).filter { validIds.contains($0) }
         let restoredPinned = Set((catalog.pinnedTabRepoIds ?? []).filter { validIds.contains($0) && restoredOpen.contains($0) })
-        self.pinnedTabRepoIds = restoredPinned
-        self.openTabRepoIds = restoredOpen.filter { restoredPinned.contains($0) } + restoredOpen.filter { !restoredPinned.contains($0) }
-        self.recentRepoIds = self.openTabRepoIds
+        let orderedOpen = restoredOpen.filter { restoredPinned.contains($0) } + restoredOpen.filter { !restoredPinned.contains($0) }
+
+        self.primarySession = WindowSession(
+            isPrimary: true,
+            selectedDestination: .dashboard,
+            openTabRepoIds: orderedOpen,
+            pinnedTabRepoIds: restoredPinned,
+            recentRepoIds: orderedOpen,
+            isSidebarVisible: true
+        )
+        self.windowSessions[self.primarySession.id] = self.primarySession
+        self.activeWindowId = self.primarySession.id
+
+        self.primarySession.bindVisitHandler { [weak self] repoId in
+            guard let self else { return }
+            self.recordRepositoryVisit(repoId, in: self.primarySession)
+        }
         self.isBootstrappingStore = false
 
         if NSApp != nil {
             applyAppearance()
         }
+    }
+
+    // MARK: - Active Window Convenience Forwarders
+
+    var activeSession: WindowSession {
+        if let activeWindowId, let session = windowSessions[activeWindowId] {
+            return session
+        }
+        return primarySession
+    }
+
+    var selectedDestination: NavigationDestination {
+        get { activeSession.selectedDestination }
+        set { activeSession.selectedDestination = newValue }
+    }
+
+    var openTabRepoIds: [UUID] {
+        get { activeSession.openTabRepoIds }
+        set { activeSession.openTabRepoIds = newValue }
+    }
+
+    var pinnedTabRepoIds: Set<UUID> {
+        get { activeSession.pinnedTabRepoIds }
+        set { activeSession.pinnedTabRepoIds = newValue }
+    }
+
+    var recentRepoIds: [UUID] {
+        get { activeSession.recentRepoIds }
+        set { activeSession.recentRepoIds = newValue }
+    }
+
+    var isSidebarVisible: Bool {
+        get { activeSession.isSidebarVisible }
+        set { activeSession.isSidebarVisible = newValue }
+    }
+
+    var showQuickSwitcher: Bool {
+        get { activeSession.showQuickSwitcher }
+        set { activeSession.showQuickSwitcher = newValue }
+    }
+
+    var previousRepositoryName: String? {
+        activeSession.previousRepositoryName(in: repositories)
+    }
+
+    // MARK: - Window Registry & Lifecycle
+
+    func session(for id: UUID) -> WindowSession? {
+        windowSessions[id]
+    }
+
+    func otherWindowSessions(excluding sessionId: UUID) -> [WindowSession] {
+        windowSessions.values
+            .filter { $0.id != sessionId }
+            .sorted { lhs, rhs in
+                if lhs.isPrimary != rhs.isPrimary { return lhs.isPrimary }
+                return lhs.displayTitle(in: repositories).localizedStandardCompare(rhs.displayTitle(in: repositories)) == .orderedAscending
+            }
+    }
+
+    func registerWindow(_ window: NSWindow, for sessionId: UUID) {
+        if let existing = windowRegistry[sessionId], existing.window === window {
+            applyPendingOriginIfNeeded(for: sessionId, window: window)
+            return
+        }
+
+        window.identifier = NSUserInterfaceItemIdentifier("gitx-window-\(sessionId.uuidString)")
+        let box = WeakWindowBox(window)
+        box.observer = NotificationCenter.default.addObserver(
+            forName: NSWindow.didBecomeKeyNotification,
+            object: window,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.activeWindowId = sessionId
+            }
+        }
+        windowRegistry[sessionId] = box
+        activeWindowId = sessionId
+        applyPendingOriginIfNeeded(for: sessionId, window: window)
+    }
+
+    private func applyPendingOriginIfNeeded(for sessionId: UUID, window: NSWindow) {
+        guard let dropPoint = pendingWindowOrigins.removeValue(forKey: sessionId) else { return }
+        let frameSize = window.frame.size
+        var origin = NSPoint(x: dropPoint.x - frameSize.width * 0.25, y: dropPoint.y - frameSize.height + 40)
+        if let screen = NSScreen.screens.first(where: { $0.visibleFrame.contains(dropPoint) }) ?? NSScreen.main {
+            let visible = screen.visibleFrame
+            origin.x = min(max(origin.x, visible.minX + 12), visible.maxX - frameSize.width - 12)
+            origin.y = min(max(origin.y, visible.minY + 12), visible.maxY - frameSize.height - 12)
+        }
+        window.setFrameOrigin(origin)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    func unregisterSecondarySession(_ sessionId: UUID) {
+        guard let session = windowSessions[sessionId], !session.isPrimary else { return }
+        let orphanedRepos = session.openTabRepoIds
+        windowSessions.removeValue(forKey: sessionId)
+        windowRegistry.removeValue(forKey: sessionId)
+        pendingWindowOrigins.removeValue(forKey: sessionId)
+
+        if activeWindowId == sessionId {
+            activeWindowId = primarySession.id
+        }
+
+        for repoId in orphanedRepos {
+            evictWorkspaceIfUnused(repoId)
+        }
+    }
+
+    func windowSessionId(atScreenPoint point: NSPoint, excluding sourceSessionId: UUID) -> UUID? {
+        let prefix = "gitx-window-"
+        guard let app = NSApp else { return nil }
+        for window in app.orderedWindows {
+            guard window.isVisible,
+                  let identifier = window.identifier?.rawValue,
+                  identifier.hasPrefix(prefix),
+                  let uuid = UUID(uuidString: String(identifier.dropFirst(prefix.count))),
+                  uuid != sourceSessionId,
+                  windowSessions[uuid] != nil,
+                  window.frame.contains(point) else {
+                continue
+            }
+            return uuid
+        }
+        return nil
+    }
+
+    func windowFrame(for sessionId: UUID) -> NSRect? {
+        windowRegistry[sessionId]?.window?.frame
     }
 
     // MARK: - Active Tabs & Workspace Cache
@@ -83,134 +238,285 @@ final class AppStore {
         return created
     }
 
-    func openRepository(_ repoId: UUID) {
-        guard repositories.contains(where: { $0.id == repoId }) else { return }
-        selectedDestination = .repository(repoId)
+    private func evictWorkspaceIfUnused(_ repoId: UUID) {
+        let stillOpenSomewhere = windowSessions.values.contains { $0.openTabRepoIds.contains(repoId) }
+        if !stillOpenSomewhere, let model = workspaceCache.removeValue(forKey: repoId) {
+            model.stopWatching()
+        }
     }
 
-    private func recordRepositoryVisit(_ repoId: UUID) {
+    func openRepository(_ repoId: UUID, in targetSession: WindowSession? = nil) {
+        guard repositories.contains(where: { $0.id == repoId }) else { return }
+        let session = targetSession ?? activeSession
+        session.selectedDestination = .repository(repoId)
+    }
+
+    private func recordRepositoryVisit(_ repoId: UUID, in session: WindowSession) {
         guard !isBootstrappingStore, repositories.contains(where: { $0.id == repoId }) else { return }
         var didChangeTabs = false
-        if !openTabRepoIds.contains(repoId) {
-            openTabRepoIds.append(repoId)
+        if !session.openTabRepoIds.contains(repoId) {
+            session.openTabRepoIds.append(repoId)
             didChangeTabs = true
         }
-        recentRepoIds.removeAll { $0 == repoId }
-        recentRepoIds.insert(repoId, at: 0)
-        if didChangeTabs {
+        session.recentRepoIds.removeAll { $0 == repoId }
+        session.recentRepoIds.insert(repoId, at: 0)
+        if didChangeTabs && session.isPrimary {
             saveCatalog()
         }
     }
 
-    func closeTab(_ repoId: UUID) {
-        guard let idx = openTabRepoIds.firstIndex(of: repoId) else { return }
-        openTabRepoIds.remove(at: idx)
-        pinnedTabRepoIds.remove(repoId)
-        recentRepoIds.removeAll { $0 == repoId }
+    func closeTab(_ repoId: UUID, in targetSession: WindowSession? = nil) {
+        let session = targetSession ?? activeSession
+        guard let idx = session.openTabRepoIds.firstIndex(of: repoId) else { return }
+        session.openTabRepoIds.remove(at: idx)
+        session.pinnedTabRepoIds.remove(repoId)
+        session.recentRepoIds.removeAll { $0 == repoId }
 
-        if let model = workspaceCache.removeValue(forKey: repoId) {
-            model.stopWatching()
-        }
-
-        if case let .repository(activeId) = selectedDestination, activeId == repoId {
-            if !openTabRepoIds.isEmpty {
-                let nextIdx = min(idx, openTabRepoIds.count - 1)
-                selectedDestination = .repository(openTabRepoIds[nextIdx])
+        if session.openTabRepoIds.isEmpty && !session.isPrimary {
+            closeWindow(for: session.id)
+        } else if case let .repository(activeId) = session.selectedDestination, activeId == repoId {
+            if !session.openTabRepoIds.isEmpty {
+                let nextIdx = min(idx, session.openTabRepoIds.count - 1)
+                session.selectedDestination = .repository(session.openTabRepoIds[nextIdx])
             } else {
-                selectedDestination = .dashboard
+                session.selectedDestination = .dashboard
             }
         }
-        saveCatalog()
+
+        evictWorkspaceIfUnused(repoId)
+        if session.isPrimary {
+            saveCatalog()
+        }
     }
 
-    func closeOtherTabs(keeping repoId: UUID) {
-        let toClose = openTabRepoIds.filter { $0 != repoId && !pinnedTabRepoIds.contains($0) }
+    func closeOtherTabs(keeping repoId: UUID, in targetSession: WindowSession? = nil) {
+        let session = targetSession ?? activeSession
+        let toClose = session.openTabRepoIds.filter { $0 != repoId && !session.pinnedTabRepoIds.contains($0) }
         for id in toClose {
-            openTabRepoIds.removeAll { $0 == id }
-            recentRepoIds.removeAll { $0 == id }
-            if let model = workspaceCache.removeValue(forKey: id) {
-                model.stopWatching()
-            }
+            session.openTabRepoIds.removeAll { $0 == id }
+            session.recentRepoIds.removeAll { $0 == id }
         }
-        if !openTabRepoIds.contains(repoId), repositories.contains(where: { $0.id == repoId }) {
-            openTabRepoIds.append(repoId)
+        if !session.openTabRepoIds.contains(repoId), repositories.contains(where: { $0.id == repoId }) {
+            session.openTabRepoIds.append(repoId)
         }
-        selectedDestination = .repository(repoId)
-        saveCatalog()
-    }
-
-    func closeAllUnpinnedTabs() {
-        let toClose = openTabRepoIds.filter { !pinnedTabRepoIds.contains($0) }
+        session.selectedDestination = .repository(repoId)
         for id in toClose {
-            openTabRepoIds.removeAll { $0 == id }
-            recentRepoIds.removeAll { $0 == id }
-            if let model = workspaceCache.removeValue(forKey: id) {
-                model.stopWatching()
-            }
+            evictWorkspaceIfUnused(id)
         }
-        if case let .repository(activeId) = selectedDestination, !openTabRepoIds.contains(activeId) {
-            selectedDestination = openTabRepoIds.first.map { .repository($0) } ?? .dashboard
+        if session.isPrimary {
+            saveCatalog()
         }
-        saveCatalog()
     }
 
-    func togglePinTab(_ repoId: UUID) {
-        if !openTabRepoIds.contains(repoId) {
-            openTabRepoIds.append(repoId)
+    func closeAllUnpinnedTabs(in targetSession: WindowSession? = nil) {
+        let session = targetSession ?? activeSession
+        let toClose = session.openTabRepoIds.filter { !session.pinnedTabRepoIds.contains($0) }
+        for id in toClose {
+            session.openTabRepoIds.removeAll { $0 == id }
+            session.recentRepoIds.removeAll { $0 == id }
         }
-        if pinnedTabRepoIds.contains(repoId) {
-            pinnedTabRepoIds.remove(repoId)
+        if session.openTabRepoIds.isEmpty && !session.isPrimary {
+            closeWindow(for: session.id)
+        } else if case let .repository(activeId) = session.selectedDestination, !session.openTabRepoIds.contains(activeId) {
+            session.selectedDestination = session.openTabRepoIds.first.map { .repository($0) } ?? .dashboard
+        }
+        for id in toClose {
+            evictWorkspaceIfUnused(id)
+        }
+        if session.isPrimary {
+            saveCatalog()
+        }
+    }
+
+    func togglePinTab(_ repoId: UUID, in targetSession: WindowSession? = nil) {
+        let session = targetSession ?? activeSession
+        if !session.openTabRepoIds.contains(repoId) {
+            session.openTabRepoIds.append(repoId)
+        }
+        if session.pinnedTabRepoIds.contains(repoId) {
+            session.pinnedTabRepoIds.remove(repoId)
         } else {
-            pinnedTabRepoIds.insert(repoId)
+            session.pinnedTabRepoIds.insert(repoId)
         }
-        let pinned = openTabRepoIds.filter { pinnedTabRepoIds.contains($0) }
-        let unpinned = openTabRepoIds.filter { !pinnedTabRepoIds.contains($0) }
-        openTabRepoIds = pinned + unpinned
-        saveCatalog()
+        let pinned = session.openTabRepoIds.filter { session.pinnedTabRepoIds.contains($0) }
+        let unpinned = session.openTabRepoIds.filter { !session.pinnedTabRepoIds.contains($0) }
+        session.openTabRepoIds = pinned + unpinned
+        if session.isPrimary {
+            saveCatalog()
+        }
     }
 
-    func switchToPreviousRepository() {
+    func reorderTab(_ repoId: UUID, before targetRepoId: UUID, in session: WindowSession) {
+        guard repoId != targetRepoId,
+              let sourceIdx = session.openTabRepoIds.firstIndex(of: repoId),
+              let targetIdx = session.openTabRepoIds.firstIndex(of: targetRepoId) else {
+            return
+        }
+        let isSourcePinned = session.pinnedTabRepoIds.contains(repoId)
+        let isTargetPinned = session.pinnedTabRepoIds.contains(targetRepoId)
+        // Respect pinned group boundary
+        guard isSourcePinned == isTargetPinned else { return }
+
+        session.openTabRepoIds.remove(at: sourceIdx)
+        let insertIdx = sourceIdx < targetIdx ? targetIdx - 1 : targetIdx
+        session.openTabRepoIds.insert(repoId, at: max(0, min(insertIdx, session.openTabRepoIds.count)))
+        if session.isPrimary {
+            saveCatalog()
+        }
+    }
+
+    func transferTab(
+        _ repoId: UUID,
+        from sourceSessionId: UUID?,
+        to targetSessionId: UUID,
+        before targetRepoId: UUID? = nil
+    ) {
+        guard repositories.contains(where: { $0.id == repoId }),
+              let targetSession = windowSessions[targetSessionId] else {
+            return
+        }
+
+        // Same-window reorder shortcut
+        if sourceSessionId == targetSessionId {
+            if let targetRepoId {
+                reorderTab(repoId, before: targetRepoId, in: targetSession)
+            }
+            targetSession.selectedDestination = .repository(repoId)
+            return
+        }
+
+        // Insert into target session (deduplicating if already present)
+        targetSession.openTabRepoIds.removeAll { $0 == repoId }
+        if let targetRepoId, let targetIdx = targetSession.openTabRepoIds.firstIndex(of: targetRepoId) {
+            targetSession.openTabRepoIds.insert(repoId, at: targetIdx)
+        } else {
+            targetSession.openTabRepoIds.append(repoId)
+        }
+        targetSession.recentRepoIds.removeAll { $0 == repoId }
+        targetSession.recentRepoIds.insert(repoId, at: 0)
+        targetSession.selectedDestination = .repository(repoId)
+
+        // Remove from source session if this was a cross-window tab transfer
+        if let sourceSessionId, let sourceSession = windowSessions[sourceSessionId] {
+            sourceSession.openTabRepoIds.removeAll { $0 == repoId }
+            sourceSession.pinnedTabRepoIds.remove(repoId)
+            sourceSession.recentRepoIds.removeAll { $0 == repoId }
+
+            if sourceSession.openTabRepoIds.isEmpty && !sourceSession.isPrimary {
+                closeWindow(for: sourceSession.id)
+            } else if case let .repository(activeId) = sourceSession.selectedDestination, activeId == repoId {
+                sourceSession.selectedDestination = sourceSession.openTabRepoIds.first.map { .repository($0) } ?? .dashboard
+            }
+            if sourceSession.isPrimary {
+                saveCatalog()
+            }
+        }
+
+        if targetSession.isPrimary {
+            saveCatalog()
+        }
+
+        windowRegistry[targetSessionId]?.window?.makeKeyAndOrderFront(nil)
+        activeWindowId = targetSessionId
+    }
+
+    @discardableResult
+    func detachTabToNewWindow(_ repoId: UUID, from sourceSessionId: UUID, screenPoint: NSPoint? = nil) -> UUID? {
+        guard repositories.contains(where: { $0.id == repoId }),
+              let sourceSession = windowSessions[sourceSessionId] else {
+            return nil
+        }
+
+        // Prevent tearing off the sole tab of a secondary window
+        if !sourceSession.isPrimary && sourceSession.openTabRepoIds.count <= 1 {
+            return nil
+        }
+
+        // Remove from source session
+        sourceSession.openTabRepoIds.removeAll { $0 == repoId }
+        sourceSession.pinnedTabRepoIds.remove(repoId)
+        sourceSession.recentRepoIds.removeAll { $0 == repoId }
+        if case let .repository(activeId) = sourceSession.selectedDestination, activeId == repoId {
+            sourceSession.selectedDestination = sourceSession.openTabRepoIds.first.map { .repository($0) } ?? .dashboard
+        }
+        if sourceSession.isPrimary {
+            saveCatalog()
+        }
+
+        // Create secondary session reusing the shared workspaceCache
+        let newSession = makeSecondarySession(with: repoId)
+        if let screenPoint {
+            pendingWindowOrigins[newSession.id] = screenPoint
+        }
+        return newSession.id
+    }
+
+    @discardableResult
+    func openNewWindow(with repoId: UUID? = nil) -> UUID {
+        let newSession = makeSecondarySession(with: repoId)
+        return newSession.id
+    }
+
+    private func makeSecondarySession(with repoId: UUID?) -> WindowSession {
+        let hasRepo = repoId.flatMap { id in repositories.contains(where: { $0.id == id }) ? id : nil }
+        let newSession = WindowSession(
+            isPrimary: false,
+            selectedDestination: hasRepo.map { .repository($0) } ?? .dashboard,
+            openTabRepoIds: hasRepo.map { [$0] } ?? [],
+            pinnedTabRepoIds: [],
+            recentRepoIds: hasRepo.map { [$0] } ?? [],
+            isSidebarVisible: hasRepo == nil
+        )
+        newSession.bindVisitHandler { [weak self, weak newSession] id in
+            guard let self, let newSession else { return }
+            self.recordRepositoryVisit(id, in: newSession)
+        }
+        windowSessions[newSession.id] = newSession
+        return newSession
+    }
+
+    private func closeWindow(for sessionId: UUID) {
+        if let window = windowRegistry[sessionId]?.window {
+            window.close()
+        } else {
+            unregisterSecondarySession(sessionId)
+        }
+    }
+
+    func switchToPreviousRepository(in targetSession: WindowSession? = nil) {
+        let session = targetSession ?? activeSession
         let validIds = Set(repositories.map(\.id))
         let currentId: UUID?
-        if case let .repository(id) = selectedDestination {
+        if case let .repository(id) = session.selectedDestination {
             currentId = id
         } else {
             currentId = nil
         }
 
-        if let prevId = recentRepoIds.first(where: { $0 != currentId && validIds.contains($0) }) {
-            selectedDestination = .repository(prevId)
-        } else if let fallbackId = openTabRepoIds.first(where: { $0 != currentId && validIds.contains($0) }) {
-            selectedDestination = .repository(fallbackId)
+        if let prevId = session.recentRepoIds.first(where: { $0 != currentId && validIds.contains($0) }) {
+            session.selectedDestination = .repository(prevId)
+        } else if let fallbackId = session.openTabRepoIds.first(where: { $0 != currentId && validIds.contains($0) }) {
+            session.selectedDestination = .repository(fallbackId)
         }
     }
 
-    func selectAdjacentOpenTab(delta: Int) {
-        guard !openTabRepoIds.isEmpty else { return }
-        if case let .repository(activeId) = selectedDestination,
-           let idx = openTabRepoIds.firstIndex(of: activeId) {
-            let count = openTabRepoIds.count
+    func selectAdjacentOpenTab(delta: Int, in targetSession: WindowSession? = nil) {
+        let session = targetSession ?? activeSession
+        guard !session.openTabRepoIds.isEmpty else { return }
+        if case let .repository(activeId) = session.selectedDestination,
+           let idx = session.openTabRepoIds.firstIndex(of: activeId) {
+            let count = session.openTabRepoIds.count
             let next = (idx + delta + count) % count
-            selectedDestination = .repository(openTabRepoIds[next])
-        } else if let first = openTabRepoIds.first {
-            selectedDestination = .repository(first)
+            session.selectedDestination = .repository(session.openTabRepoIds[next])
+        } else if let first = session.openTabRepoIds.first {
+            session.selectedDestination = .repository(first)
         }
     }
 
     func selectActiveWorkspaceTab(_ tab: WorkspaceTab) {
-        guard case let .repository(activeId) = selectedDestination,
+        guard case let .repository(activeId) = activeSession.selectedDestination,
               let repo = repositories.first(where: { $0.id == activeId }) else { return }
         workspaceModel(for: repo).selectedTab = tab
-    }
-
-    var previousRepositoryName: String? {
-        let currentId: UUID?
-        if case let .repository(id) = selectedDestination { currentId = id } else { currentId = nil }
-        let validIds = Set(repositories.map(\.id))
-        guard let prevId = recentRepoIds.first(where: { $0 != currentId && validIds.contains($0) }) else {
-            return nil
-        }
-        return repositories.first(where: { $0.id == prevId })?.name
     }
 
     // MARK: - Theme & Appearance
@@ -250,7 +556,7 @@ final class AppStore {
     // MARK: - Computed Summaries
 
     var selectedRepository: SavedRepository? {
-        guard case let .repository(id) = selectedDestination else { return nil }
+        guard case let .repository(id) = activeSession.selectedDestination else { return nil }
         return repositories.first { $0.id == id }
     }
 
@@ -311,8 +617,8 @@ final class AppStore {
         persistence.saveCatalog(PersistedRepoCatalog(
             groups: groups,
             repositories: repositories,
-            openTabRepoIds: openTabRepoIds,
-            pinnedTabRepoIds: Array(pinnedTabRepoIds)
+            openTabRepoIds: primarySession.openTabRepoIds,
+            pinnedTabRepoIds: Array(primarySession.pinnedTabRepoIds)
         ))
     }
 
@@ -455,15 +761,17 @@ final class AppStore {
             return
         }
         repositories.removeAll { missingIds.contains($0.id) }
-        openTabRepoIds.removeAll { missingIds.contains($0) }
-        pinnedTabRepoIds.subtract(missingIds)
-        recentRepoIds.removeAll { missingIds.contains($0) }
         for id in missingIds {
             statusSummaries.removeValue(forKey: id)
             workspaceCache.removeValue(forKey: id)?.stopWatching()
         }
-        if case let .repository(activeId) = selectedDestination, missingIds.contains(activeId) {
-            selectedDestination = openTabRepoIds.first.map { .repository($0) } ?? .dashboard
+        for session in windowSessions.values {
+            session.openTabRepoIds.removeAll { missingIds.contains($0) }
+            session.pinnedTabRepoIds.subtract(missingIds)
+            session.recentRepoIds.removeAll { missingIds.contains($0) }
+            if case let .repository(activeId) = session.selectedDestination, missingIds.contains(activeId) {
+                session.selectedDestination = session.openTabRepoIds.first.map { .repository($0) } ?? .dashboard
+            }
         }
         saveCatalog()
         showToast("已清理 \(missingIds.count) 个失效仓库记录")
@@ -502,7 +810,7 @@ final class AppStore {
         let normalized = URL(fileURLWithPath: path).standardizedFileURL.path
         if let existing = repositories.first(where: { URL(fileURLWithPath: $0.path).standardizedFileURL.path == normalized }) {
             if selectAfter {
-                selectedDestination = .repository(existing.id)
+                activeSession.selectedDestination = .repository(existing.id)
             }
             showToast("仓库 \(existing.name) 已在列表中")
             return
@@ -513,7 +821,7 @@ final class AppStore {
         saveCatalog()
         await refreshStatus(for: repo.id)
         if selectAfter {
-            selectedDestination = .repository(repo.id)
+            activeSession.selectedDestination = .repository(repo.id)
         }
         showToast("已添加仓库 \(repoName)")
         Task { await loadGlobalStats(force: true) }
@@ -592,12 +900,14 @@ final class AppStore {
     func removeRepository(_ repoId: UUID) {
         repositories.removeAll { $0.id == repoId }
         statusSummaries.removeValue(forKey: repoId)
-        openTabRepoIds.removeAll { $0 == repoId }
-        pinnedTabRepoIds.remove(repoId)
-        recentRepoIds.removeAll { $0 == repoId }
         workspaceCache.removeValue(forKey: repoId)?.stopWatching()
-        if case let .repository(activeId) = selectedDestination, activeId == repoId {
-            selectedDestination = openTabRepoIds.first.map { .repository($0) } ?? .dashboard
+        for session in windowSessions.values {
+            session.openTabRepoIds.removeAll { $0 == repoId }
+            session.pinnedTabRepoIds.remove(repoId)
+            session.recentRepoIds.removeAll { $0 == repoId }
+            if case let .repository(activeId) = session.selectedDestination, activeId == repoId {
+                session.selectedDestination = session.openTabRepoIds.first.map { .repository($0) } ?? .dashboard
+            }
         }
         saveCatalog()
         showToast("已从列表移除（不会删除本地文件）")
@@ -638,7 +948,6 @@ final class AppStore {
             repositories[sourceIdx] = moving
         }
 
-        // Auto-expand destination group so the user immediately sees the dropped repository.
         if let groupId, let groupIdx = groups.firstIndex(where: { $0.id == groupId }), !groups[groupIdx].isExpanded {
             groups[groupIdx].isExpanded = true
         }

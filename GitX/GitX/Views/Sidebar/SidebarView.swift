@@ -3,7 +3,9 @@ import UniformTypeIdentifiers
 
 struct SidebarView: View {
     @Environment(AppStore.self) private var store
+    @Environment(WindowSession.self) private var session
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.openWindow) private var openWindow
     @State private var sidebarSearch = ""
     @State private var showAddPopover = false
 
@@ -49,7 +51,7 @@ struct SidebarView: View {
 
                 Button {
                     withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
-                        store.isSidebarVisible = false
+                        session.isSidebarVisible = false
                     }
                 } label: {
                     Image(systemName: "sidebar.left")
@@ -86,7 +88,7 @@ struct SidebarView: View {
                 } else {
                     Button {
                         withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
-                            store.showQuickSwitcher = true
+                            session.showQuickSwitcher = true
                         }
                     } label: {
                         Text("⌘K")
@@ -121,9 +123,9 @@ struct SidebarView: View {
                     icon: "square.grid.2x2.fill",
                     tint: Color(hex: 0x4A8EF7),
                     badge: store.dirtyCount > 0 ? "\(store.dirtyCount)" : nil,
-                    isSelected: store.selectedDestination == .dashboard
+                    isSelected: session.selectedDestination == .dashboard
                 ) {
-                    store.selectedDestination = .dashboard
+                    session.selectedDestination = .dashboard
                 }
 
                 quickNavCard(
@@ -131,9 +133,9 @@ struct SidebarView: View {
                     icon: "chart.bar.xaxis",
                     tint: Color(hex: 0x39B87A),
                     badge: (store.globalStats?.todayCommits ?? 0) > 0 ? "+\(store.globalStats!.todayCommits)" : nil,
-                    isSelected: store.selectedDestination == .globalStats
+                    isSelected: session.selectedDestination == .globalStats
                 ) {
-                    store.selectedDestination = .globalStats
+                    session.selectedDestination = .globalStats
                 }
             }
             .padding(.horizontal, 12)
@@ -502,7 +504,7 @@ struct SidebarView: View {
     }
 
     private func repoRow(_ repo: SavedRepository, indent: CGFloat = 0) -> some View {
-        let isSelected = store.selectedDestination == .repository(repo.id)
+        let isSelected = session.selectedDestination == .repository(repo.id)
         let summary = store.statusSummaries[repo.id]
         let isInsertTarget = dropTargetRepoId == repo.id
         let accent = GitXTheme.accentColor(for: repo.accentIndex)
@@ -569,7 +571,7 @@ struct SidebarView: View {
         }
         .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .onTapGesture {
-            store.selectedDestination = .repository(repo.id)
+            session.selectedDestination = .repository(repo.id)
         }
         .onDrag {
             draggingRepoId = repo.id
@@ -603,6 +605,11 @@ struct SidebarView: View {
             )
         )
         .contextMenu {
+            Button("在新窗口中打开") {
+                let newId = store.openNewWindow(with: repo.id)
+                openWindow(id: "workspace-window", value: newId)
+            }
+            Divider()
             Button(repo.isPinned ? "取消置顶" : "置顶仓库") {
                 store.togglePin(repo.id)
             }

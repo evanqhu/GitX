@@ -1,12 +1,16 @@
 import SwiftUI
 
 struct ContentView: View {
+    @Environment(AppStore.self) private var store
+
     var body: some View {
-        MainView()
+        MainView(session: store.primarySession)
+            .environment(store.primarySession)
     }
 }
 
 #Preview {
-    ContentView()
-        .environment(AppStore())
+    let previewStore = AppStore()
+    return ContentView()
+        .environment(previewStore)
 }

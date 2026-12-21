@@ -2,6 +2,7 @@ import SwiftUI
 
 struct QuickSwitcherOverlay: View {
     @Environment(AppStore.self) private var store
+    @Environment(WindowSession.self) private var session
     @Environment(\.colorScheme) private var scheme
     @State private var query = ""
     @FocusState private var searchFocused: Bool
@@ -29,7 +30,7 @@ struct QuickSwitcherOverlay: View {
                         .focused($searchFocused)
                         .onSubmit {
                             if let first = matches.first {
-                                store.selectedDestination = .repository(first.id)
+                                session.selectedDestination = .repository(first.id)
                                 close()
                             }
                         }
@@ -53,7 +54,7 @@ struct QuickSwitcherOverlay: View {
                 ScrollView {
                     LazyVStack(spacing: 4) {
                         Button {
-                            store.selectedDestination = .dashboard
+                            session.selectedDestination = .dashboard
                             close()
                         } label: {
                             switcherActionRow(title: "全局总览", subtitle: "所有仓库状态与批量操作", icon: "square.grid.2x2.fill", tint: Color(hex: 0x4A8EF7))
@@ -61,7 +62,7 @@ struct QuickSwitcherOverlay: View {
                         .buttonStyle(.plain)
 
                         Button {
-                            store.selectedDestination = .globalStats
+                            session.selectedDestination = .globalStats
                             close()
                         } label: {
                             switcherActionRow(title: "数据统计", subtitle: "跨仓库年度热力图与趋势", icon: "chart.bar.xaxis", tint: Color(hex: 0x39B87A))
@@ -73,7 +74,7 @@ struct QuickSwitcherOverlay: View {
                             ForEach(matches) { repo in
                                 let summary = store.statusSummaries[repo.id]
                                 Button {
-                                    store.selectedDestination = .repository(repo.id)
+                                    session.selectedDestination = .repository(repo.id)
                                     close()
                                 } label: {
                                     HStack(spacing: 10) {
@@ -152,7 +153,7 @@ struct QuickSwitcherOverlay: View {
 
     private func close() {
         withAnimation(.easeOut(duration: 0.16)) {
-            store.showQuickSwitcher = false
+            session.showQuickSwitcher = false
         }
     }
 }

@@ -13,6 +13,7 @@ struct StatsDashboardView: View {
     var onRefresh: (() async -> Void)? = nil
 
     @Environment(AppStore.self) private var store
+    @Environment(WindowSession.self) private var session
     @Environment(\.colorScheme) private var scheme
     @State private var selectedDay: DailyContribution?
 
@@ -225,7 +226,7 @@ struct StatsDashboardView: View {
                                             }
                                             .contentShape(Rectangle())
                                             .onTapGesture {
-                                                store.selectedDestination = .repository(item.id)
+                                                session.selectedDestination = .repository(item.id)
                                             }
                                         }
                                     }

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct GlobalDashboardView: View {
     @Environment(AppStore.self) private var store
+    @Environment(WindowSession.self) private var session
     @Environment(\.colorScheme) private var scheme
 
     private let columns = [
@@ -118,7 +119,7 @@ struct GlobalDashboardView: View {
                         Spacer()
                         Button {
                             withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                                store.selectedDestination = .globalStats
+                                session.selectedDestination = .globalStats
                             }
                         } label: {
                             HStack(spacing: 4) {
@@ -360,7 +361,7 @@ struct GlobalDashboardView: View {
         .background(GitXTheme.subtleFill(scheme: scheme).opacity(0.6), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .contentShape(Rectangle())
         .onTapGesture {
-            store.selectedDestination = .repository(repo.id)
+            session.selectedDestination = .repository(repo.id)
         }
     }
 
@@ -381,6 +382,7 @@ private struct DashboardRepoCardView: View {
     let repo: SavedRepository
     let summary: RepositoryStatusSummary?
     @Environment(AppStore.self) private var store
+    @Environment(WindowSession.self) private var session
     @State private var isHovered = false
 
     var body: some View {
@@ -461,7 +463,7 @@ private struct DashboardRepoCardView: View {
         .animation(.spring(response: 0.24, dampingFraction: 0.8), value: isHovered)
         .onHover { isHovered = $0 }
         .onTapGesture {
-            store.selectedDestination = .repository(repo.id)
+            session.selectedDestination = .repository(repo.id)
         }
         .overlay(alignment: .topTrailing) {
             if isHovered && summary?.isMissing != true {

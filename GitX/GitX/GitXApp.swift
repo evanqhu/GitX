@@ -3,11 +3,13 @@ import SwiftUI
 @main
 struct GitXApp: App {
     @State private var store = AppStore()
+    @Environment(\.openWindow) private var openWindow
 
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            MainView(session: store.primarySession)
                 .environment(store)
+                .environment(store.primarySession)
                 .preferredColorScheme(store.settings.themeMode.colorScheme)
                 .frame(minWidth: 1020, minHeight: 680)
         }
@@ -15,6 +17,14 @@ struct GitXApp: App {
         .defaultSize(width: 1320, height: 840)
         .commands {
             CommandGroup(replacing: .newItem) {
+                Button("新建窗口") {
+                    let newId = store.openNewWindow(with: nil)
+                    openWindow(id: "workspace-window", value: newId)
+                }
+                .keyboardShortcut("n", modifiers: .command)
+
+                Divider()
+
                 Button("添加本地仓库...") {
                     store.addLocalRepositoryPanel()
                 }
@@ -33,18 +43,18 @@ struct GitXApp: App {
             CommandMenu("导航") {
                 Button("快速切换仓库...") {
                     withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
-                        store.showQuickSwitcher.toggle()
+                        store.activeSession.showQuickSwitcher.toggle()
                     }
                 }
                 .keyboardShortcut("k", modifiers: .command)
 
                 Button("全局总览") {
-                    store.selectedDestination = .dashboard
+                    store.activeSession.selectedDestination = .dashboard
                 }
                 .keyboardShortcut("1", modifiers: .command)
 
                 Button("数据统计") {
-                    store.selectedDestination = .globalStats
+                    store.activeSession.selectedDestination = .globalStats
                 }
                 .keyboardShortcut("2", modifiers: .command)
 
@@ -52,7 +62,7 @@ struct GitXApp: App {
 
                 Button("切换侧边栏") {
                     withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
-                        store.isSidebarVisible.toggle()
+                        store.activeSession.isSidebarVisible.toggle()
                     }
                 }
                 .keyboardShortcut("\\", modifiers: .command)
@@ -89,8 +99,8 @@ struct GitXApp: App {
                 .keyboardShortcut("]", modifiers: [.command, .shift])
 
                 Button("关闭当前仓库标签") {
-                    if case let .repository(id) = store.selectedDestination {
-                        store.closeTab(id)
+                    if case let .repository(id) = store.activeSession.selectedDestination {
+                        store.closeTab(id, in: store.activeSession)
                     }
                 }
                 .keyboardShortcut("w", modifiers: [.command, .shift])
@@ -120,10 +130,30 @@ struct GitXApp: App {
             }
         }
 
+        WindowGroup(id: "workspace-window", for: UUID.self) { $sessionId in
+            SecondaryWindowRoot(sessionId: sessionId)
+                .environment(store)
+                .preferredColorScheme(store.settings.themeMode.colorScheme)
+                .frame(minWidth: 900, minHeight: 620)
+        }
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1180, height: 780)
+
         Settings {
             SettingsView()
                 .environment(store)
                 .preferredColorScheme(store.settings.themeMode.colorScheme)
         }
+    }
+}
+
+private struct SecondaryWindowRoot: View {
+    let sessionId: UUID?
+    @Environment(AppStore.self) private var store
+
+    var body: some View {
+        let resolvedSession = sessionId.flatMap { store.session(for: $0) } ?? store.primarySession
+        MainView(session: resolvedSession)
+            .environment(resolvedSession)
     }
 }

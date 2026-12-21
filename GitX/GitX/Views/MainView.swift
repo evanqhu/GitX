@@ -1,6 +1,8 @@
+import AppKit
 import SwiftUI
 
 struct MainView: View {
+    let session: WindowSession
     @Environment(AppStore.self) private var store
     @Environment(\.colorScheme) private var scheme
     @State private var sidebarWidth: CGFloat = 264
@@ -8,12 +10,13 @@ struct MainView: View {
 
     var body: some View {
         @Bindable var bindableStore = store
+        @Bindable var bindableSession = session
 
         ZStack {
             AmbientCanvasBackground(accentIndex: activeAccentIndex)
 
             HStack(spacing: 0) {
-                if store.isSidebarVisible {
+                if session.isSidebarVisible {
                     SidebarView()
                         .frame(width: sidebarWidth)
                         .transition(.move(edge: .leading).combined(with: .opacity))
@@ -53,13 +56,13 @@ struct MainView: View {
                 }
 
                 VStack(spacing: 0) {
-                    if !store.openTabRepoIds.isEmpty {
+                    if !session.openTabRepoIds.isEmpty {
                         ActiveRepoTabBar()
                     }
 
                     ZStack {
                         Group {
-                            switch store.selectedDestination {
+                            switch session.selectedDestination {
                             case .dashboard:
                                 GlobalDashboardView()
                             case .globalStats:
@@ -74,14 +77,14 @@ struct MainView: View {
                             }
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .padding(.top, (!store.isSidebarVisible && store.openTabRepoIds.isEmpty) ? 28 : 0)
+                        .padding(.top, (!session.isSidebarVisible && session.openTabRepoIds.isEmpty) ? 28 : 0)
 
-                        if !store.isSidebarVisible {
+                        if !session.isSidebarVisible {
                             VStack {
                                 HStack {
                                     Button {
                                         withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
-                                            store.isSidebarVisible = true
+                                            session.isSidebarVisible = true
                                         }
                                     } label: {
                                         Image(systemName: "sidebar.left")
@@ -98,7 +101,7 @@ struct MainView: View {
                                     .buttonStyle(.plain)
                                     .help("展开侧边栏 (⌘\\)")
                                     .padding(.leading, 78)
-                                    .padding(.top, store.openTabRepoIds.isEmpty ? 10 : -34)
+                                    .padding(.top, session.openTabRepoIds.isEmpty ? 10 : -34)
                                     Spacer()
                                 }
                                 Spacer()
@@ -107,10 +110,10 @@ struct MainView: View {
                         }
 
                         // OfferLoop-style floating glass dock only on global overview / stats views
-                        if store.selectedDestination == .dashboard || store.selectedDestination == .globalStats {
+                        if session.selectedDestination == .dashboard || session.selectedDestination == .globalStats {
                             VStack {
                                 Spacer()
-                                FloatingGlassDock(selection: $bindableStore.selectedDestination) {
+                                FloatingGlassDock(selection: $bindableSession.selectedDestination) {
                                     store.addLocalRepositoryPanel()
                                 }
                                 .padding(.bottom, 18)
@@ -123,13 +126,13 @@ struct MainView: View {
             }
             .ignoresSafeArea(edges: .top)
 
-            if store.showQuickSwitcher {
+            if session.showQuickSwitcher {
                 QuickSwitcherOverlay()
                     .transition(.opacity.combined(with: .scale(scale: 0.96)))
                     .zIndex(20)
             }
 
-            if let toast = store.toast {
+            if session.isPrimary, let toast = store.toast {
                 VStack {
                     ToastOverlay(toast: toast)
                         .padding(.top, 16)
@@ -140,31 +143,62 @@ struct MainView: View {
                 .zIndex(30)
             }
         }
-        .sheet(isPresented: $bindableStore.showCloneSheet) {
+        .background(WindowAccessor(sessionId: session.id, store: store))
+        .sheet(isPresented: session.isPrimary ? $bindableStore.showCloneSheet : .constant(false)) {
             CloneRepoSheet()
         }
-        .sheet(isPresented: $bindableStore.showScanSheet) {
+        .sheet(isPresented: session.isPrimary ? $bindableStore.showScanSheet : .constant(false)) {
             ScanReposSheet()
         }
-        .sheet(isPresented: $bindableStore.showSourcetreeImportSheet) {
+        .sheet(isPresented: session.isPrimary ? $bindableStore.showSourcetreeImportSheet : .constant(false)) {
             SourcetreeImportSheet()
         }
-        .sheet(isPresented: $bindableStore.showNewGroupSheet) {
+        .sheet(isPresented: session.isPrimary ? $bindableStore.showNewGroupSheet : .constant(false)) {
             NewGroupSheet()
         }
         .task {
-            await store.bootstrap()
+            if session.isPrimary {
+                await store.bootstrap()
+            }
+        }
+        .onDisappear {
+            if !session.isPrimary {
+                store.unregisterSecondarySession(session.id)
+            }
         }
     }
 
     private var activeAccentIndex: Int {
-        if case let .repository(id) = store.selectedDestination,
+        if case let .repository(id) = session.selectedDestination,
            let repo = store.repositories.first(where: { $0.id == id }) {
             return repo.accentIndex
         }
-        if store.selectedDestination == .globalStats {
+        if session.selectedDestination == .globalStats {
             return 3
         }
         return 2
+    }
+}
+
+private struct WindowAccessor: NSViewRepresentable {
+    let sessionId: UUID
+    let store: AppStore
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async {
+            if let window = view.window {
+                store.registerWindow(window, for: sessionId)
+            }
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        DispatchQueue.main.async {
+            if let window = nsView.window {
+                store.registerWindow(window, for: sessionId)
+            }
+        }
     }
 }
