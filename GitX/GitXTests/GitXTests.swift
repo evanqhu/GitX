@@ -338,3 +338,23 @@ struct AppStoreGroupingTests {
         #expect(store.repositories.first { $0.id == repoA.id }?.groupId == nil)
     }
 }
+
+struct LargeUntrackedDiffTests {
+    @Test func truncatesLargeUntrackedFileFast() throws {
+        let tempDir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("GitXLargeDiff-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let largeFile = tempDir.appendingPathComponent("huge.html")
+        let content = (1...5000).map { "<div>line \($0) content payload</div>" }.joined(separator: "\n") + "\n"
+        try content.write(to: largeFile, atomically: true, encoding: .utf8)
+
+        let files = GitService.diffUntracked(at: tempDir.path, filePath: "huge.html")
+        #expect(files.count == 1)
+        #expect(files[0].isBinary == false)
+        #expect(files[0].isTruncated == true)
+        #expect(files[0].hunks.count == 1)
+        #expect(files[0].hunks[0].lines.count == 4000)
+    }
+}
