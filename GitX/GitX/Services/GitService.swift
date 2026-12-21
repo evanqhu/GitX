@@ -158,9 +158,10 @@ enum GitService {
         return FileManager.default.fileExists(atPath: gitPath)
     }
 
-    static func statusSummary(at path: String) async -> RepositoryStatusSummary {
+    /// Runs a single `git status --porcelain=v2 --branch -z` together with `log -1` and `remote get-url origin`.
+    static func workspaceSnapshot(at path: String) async -> (summary: RepositoryStatusSummary, changes: [GitFileChange]) {
         guard isGitRepository(at: path) else {
-            return .missing
+            return (.missing, [])
         }
         do {
             async let statusResult = GitRunner.shared.run(
@@ -214,7 +215,7 @@ enum GitService {
 
             let remoteURL = remote.succeeded ? remote.stdout.trimmingCharacters(in: .whitespacesAndNewlines) : nil
 
-            return RepositoryStatusSummary(
+            let summary = RepositoryStatusSummary(
                 currentBranch: parsed.branch,
                 upstream: parsed.upstream,
                 stagedCount: staged,
@@ -229,9 +230,14 @@ enum GitService {
                 lastCommitDate: lastDate,
                 remoteURL: (remoteURL?.isEmpty == false) ? remoteURL : nil
             )
+            return (summary, parsed.changes)
         } catch {
-            return .missing
+            return (.missing, [])
         }
+    }
+
+    static func statusSummary(at path: String) async -> RepositoryStatusSummary {
+        await workspaceSnapshot(at: path).summary
     }
 
     static func workingChanges(at path: String) async throws -> ParsedPorcelainStatus {
@@ -246,7 +252,9 @@ enum GitService {
 
     static func diff(at path: String, file: GitFileChange, staged: Bool) async throws -> [DiffFile] {
         if file.isUntracked && !staged {
-            return diffUntracked(at: path, filePath: file.path)
+            return await Task.detached(priority: .userInitiated) {
+                diffUntracked(at: path, filePath: file.path)
+            }.value
         }
         var args = ["diff", "--no-color", "--unified=3"]
         if staged {
@@ -255,15 +263,25 @@ enum GitService {
         args.append("--")
         args.append(file.path)
         let result = try await GitRunner.shared.run(args: args, in: path, allowFailure: true)
-        return DiffParser.parse(diffText: result.stdout)
+        let raw = result.stdout
+        return await Task.detached(priority: .userInitiated) {
+            DiffParser.parse(diffText: raw)
+        }.value
     }
 
     static func diffUntracked(at path: String, filePath: String) -> [DiffFile] {
         let fullURL = URL(fileURLWithPath: path).appendingPathComponent(filePath)
-        guard let data = try? Data(contentsOf: fullURL) else {
+        let maxBytes = 512 * 1024
+        guard let handle = try? FileHandle(forReadingFrom: fullURL) else {
             return []
         }
-        if data.count > 1_000_000 || data.prefix(4096).contains(0) {
+        defer { try? handle.close() }
+
+        let fileSize = (try? FileManager.default.attributesOfItem(atPath: fullURL.path)[.size] as? Int) ?? 0
+        guard let data = try? handle.read(upToCount: maxBytes) else {
+            return []
+        }
+        if data.prefix(4096).contains(0) {
             return [DiffFile(
                 oldPath: nil,
                 newPath: filePath,
@@ -273,12 +291,14 @@ enum GitService {
                 rawText: ""
             )]
         }
+
         let text = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
         var rawLines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         if rawLines.last == "" { rawLines.removeLast() }
-        let maxLines = 2000
-        let truncated = rawLines.count > maxLines
-        let slice = truncated ? Array(rawLines.prefix(maxLines)) : rawLines
+        let maxLines = 4000
+        let truncatedByBytes = fileSize > maxBytes
+        let truncated = truncatedByBytes || rawLines.count > maxLines
+        let slice = rawLines.count > maxLines ? Array(rawLines.prefix(maxLines)) : rawLines
 
         let diffLines = slice.enumerated().map { idx, content in
             DiffLine(id: idx + 1, kind: .addition, oldLineNumber: nil, newLineNumber: idx + 1, content: content)
@@ -298,7 +318,7 @@ enum GitService {
             isBinary: false,
             isTruncated: truncated,
             hunks: [hunk],
-            rawText: text
+            rawText: ""
         )]
     }
 
@@ -552,7 +572,10 @@ enum GitService {
             in: path,
             allowFailure: true
         )
-        return DiffParser.parse(diffText: result.stdout)
+        let raw = result.stdout
+        return await Task.detached(priority: .userInitiated) {
+            DiffParser.parse(diffText: raw)
+        }.value
     }
 
     // MARK: - Branches
@@ -745,7 +768,10 @@ enum GitService {
             in: path,
             allowFailure: true
         )
-        return DiffParser.parse(diffText: result.stdout)
+        let raw = result.stdout
+        return await Task.detached(priority: .userInitiated) {
+            DiffParser.parse(diffText: raw)
+        }.value
     }
 
     // MARK: - Remotes & Local Config
