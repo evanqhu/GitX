@@ -1,11 +1,14 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct SidebarView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.colorScheme) private var scheme
     @State private var sidebarSearch = ""
 
-    // Drag & Drop highlight states
+    // Drag & Drop state
+    @State private var draggingRepoId: UUID?
+    @State private var hoveredRepoId: UUID?
     @State private var dropTargetGroupId: UUID?
     @State private var dropTargetUngrouped = false
     @State private var dropTargetPinned = false
@@ -118,11 +121,14 @@ struct SidebarView: View {
                     let pinned = filteredRepos(store.repositories.filter(\.isPinned))
                     if !pinned.isEmpty {
                         sectionHeader("已置顶", count: pinned.count, isDropTargeted: dropTargetPinned)
-                            .dropDestination(for: String.self) { items, _ in
-                                handleDrop(items, toGroup: nil, pin: true)
-                            } isTargeted: { targeted in
-                                dropTargetPinned = targeted
-                            }
+                            .onDrop(
+                                of: [.plainText],
+                                delegate: makeDropDelegate(
+                                    toGroup: nil,
+                                    pin: true,
+                                    onTargetChange: { targeted in dropTargetPinned = targeted }
+                                )
+                            )
 
                         ForEach(pinned) { repo in
                             repoRow(repo)
@@ -130,84 +136,64 @@ struct SidebarView: View {
                         Spacer().frame(height: 6)
                     }
 
-                    // Ungrouped repositories (always show header when groups exist so users can drag out)
-                    let ungrouped = filteredRepos(store.repositories.filter { $0.groupId == nil && !$0.isPinned })
-                    if !ungrouped.isEmpty || !store.groups.isEmpty {
-                        sectionHeader(
-                            store.groups.isEmpty ? "本地仓库" : "未分组",
-                            count: ungrouped.count,
-                            isDropTargeted: dropTargetUngrouped
-                        )
-                        .dropDestination(for: String.self) { items, _ in
-                            handleDrop(items, toGroup: nil, pin: false)
-                        } isTargeted: { targeted in
-                            dropTargetUngrouped = targeted
-                        }
-
-                        ForEach(ungrouped) { repo in
-                            repoRow(repo)
-                        }
-
-                        if !store.groups.isEmpty {
-                            Spacer().frame(height: 6)
-                        }
-                    }
-
-                    // Grouped repositories (drop targets for moving repos into folders)
+                    // Grouped repositories (placed above ungrouped so folders are immediately visible)
                     ForEach(store.groups) { group in
                         let groupRepos = filteredRepos(store.repositories.filter { $0.groupId == group.id && !$0.isPinned })
                         let isGroupTargeted = dropTargetGroupId == group.id
 
                         if !groupRepos.isEmpty || sidebarSearch.isEmpty {
-                            Button {
+                            HStack(spacing: 6) {
+                                Image(systemName: group.isExpanded ? "chevron.down" : "chevron.right")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(isGroupTargeted ? Color(hex: 0x3B82F6) : Color.secondary.opacity(0.6))
+                                    .frame(width: 11)
+                                Image(systemName: group.isExpanded ? "folder.fill" : "folder")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(isGroupTargeted ? Color(hex: 0x3B82F6) : Color.secondary)
+                                Text(group.name)
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(isGroupTargeted ? Color(hex: 0x2563EB) : .secondary)
+                                Spacer()
+                                Text("\(groupRepos.count)")
+                                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(isGroupTargeted ? Color(hex: 0x2563EB) : Color.secondary.opacity(0.7))
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(
+                                        isGroupTargeted ? Color(hex: 0x3B82F6).opacity(0.16) : Color.clear,
+                                        in: Capsule()
+                                    )
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background {
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(isGroupTargeted ? Color(hex: 0x3B82F6).opacity(0.12) : Color.clear)
+                                    .overlay {
+                                        if isGroupTargeted {
+                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                .strokeBorder(Color(hex: 0x3B82F6).opacity(0.65), lineWidth: 1.5)
+                                        }
+                                    }
+                            }
+                            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .onTapGesture {
                                 withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
                                     store.toggleGroupExpanded(group.id)
                                 }
-                            } label: {
-                                HStack(spacing: 6) {
-                                    Image(systemName: group.isExpanded ? "chevron.down" : "chevron.right")
-                                        .font(.system(size: 9, weight: .bold))
-                                        .foregroundStyle(isGroupTargeted ? Color(hex: 0x3B82F6) : Color.secondary.opacity(0.6))
-                                        .frame(width: 11)
-                                    Image(systemName: group.isExpanded ? "folder.fill" : "folder")
-                                        .font(.system(size: 11, weight: .semibold))
-                                        .foregroundStyle(isGroupTargeted ? Color(hex: 0x3B82F6) : Color.secondary)
-                                    Text(group.name)
-                                        .font(.system(size: 11.5, weight: .semibold))
-                                        .foregroundStyle(isGroupTargeted ? Color(hex: 0x2563EB) : .secondary)
-                                    Spacer()
-                                    Text("\(groupRepos.count)")
-                                        .font(.system(size: 10, weight: .semibold, design: .rounded))
-                                        .foregroundStyle(isGroupTargeted ? Color(hex: 0x2563EB) : Color.secondary.opacity(0.7))
-                                        .padding(.horizontal, 5)
-                                        .padding(.vertical, 1)
-                                        .background(
-                                            isGroupTargeted ? Color(hex: 0x3B82F6).opacity(0.16) : Color.clear,
-                                            in: Capsule()
-                                        )
-                                }
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 5)
-                                .background {
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .fill(isGroupTargeted ? Color(hex: 0x3B82F6).opacity(0.12) : Color.clear)
-                                        .overlay {
-                                            if isGroupTargeted {
-                                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                                    .strokeBorder(Color(hex: 0x3B82F6).opacity(0.65), lineWidth: 1.5)
-                                            }
+                            }
+                            .onDrop(
+                                of: [.plainText],
+                                delegate: makeDropDelegate(
+                                    toGroup: group.id,
+                                    pin: false,
+                                    onTargetChange: { targeted in
+                                        withAnimation(.easeInOut(duration: 0.14)) {
+                                            dropTargetGroupId = targeted ? group.id : (dropTargetGroupId == group.id ? nil : dropTargetGroupId)
                                         }
-                                }
-                                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                            }
-                            .buttonStyle(.plain)
-                            .dropDestination(for: String.self) { items, _ in
-                                handleDrop(items, toGroup: group.id, pin: false)
-                            } isTargeted: { targeted in
-                                withAnimation(.easeInOut(duration: 0.14)) {
-                                    dropTargetGroupId = targeted ? group.id : (dropTargetGroupId == group.id ? nil : dropTargetGroupId)
-                                }
-                            }
+                                    }
+                                )
+                            )
                             .contextMenu {
                                 Button("删除分组（保留仓库）", role: .destructive) {
                                     store.deleteGroup(group.id)
@@ -237,22 +223,52 @@ struct SidebarView: View {
                                                     )
                                             }
                                     }
+                                    .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                                     .padding(.leading, 18)
                                     .padding(.trailing, 4)
                                     .padding(.vertical, 2)
-                                    .dropDestination(for: String.self) { items, _ in
-                                        handleDrop(items, toGroup: group.id, pin: false)
-                                    } isTargeted: { targeted in
-                                        withAnimation(.easeInOut(duration: 0.14)) {
-                                            dropTargetGroupId = targeted ? group.id : (dropTargetGroupId == group.id ? nil : dropTargetGroupId)
-                                        }
-                                    }
+                                    .onDrop(
+                                        of: [.plainText],
+                                        delegate: makeDropDelegate(
+                                            toGroup: group.id,
+                                            pin: false,
+                                            onTargetChange: { targeted in
+                                                withAnimation(.easeInOut(duration: 0.14)) {
+                                                    dropTargetGroupId = targeted ? group.id : (dropTargetGroupId == group.id ? nil : dropTargetGroupId)
+                                                }
+                                            }
+                                        )
+                                    )
                                 } else {
                                     ForEach(groupRepos) { repo in
                                         repoRow(repo, indent: 12)
                                     }
                                 }
                             }
+
+                            Spacer().frame(height: 4)
+                        }
+                    }
+
+                    // Ungrouped repositories (always show header when groups exist so users can drag out)
+                    let ungrouped = filteredRepos(store.repositories.filter { $0.groupId == nil && !$0.isPinned })
+                    if !ungrouped.isEmpty || !store.groups.isEmpty {
+                        sectionHeader(
+                            store.groups.isEmpty ? "本地仓库" : "未分组",
+                            count: ungrouped.count,
+                            isDropTargeted: dropTargetUngrouped
+                        )
+                        .onDrop(
+                            of: [.plainText],
+                            delegate: makeDropDelegate(
+                                toGroup: nil,
+                                pin: false,
+                                onTargetChange: { targeted in dropTargetUngrouped = targeted }
+                            )
+                        )
+
+                        ForEach(ungrouped) { repo in
+                            repoRow(repo)
                         }
                     }
 
@@ -356,18 +372,26 @@ struct SidebarView: View {
         }
     }
 
-    private func handleDrop(_ items: [String], toGroup groupId: UUID?, before targetRepoId: UUID? = nil, pin: Bool) -> Bool {
-        guard let rawId = items.first, let repoId = UUID(uuidString: rawId) else {
-            return false
-        }
-        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
-            store.moveRepository(repoId, toGroup: groupId, before: targetRepoId, pin: pin)
-        }
-        dropTargetGroupId = nil
-        dropTargetUngrouped = false
-        dropTargetPinned = false
-        dropTargetRepoId = nil
-        return true
+    private func makeDropDelegate(
+        toGroup groupId: UUID?,
+        before targetRepoId: UUID? = nil,
+        pin: Bool,
+        onTargetChange: @escaping (Bool) -> Void
+    ) -> SidebarRepoDropDelegate {
+        SidebarRepoDropDelegate(
+            draggingRepoId: $draggingRepoId,
+            onTargetChange: onTargetChange,
+            onPerformMove: { repoId in
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                    store.moveRepository(repoId, toGroup: groupId, before: targetRepoId, pin: pin)
+                }
+                dropTargetGroupId = nil
+                dropTargetUngrouped = false
+                dropTargetPinned = false
+                dropTargetRepoId = nil
+                draggingRepoId = nil
+            }
+        )
     }
 
     private func filteredRepos(_ list: [SavedRepository]) -> [SavedRepository] {
@@ -448,81 +472,91 @@ struct SidebarView: View {
 
     private func repoRow(_ repo: SavedRepository, indent: CGFloat = 0) -> some View {
         let isSelected = store.selectedDestination == .repository(repo.id)
+        let isHovered = hoveredRepoId == repo.id
+        let isDragging = draggingRepoId == repo.id
         let summary = store.statusSummaries[repo.id]
         let isInsertTarget = dropTargetRepoId == repo.id
 
-        return Button {
-            store.selectedDestination = .repository(repo.id)
-        } label: {
-            HStack(spacing: 8) {
-                RepoAvatarBadge(name: repo.name, accentIndex: repo.accentIndex, size: 22, cornerRadius: 6)
+        return HStack(spacing: 8) {
+            RepoAvatarBadge(name: repo.name, accentIndex: repo.accentIndex, size: 22, cornerRadius: 6)
 
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(repo.name)
-                        .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
-                        .foregroundStyle(summary?.isMissing == true ? .secondary : .primary)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(repo.name)
+                    .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
+                    .foregroundStyle(summary?.isMissing == true ? .secondary : .primary)
+                    .lineLimit(1)
+                if let summary, !summary.isMissing {
+                    Text(summary.currentBranch)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.tertiary)
                         .lineLimit(1)
-                    if let summary, !summary.isMissing {
-                        Text(summary.currentBranch)
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(.tertiary)
-                            .lineLimit(1)
-                    } else if summary?.isMissing == true {
-                        Text("路径失效")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(Color(hex: 0xF59E0B))
-                    }
+                } else if summary?.isMissing == true {
+                    Text("路径失效")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Color(hex: 0xF59E0B))
                 }
+            }
 
-                Spacer(minLength: 4)
+            Spacer(minLength: 4)
 
-                if let summary {
-                    if summary.isMissing {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 11))
-                            .foregroundStyle(Color(hex: 0xF59E0B))
-                    } else {
-                        HStack(spacing: 3) {
-                            if summary.aheadCount > 0 {
-                                Text("↑\(summary.aheadCount)")
-                                    .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                                    .foregroundStyle(Color(hex: 0x3B82F6))
-                            }
-                            if summary.totalDirtyCount > 0 {
-                                Text("\(summary.totalDirtyCount)")
-                                    .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1.5)
-                                    .background(Color(hex: 0xF06A4E), in: Capsule())
-                            }
+            if let summary {
+                if summary.isMissing {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color(hex: 0xF59E0B))
+                } else {
+                    HStack(spacing: 3) {
+                        if summary.aheadCount > 0 {
+                            Text("↑\(summary.aheadCount)")
+                                .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                                .foregroundStyle(Color(hex: 0x3B82F6))
+                        }
+                        if summary.totalDirtyCount > 0 {
+                            Text("\(summary.totalDirtyCount)")
+                                .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1.5)
+                                .background(Color(hex: 0xF06A4E), in: Capsule())
                         }
                     }
                 }
             }
-            .padding(.leading, 8 + indent)
-            .padding(.trailing, 8)
-            .padding(.vertical, 5)
-            .background {
-                if isSelected {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(scheme == .dark ? Color.white.opacity(0.12) : Color.white.opacity(0.9))
-                        .shadow(color: Color.black.opacity(scheme == .dark ? 0.2 : 0.05), radius: 5, x: 0, y: 2)
-                }
-            }
-            .overlay(alignment: .top) {
-                if isInsertTarget {
-                    Capsule()
-                        .fill(Color(hex: 0x3B82F6))
-                        .frame(height: 2)
-                        .padding(.leading, 8 + indent)
-                        .padding(.trailing, 8)
-                }
-            }
-            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
-        .buttonStyle(.plain)
-        .draggable(repo.id.uuidString) {
+        .padding(.leading, 8 + indent)
+        .padding(.trailing, 8)
+        .padding(.vertical, 5)
+        .background {
+            if isSelected {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(scheme == .dark ? Color.white.opacity(0.12) : Color.white.opacity(0.9))
+                    .shadow(color: Color.black.opacity(scheme == .dark ? 0.2 : 0.05), radius: 5, x: 0, y: 2)
+            } else if isHovered {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(GitXTheme.subtleFill(scheme: scheme))
+            }
+        }
+        .overlay(alignment: .top) {
+            if isInsertTarget {
+                Capsule()
+                    .fill(Color(hex: 0x3B82F6))
+                    .frame(height: 2)
+                    .padding(.leading, 8 + indent)
+                    .padding(.trailing, 8)
+            }
+        }
+        .opacity(isDragging ? 0.5 : 1.0)
+        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .onHover { hovering in
+            hoveredRepoId = hovering ? repo.id : (hoveredRepoId == repo.id ? nil : hoveredRepoId)
+        }
+        .onTapGesture {
+            store.selectedDestination = .repository(repo.id)
+        }
+        .onDrag {
+            draggingRepoId = repo.id
+            return NSItemProvider(object: repo.id.uuidString as NSString)
+        } preview: {
             HStack(spacing: 7) {
                 RepoAvatarBadge(name: repo.name, accentIndex: repo.accentIndex, size: 20, cornerRadius: 5)
                 Text(repo.name)
@@ -537,13 +571,19 @@ struct SidebarView: View {
                     .strokeBorder(GitXTheme.cardBorder(scheme: scheme), lineWidth: 1)
             }
         }
-        .dropDestination(for: String.self) { items, _ in
-            handleDrop(items, toGroup: repo.groupId, before: repo.id, pin: repo.isPinned)
-        } isTargeted: { targeted in
-            withAnimation(.easeInOut(duration: 0.12)) {
-                dropTargetRepoId = targeted ? repo.id : (dropTargetRepoId == repo.id ? nil : dropTargetRepoId)
-            }
-        }
+        .onDrop(
+            of: [.plainText],
+            delegate: makeDropDelegate(
+                toGroup: repo.groupId,
+                before: repo.id,
+                pin: repo.isPinned,
+                onTargetChange: { targeted in
+                    withAnimation(.easeInOut(duration: 0.12)) {
+                        dropTargetRepoId = targeted ? repo.id : (dropTargetRepoId == repo.id ? nil : dropTargetRepoId)
+                    }
+                }
+            )
+        )
         .contextMenu {
             Button(repo.isPinned ? "取消置顶" : "置顶仓库") {
                 store.togglePin(repo.id)
@@ -571,5 +611,47 @@ struct SidebarView: View {
                 store.removeRepository(repo.id)
             }
         }
+    }
+}
+
+private struct SidebarRepoDropDelegate: DropDelegate {
+    @Binding var draggingRepoId: UUID?
+    let onTargetChange: (Bool) -> Void
+    let onPerformMove: (UUID) -> Void
+
+    func validateDrop(info: DropInfo) -> Bool {
+        draggingRepoId != nil || info.hasItemsConforming(to: [.plainText])
+    }
+
+    func dropEntered(info: DropInfo) {
+        onTargetChange(true)
+    }
+
+    func dropExited(info: DropInfo) {
+        onTargetChange(false)
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        onTargetChange(false)
+
+        if let id = draggingRepoId {
+            onPerformMove(id)
+            return true
+        }
+
+        guard let provider = info.itemProviders(for: [.plainText]).first else {
+            return false
+        }
+        provider.loadObject(ofClass: NSString.self) { object, _ in
+            guard let string = object as? String, let uuid = UUID(uuidString: string) else { return }
+            DispatchQueue.main.async {
+                onPerformMove(uuid)
+            }
+        }
+        return true
     }
 }
