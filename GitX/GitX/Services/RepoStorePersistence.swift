@@ -3,6 +3,8 @@ import Foundation
 struct PersistedRepoCatalog: Codable, Sendable {
     var groups: [RepositoryGroup]
     var repositories: [SavedRepository]
+    var openTabRepoIds: [UUID]? = nil
+    var pinnedTabRepoIds: [UUID]? = nil
 }
 
 final class RepoStorePersistence: Sendable {

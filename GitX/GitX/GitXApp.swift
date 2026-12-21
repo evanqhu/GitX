@@ -64,6 +64,48 @@ struct GitXApp: App {
                 }
                 .keyboardShortcut("d", modifiers: [.command, .shift])
 
+                Button("显示/隐藏分支栏") {
+                    withAnimation(.spring(response: 0.25, dampingFraction: 0.86)) {
+                        store.showRepoRefDrawer.toggle()
+                    }
+                }
+                .keyboardShortcut("b", modifiers: [.command, .option])
+
+                Divider()
+
+                Button("切换上一个仓库") {
+                    store.switchToPreviousRepository()
+                }
+                .keyboardShortcut(.tab, modifiers: .control)
+
+                Button("上一个活跃标签") {
+                    store.selectAdjacentOpenTab(delta: -1)
+                }
+                .keyboardShortcut("[", modifiers: [.command, .shift])
+
+                Button("下一个活跃标签") {
+                    store.selectAdjacentOpenTab(delta: 1)
+                }
+                .keyboardShortcut("]", modifiers: [.command, .shift])
+
+                Button("关闭当前仓库标签") {
+                    if case let .repository(id) = store.selectedDestination {
+                        store.closeTab(id)
+                    }
+                }
+                .keyboardShortcut("w", modifiers: [.command, .shift])
+
+                Divider()
+
+                Button("文件状态") { store.selectActiveWorkspaceTab(.changes) }
+                    .keyboardShortcut("1", modifiers: .option)
+                Button("提交历史") { store.selectActiveWorkspaceTab(.history) }
+                    .keyboardShortcut("2", modifiers: .option)
+                Button("分支贮藏") { store.selectActiveWorkspaceTab(.branches) }
+                    .keyboardShortcut("3", modifiers: .option)
+                Button("仓库统计") { store.selectActiveWorkspaceTab(.stats) }
+                    .keyboardShortcut("4", modifiers: .option)
+
                 Divider()
 
                 Button("刷新所有仓库状态") {

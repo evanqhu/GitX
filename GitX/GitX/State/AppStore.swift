@@ -15,10 +15,23 @@ final class AppStore {
     var groups: [RepositoryGroup] = []
     var repositories: [SavedRepository] = []
     var statusSummaries: [UUID: RepositoryStatusSummary] = [:]
-    var selectedDestination: NavigationDestination = .dashboard
+    var openTabRepoIds: [UUID] = []
+    var pinnedTabRepoIds: Set<UUID> = []
+    var recentRepoIds: [UUID] = []
+    var showRepoRefDrawer: Bool = true
+    var selectedDestination: NavigationDestination = .dashboard {
+        didSet {
+            if case let .repository(id) = selectedDestination {
+                recordRepositoryVisit(id)
+            }
+        }
+    }
     var searchText: String = ""
     var activeFilter: RepoFilter = .all
     var settings: AppSettings = AppSettings()
+
+    private var workspaceCache: [UUID: RepositoryWorkspaceModel] = [:]
+    private var isBootstrappingStore: Bool = true
 
     var globalStats: StatsSnapshot?
     var isLoadingGlobalStats: Bool = false
@@ -45,9 +58,159 @@ final class AppStore {
         self.groups = catalog.groups.sorted { $0.sortOrder < $1.sortOrder }
         self.repositories = catalog.repositories
         self.settings = persistence.loadSettings()
+
+        let validIds = Set(catalog.repositories.map(\.id))
+        let restoredOpen = (catalog.openTabRepoIds ?? []).filter { validIds.contains($0) }
+        let restoredPinned = Set((catalog.pinnedTabRepoIds ?? []).filter { validIds.contains($0) && restoredOpen.contains($0) })
+        self.pinnedTabRepoIds = restoredPinned
+        self.openTabRepoIds = restoredOpen.filter { restoredPinned.contains($0) } + restoredOpen.filter { !restoredPinned.contains($0) }
+        self.recentRepoIds = self.openTabRepoIds
+        self.isBootstrappingStore = false
+
         if NSApp != nil {
             applyAppearance()
         }
+    }
+
+    // MARK: - Active Tabs & Workspace Cache
+
+    func workspaceModel(for repo: SavedRepository) -> RepositoryWorkspaceModel {
+        if let cached = workspaceCache[repo.id] {
+            return cached
+        }
+        let created = RepositoryWorkspaceModel(repository: repo, appStore: self)
+        workspaceCache[repo.id] = created
+        return created
+    }
+
+    func openRepository(_ repoId: UUID) {
+        guard repositories.contains(where: { $0.id == repoId }) else { return }
+        selectedDestination = .repository(repoId)
+    }
+
+    private func recordRepositoryVisit(_ repoId: UUID) {
+        guard !isBootstrappingStore, repositories.contains(where: { $0.id == repoId }) else { return }
+        var didChangeTabs = false
+        if !openTabRepoIds.contains(repoId) {
+            openTabRepoIds.append(repoId)
+            didChangeTabs = true
+        }
+        recentRepoIds.removeAll { $0 == repoId }
+        recentRepoIds.insert(repoId, at: 0)
+        if didChangeTabs {
+            saveCatalog()
+        }
+    }
+
+    func closeTab(_ repoId: UUID) {
+        guard let idx = openTabRepoIds.firstIndex(of: repoId) else { return }
+        openTabRepoIds.remove(at: idx)
+        pinnedTabRepoIds.remove(repoId)
+        recentRepoIds.removeAll { $0 == repoId }
+
+        if let model = workspaceCache.removeValue(forKey: repoId) {
+            model.stopWatching()
+        }
+
+        if case let .repository(activeId) = selectedDestination, activeId == repoId {
+            if !openTabRepoIds.isEmpty {
+                let nextIdx = min(idx, openTabRepoIds.count - 1)
+                selectedDestination = .repository(openTabRepoIds[nextIdx])
+            } else {
+                selectedDestination = .dashboard
+            }
+        }
+        saveCatalog()
+    }
+
+    func closeOtherTabs(keeping repoId: UUID) {
+        let toClose = openTabRepoIds.filter { $0 != repoId && !pinnedTabRepoIds.contains($0) }
+        for id in toClose {
+            openTabRepoIds.removeAll { $0 == id }
+            recentRepoIds.removeAll { $0 == id }
+            if let model = workspaceCache.removeValue(forKey: id) {
+                model.stopWatching()
+            }
+        }
+        if !openTabRepoIds.contains(repoId), repositories.contains(where: { $0.id == repoId }) {
+            openTabRepoIds.append(repoId)
+        }
+        selectedDestination = .repository(repoId)
+        saveCatalog()
+    }
+
+    func closeAllUnpinnedTabs() {
+        let toClose = openTabRepoIds.filter { !pinnedTabRepoIds.contains($0) }
+        for id in toClose {
+            openTabRepoIds.removeAll { $0 == id }
+            recentRepoIds.removeAll { $0 == id }
+            if let model = workspaceCache.removeValue(forKey: id) {
+                model.stopWatching()
+            }
+        }
+        if case let .repository(activeId) = selectedDestination, !openTabRepoIds.contains(activeId) {
+            selectedDestination = openTabRepoIds.first.map { .repository($0) } ?? .dashboard
+        }
+        saveCatalog()
+    }
+
+    func togglePinTab(_ repoId: UUID) {
+        if !openTabRepoIds.contains(repoId) {
+            openTabRepoIds.append(repoId)
+        }
+        if pinnedTabRepoIds.contains(repoId) {
+            pinnedTabRepoIds.remove(repoId)
+        } else {
+            pinnedTabRepoIds.insert(repoId)
+        }
+        let pinned = openTabRepoIds.filter { pinnedTabRepoIds.contains($0) }
+        let unpinned = openTabRepoIds.filter { !pinnedTabRepoIds.contains($0) }
+        openTabRepoIds = pinned + unpinned
+        saveCatalog()
+    }
+
+    func switchToPreviousRepository() {
+        let validIds = Set(repositories.map(\.id))
+        let currentId: UUID?
+        if case let .repository(id) = selectedDestination {
+            currentId = id
+        } else {
+            currentId = nil
+        }
+
+        if let prevId = recentRepoIds.first(where: { $0 != currentId && validIds.contains($0) }) {
+            selectedDestination = .repository(prevId)
+        } else if let fallbackId = openTabRepoIds.first(where: { $0 != currentId && validIds.contains($0) }) {
+            selectedDestination = .repository(fallbackId)
+        }
+    }
+
+    func selectAdjacentOpenTab(delta: Int) {
+        guard !openTabRepoIds.isEmpty else { return }
+        if case let .repository(activeId) = selectedDestination,
+           let idx = openTabRepoIds.firstIndex(of: activeId) {
+            let count = openTabRepoIds.count
+            let next = (idx + delta + count) % count
+            selectedDestination = .repository(openTabRepoIds[next])
+        } else if let first = openTabRepoIds.first {
+            selectedDestination = .repository(first)
+        }
+    }
+
+    func selectActiveWorkspaceTab(_ tab: WorkspaceTab) {
+        guard case let .repository(activeId) = selectedDestination,
+              let repo = repositories.first(where: { $0.id == activeId }) else { return }
+        workspaceModel(for: repo).selectedTab = tab
+    }
+
+    var previousRepositoryName: String? {
+        let currentId: UUID?
+        if case let .repository(id) = selectedDestination { currentId = id } else { currentId = nil }
+        let validIds = Set(repositories.map(\.id))
+        guard let prevId = recentRepoIds.first(where: { $0 != currentId && validIds.contains($0) }) else {
+            return nil
+        }
+        return repositories.first(where: { $0.id == prevId })?.name
     }
 
     // MARK: - Theme & Appearance
@@ -145,7 +308,12 @@ final class AppStore {
     // MARK: - Persistence
 
     func saveCatalog() {
-        persistence.saveCatalog(PersistedRepoCatalog(groups: groups, repositories: repositories))
+        persistence.saveCatalog(PersistedRepoCatalog(
+            groups: groups,
+            repositories: repositories,
+            openTabRepoIds: openTabRepoIds,
+            pinnedTabRepoIds: Array(pinnedTabRepoIds)
+        ))
     }
 
     func saveSettings() {
@@ -287,9 +455,15 @@ final class AppStore {
             return
         }
         repositories.removeAll { missingIds.contains($0.id) }
-        for id in missingIds { statusSummaries.removeValue(forKey: id) }
+        openTabRepoIds.removeAll { missingIds.contains($0) }
+        pinnedTabRepoIds.subtract(missingIds)
+        recentRepoIds.removeAll { missingIds.contains($0) }
+        for id in missingIds {
+            statusSummaries.removeValue(forKey: id)
+            workspaceCache.removeValue(forKey: id)?.stopWatching()
+        }
         if case let .repository(activeId) = selectedDestination, missingIds.contains(activeId) {
-            selectedDestination = .dashboard
+            selectedDestination = openTabRepoIds.first.map { .repository($0) } ?? .dashboard
         }
         saveCatalog()
         showToast("已清理 \(missingIds.count) 个失效仓库记录")
@@ -418,8 +592,12 @@ final class AppStore {
     func removeRepository(_ repoId: UUID) {
         repositories.removeAll { $0.id == repoId }
         statusSummaries.removeValue(forKey: repoId)
+        openTabRepoIds.removeAll { $0 == repoId }
+        pinnedTabRepoIds.remove(repoId)
+        recentRepoIds.removeAll { $0 == repoId }
+        workspaceCache.removeValue(forKey: repoId)?.stopWatching()
         if case let .repository(activeId) = selectedDestination, activeId == repoId {
-            selectedDestination = .dashboard
+            selectedDestination = openTabRepoIds.first.map { .repository($0) } ?? .dashboard
         }
         saveCatalog()
         showToast("已从列表移除（不会删除本地文件）")

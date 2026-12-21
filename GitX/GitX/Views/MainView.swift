@@ -52,65 +52,72 @@ struct MainView: View {
                         .zIndex(5)
                 }
 
-                ZStack {
-                    Group {
-                        switch store.selectedDestination {
-                        case .dashboard:
-                            GlobalDashboardView()
-                        case .globalStats:
-                            StatsDashboardView(mode: .global)
-                        case let .repository(id):
-                            if let repo = store.repositories.first(where: { $0.id == id }) {
-                                RepositoryWorkspaceView(repository: repo, appStore: store)
-                                    .id(repo.id)
-                            } else {
+                VStack(spacing: 0) {
+                    if !store.openTabRepoIds.isEmpty {
+                        ActiveRepoTabBar()
+                    }
+
+                    ZStack {
+                        Group {
+                            switch store.selectedDestination {
+                            case .dashboard:
                                 GlobalDashboardView()
+                            case .globalStats:
+                                StatsDashboardView(mode: .global)
+                            case let .repository(id):
+                                if let repo = store.repositories.first(where: { $0.id == id }) {
+                                    RepositoryWorkspaceView(model: store.workspaceModel(for: repo))
+                                        .id(repo.id)
+                                } else {
+                                    GlobalDashboardView()
+                                }
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .padding(.top, (!store.isSidebarVisible && store.openTabRepoIds.isEmpty) ? 28 : 0)
+
+                        if !store.isSidebarVisible {
+                            VStack {
+                                HStack {
+                                    Button {
+                                        withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+                                            store.isSidebarVisible = true
+                                        }
+                                    } label: {
+                                        Image(systemName: "sidebar.left")
+                                            .font(.system(size: 12.5, weight: .semibold))
+                                            .foregroundStyle(.secondary)
+                                            .frame(width: 28, height: 28)
+                                            .background(GitXTheme.cardSurface(scheme: scheme), in: Circle())
+                                            .overlay {
+                                                Circle()
+                                                    .strokeBorder(GitXTheme.cardBorder(scheme: scheme), lineWidth: 1)
+                                            }
+                                            .shadow(color: Color.black.opacity(scheme == .dark ? 0.25 : 0.08), radius: 6, x: 0, y: 2)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help("展开侧边栏 (⌘\\)")
+                                    .padding(.leading, 78)
+                                    .padding(.top, store.openTabRepoIds.isEmpty ? 10 : -34)
+                                    Spacer()
+                                }
+                                Spacer()
+                            }
+                            .zIndex(10)
+                        }
+
+                        // OfferLoop-style floating glass dock only on global overview / stats views
+                        if store.selectedDestination == .dashboard || store.selectedDestination == .globalStats {
+                            VStack {
+                                Spacer()
+                                FloatingGlassDock(selection: $bindableStore.selectedDestination) {
+                                    store.addLocalRepositoryPanel()
+                                }
+                                .padding(.bottom, 18)
                             }
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(.top, store.isSidebarVisible ? 0 : 28)
-
-                    if !store.isSidebarVisible {
-                        VStack {
-                            HStack {
-                                Button {
-                                    withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
-                                        store.isSidebarVisible = true
-                                    }
-                                } label: {
-                                    Image(systemName: "sidebar.left")
-                                        .font(.system(size: 12.5, weight: .semibold))
-                                        .foregroundStyle(.secondary)
-                                        .frame(width: 28, height: 28)
-                                        .background(GitXTheme.cardSurface(scheme: scheme), in: Circle())
-                                        .overlay {
-                                            Circle()
-                                                .strokeBorder(GitXTheme.cardBorder(scheme: scheme), lineWidth: 1)
-                                        }
-                                        .shadow(color: Color.black.opacity(scheme == .dark ? 0.25 : 0.08), radius: 6, x: 0, y: 2)
-                                }
-                                .buttonStyle(.plain)
-                                .help("展开侧边栏 (⌘\\)")
-                                .padding(.leading, 78)
-                                .padding(.top, 10)
-                                Spacer()
-                            }
-                            Spacer()
-                        }
-                        .zIndex(10)
-                    }
-
-                    // OfferLoop-style floating glass dock only on global overview / stats views
-                    if store.selectedDestination == .dashboard || store.selectedDestination == .globalStats {
-                        VStack {
-                            Spacer()
-                            FloatingGlassDock(selection: $bindableStore.selectedDestination) {
-                                store.addLocalRepositoryPanel()
-                            }
-                            .padding(.bottom, 18)
-                        }
-                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
