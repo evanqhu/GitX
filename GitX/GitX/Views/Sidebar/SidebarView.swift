@@ -8,6 +8,7 @@ struct SidebarView: View {
 
     // Drag & Drop state
     @State private var draggingRepoId: UUID?
+    @State private var dropVersionByRepo: [UUID: Int] = [:]
     @State private var hoveredRepoId: UUID?
     @State private var dropTargetGroupId: UUID?
     @State private var dropTargetUngrouped = false
@@ -382,14 +383,21 @@ struct SidebarView: View {
             draggingRepoId: $draggingRepoId,
             onTargetChange: onTargetChange,
             onPerformMove: { repoId in
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
-                    store.moveRepository(repoId, toGroup: groupId, before: targetRepoId, pin: pin)
-                }
+                // Defer mutation to next main-queue turn so AppKit tears down the drag session
+                // cleanly before SwiftUI moves the row into its destination group.
                 dropTargetGroupId = nil
                 dropTargetUngrouped = false
                 dropTargetPinned = false
                 dropTargetRepoId = nil
+                hoveredRepoId = nil
                 draggingRepoId = nil
+
+                DispatchQueue.main.async {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                        store.moveRepository(repoId, toGroup: groupId, before: targetRepoId, pin: pin)
+                        dropVersionByRepo[repoId, default: 0] += 1
+                    }
+                }
             }
         )
     }
@@ -473,7 +481,6 @@ struct SidebarView: View {
     private func repoRow(_ repo: SavedRepository, indent: CGFloat = 0) -> some View {
         let isSelected = store.selectedDestination == .repository(repo.id)
         let isHovered = hoveredRepoId == repo.id
-        let isDragging = draggingRepoId == repo.id
         let summary = store.statusSummaries[repo.id]
         let isInsertTarget = dropTargetRepoId == repo.id
 
@@ -545,7 +552,6 @@ struct SidebarView: View {
                     .padding(.trailing, 8)
             }
         }
-        .opacity(isDragging ? 0.5 : 1.0)
         .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .onHover { hovering in
             hoveredRepoId = hovering ? repo.id : (hoveredRepoId == repo.id ? nil : hoveredRepoId)
@@ -554,6 +560,7 @@ struct SidebarView: View {
             store.selectedDestination = .repository(repo.id)
         }
         .onDrag {
+            hoveredRepoId = nil
             draggingRepoId = repo.id
             return NSItemProvider(object: repo.id.uuidString as NSString)
         } preview: {
@@ -611,6 +618,7 @@ struct SidebarView: View {
                 store.removeRepository(repo.id)
             }
         }
+        .id("\(repo.id.uuidString)-\(dropVersionByRepo[repo.id] ?? 0)")
     }
 }
 
