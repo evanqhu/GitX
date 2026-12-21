@@ -384,3 +384,58 @@ struct AppStoreThemeTests {
         #expect(store.settings.themeMode == .system)
     }
 }
+
+@MainActor
+struct AppStoreTabsTests {
+    @Test func managesOpenTabsPinningMRUAndPersistence() {
+        let tempDir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("GitXTabsTest-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let persistence = RepoStorePersistence(baseDirectory: tempDir)
+        let store = AppStore(persistence: persistence)
+        let r1 = SavedRepository(name: "Frontend", path: "/tmp/fe")
+        let r2 = SavedRepository(name: "Backend", path: "/tmp/be")
+        let r3 = SavedRepository(name: "Mobile", path: "/tmp/mob")
+        store.repositories = [r1, r2, r3]
+
+        // Opening repos builds open tabs & MRU stack
+        store.openRepository(r1.id)
+        store.openRepository(r2.id)
+        store.openRepository(r3.id)
+        #expect(store.openTabRepoIds == [r1.id, r2.id, r3.id])
+        #expect(store.recentRepoIds.first == r3.id)
+
+        // switchToPreviousRepository toggles between most recent 2 repos
+        store.switchToPreviousRepository()
+        #expect(store.selectedDestination == .repository(r2.id))
+        store.switchToPreviousRepository()
+        #expect(store.selectedDestination == .repository(r3.id))
+
+        // Pinning moves r3 to front
+        store.togglePinTab(r3.id)
+        #expect(store.pinnedTabRepoIds.contains(r3.id))
+        #expect(store.openTabRepoIds.first == r3.id)
+
+        // Persistence round-trip restores open & pinned tabs
+        let reloaded = AppStore(persistence: persistence)
+        #expect(reloaded.openTabRepoIds == store.openTabRepoIds)
+        #expect(reloaded.pinnedTabRepoIds == [r3.id])
+
+        // Workspace model is cached per repo
+        let m1 = store.workspaceModel(for: r1)
+        let m1Again = store.workspaceModel(for: r1)
+        #expect(m1 === m1Again)
+
+        // closeOtherTabs keeps active + pinned tabs
+        store.openRepository(r1.id)
+        store.closeOtherTabs(keeping: r1.id)
+        #expect(store.openTabRepoIds.contains(r3.id))
+        #expect(store.openTabRepoIds.contains(r1.id))
+        #expect(!store.openTabRepoIds.contains(r2.id))
+
+        // closeTab selects remaining tab
+        store.closeTab(r1.id)
+        #expect(store.selectedDestination == .repository(r3.id))
+    }
+}
