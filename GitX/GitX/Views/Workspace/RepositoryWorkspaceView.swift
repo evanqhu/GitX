@@ -1,16 +1,12 @@
 import SwiftUI
 
 struct RepositoryWorkspaceView: View {
-    let repository: SavedRepository
+    @Bindable var model: RepositoryWorkspaceModel
     @Environment(AppStore.self) private var store
     @Environment(\.colorScheme) private var scheme
-    @State private var model: RepositoryWorkspaceModel
     @State private var confirmForcePush = false
 
-    init(repository: SavedRepository, appStore: AppStore) {
-        self.repository = repository
-        self._model = State(initialValue: RepositoryWorkspaceModel(repository: repository, appStore: appStore))
-    }
+    private var repository: SavedRepository { model.repository }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -62,9 +58,25 @@ struct RepositoryWorkspaceView: View {
                 Group {
                     switch model.selectedTab {
                     case .changes:
-                        ChangesView(model: model)
+                        HStack(spacing: 0) {
+                            if store.showRepoRefDrawer {
+                                RepoRefDrawerView(model: model)
+                                    .padding(.leading, 16)
+                                    .padding(.bottom, 14)
+                                    .transition(.move(edge: .leading).combined(with: .opacity))
+                            }
+                            ChangesView(model: model)
+                        }
                     case .history:
-                        HistoryView(model: model)
+                        HStack(spacing: 0) {
+                            if store.showRepoRefDrawer {
+                                RepoRefDrawerView(model: model)
+                                    .padding(.leading, 16)
+                                    .padding(.bottom, 14)
+                                    .transition(.move(edge: .leading).combined(with: .opacity))
+                            }
+                            HistoryView(model: model)
+                        }
                     case .branches:
                         BranchesStashesView(model: model)
                     case .stats:
@@ -109,10 +121,7 @@ struct RepositoryWorkspaceView: View {
             Text("强制推送可能会覆盖远端分支上的提交历史，请确保你了解风险。")
         }
         .task {
-            await model.loadInitial()
-        }
-        .onDisappear {
-            model.stopWatching()
+            await model.loadInitialIfNeeded()
         }
     }
 
@@ -274,7 +283,7 @@ struct RepositoryWorkspaceView: View {
                 .layoutPriority(1)
             }
 
-            // Row 2: Segmented Tabs + Live Status Summary Capsule
+            // Row 2: Segmented Tabs + Ref Drawer Toggle + Live Status Summary Capsule
             HStack(spacing: 10) {
                 GlassPillSegmentedControl(
                     options: WorkspaceTab.allCases,
@@ -287,6 +296,32 @@ struct RepositoryWorkspaceView: View {
                     },
                     icon: { $0.icon }
                 )
+
+                if model.selectedTab == .changes || model.selectedTab == .history {
+                    Button {
+                        withAnimation(.spring(response: 0.25, dampingFraction: 0.86)) {
+                            store.showRepoRefDrawer.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "sidebar.squares.leading")
+                                .font(.system(size: 11, weight: .semibold))
+                            Text("分支栏")
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        .foregroundStyle(store.showRepoRefDrawer ? Color(hex: 0x2563EB) : Color.secondary)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(
+                            store.showRepoRefDrawer
+                                ? Color(hex: 0x3B82F6).opacity(scheme == .dark ? 0.22 : 0.12)
+                                : GitXTheme.subtleFill(scheme: scheme),
+                            in: Capsule()
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .help("显示/隐藏分支与贮藏侧栏 (⌥⌘B)")
+                }
 
                 Spacer()
 

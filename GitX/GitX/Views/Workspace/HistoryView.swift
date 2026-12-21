@@ -8,19 +8,30 @@ struct HistoryView: View {
     private let rowHeight: CGFloat = 30
     private let laneSpacing: CGFloat = 14
 
+    private enum BranchScopeOption: String, CaseIterable, Identifiable {
+        case all = "所有分支"
+        case current = "当前分支"
+        var id: String { rawValue }
+    }
+
     var body: some View {
         VStack(spacing: 10) {
             // Filter bar
             HStack(spacing: 10) {
-                Picker("分支范围", selection: $model.historyAllBranches) {
-                    Text("所有分支").tag(true)
-                    Text("当前分支").tag(false)
-                }
-                .pickerStyle(.segmented)
-                .frame(width: 150)
-                .onChange(of: model.historyAllBranches) { _, _ in
-                    Task { await model.loadHistory(reset: true) }
-                }
+                GlassPillSegmentedControl(
+                    options: BranchScopeOption.allCases,
+                    selection: Binding(
+                        get: { model.historyAllBranches ? .all : .current },
+                        set: { option in
+                            let next = (option == .all)
+                            if model.historyAllBranches != next {
+                                model.historyAllBranches = next
+                                Task { await model.loadHistory(reset: true) }
+                            }
+                        }
+                    ),
+                    label: { $0.rawValue }
+                )
 
                 Toggle("显示远程", isOn: $model.historyIncludeRemotes)
                     .toggleStyle(.checkbox)
@@ -104,6 +115,12 @@ struct HistoryView: View {
                     } else {
                         ScrollView {
                             LazyVStack(spacing: 0) {
+                                // Virtual top row for uncommitted workspace changes (no tab switch needed)
+                                if !model.changes.isEmpty {
+                                    uncommittedTopRow
+                                    Divider().padding(.leading, graphColumnWidth + 12)
+                                }
+
                                 ForEach(model.graphRows) { row in
                                     commitRow(row)
                                 }
@@ -342,11 +359,74 @@ struct HistoryView: View {
         .background(ref.kind == .head ? color : color.opacity(0.14), in: Capsule())
     }
 
+    private var uncommittedTopRow: some View {
+        let isSelected = model.isSelectingUncommittedInHistory
+        let stagedCount = model.stagedFiles.count
+        let unstagedCount = model.unstagedFiles.count
+
+        return HStack(spacing: 0) {
+            Canvas { context, size in
+                let midY = size.height / 2
+                let cx: CGFloat = 10
+                var line = Path()
+                line.move(to: CGPoint(x: cx, y: midY))
+                line.addLine(to: CGPoint(x: cx, y: size.height))
+                context.stroke(line, with: .color(Color(hex: 0xF06A4E).opacity(0.65)), style: StrokeStyle(lineWidth: 2, dash: [3, 2]))
+
+                let r: CGFloat = 4.6
+                let dotRect = CGRect(x: cx - r, y: midY - r, width: r * 2, height: r * 2)
+                context.fill(Path(ellipseIn: dotRect), with: .color(scheme == .dark ? Color(hex: 0x161A24) : .white))
+                context.stroke(Path(ellipseIn: dotRect), with: .color(Color(hex: 0xF06A4E)), style: StrokeStyle(lineWidth: 1.8, dash: [2.5, 1.8]))
+            }
+            .frame(width: graphColumnWidth, height: rowHeight + 2)
+            .padding(.leading, 12)
+
+            HStack(spacing: 6) {
+                StatusBadgePill(text: "工作区", icon: "pencil.line", tint: Color(hex: 0xF06A4E), filled: true)
+                Text("未提交改动")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(.primary)
+                if stagedCount > 0 {
+                    StatusBadgePill(text: "已暂存 \(stagedCount)", tint: Color(hex: 0x10B981))
+                }
+                if unstagedCount > 0 {
+                    StatusBadgePill(text: "未暂存 \(unstagedCount)", tint: Color(hex: 0xF59E0B))
+                }
+                Spacer(minLength: 8)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Text("WIP")
+                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                .foregroundStyle(Color(hex: 0xF06A4E))
+                .frame(width: 78, alignment: .leading)
+
+            Text("当前本地")
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .frame(width: 110, alignment: .leading)
+
+            Text("实时")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Color(hex: 0xF06A4E))
+                .frame(width: 84, alignment: .trailing)
+                .padding(.trailing, 14)
+        }
+        .frame(height: rowHeight + 2)
+        .background(isSelected ? Color(hex: 0xF06A4E).opacity(scheme == .dark ? 0.20 : 0.12) : Color(hex: 0xF06A4E).opacity(scheme == .dark ? 0.08 : 0.04))
+        .contentShape(Rectangle())
+        .onTapGesture {
+            model.selectUncommittedInHistory()
+        }
+    }
+
     private var commitDetailPane: some View {
         HSplitView {
-            // Left: Metadata + Changed Files
+            // Left: Either inline Uncommitted Changes + Quick Commit OR Commit Metadata + Changed Files
             VStack(alignment: .leading, spacing: 10) {
-                if let commit = model.selectedCommit {
+                if model.isSelectingUncommittedInHistory {
+                    inlineUncommittedPane
+                } else if let commit = model.selectedCommit {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(commit.subject)
                             .font(.system(size: 13.5, weight: .bold))
@@ -425,13 +505,126 @@ struct HistoryView: View {
             .frame(minWidth: 280, idealWidth: 340, maxWidth: 480)
 
             // Right: Diff
-            DiffView(
-                files: model.selectedCommitDiffFiles,
-                headerTitle: model.selectedCommitFilePath,
-                mode: .readOnly
-            )
-            .padding(.leading, 8)
-            .frame(minWidth: 400)
+            if model.isSelectingUncommittedInHistory, let file = model.selectedFile {
+                DiffView(
+                    files: model.activeDiffFiles,
+                    isLoading: model.isLoadingDiff,
+                    headerTitle: file.path,
+                    mode: model.selectedFileIsStaged ? .staged : (file.isUntracked ? .readOnly : .unstaged),
+                    onStageHunk: { diffFile, hunk in
+                        Task { await model.stageHunk(file: diffFile, hunk: hunk) }
+                    },
+                    onUnstageHunk: { diffFile, hunk in
+                        Task { await model.unstageHunk(file: diffFile, hunk: hunk) }
+                    },
+                    onDiscardHunk: { diffFile, hunk in
+                        Task { await model.discardHunk(file: diffFile, hunk: hunk) }
+                    }
+                )
+                .padding(.leading, 8)
+                .frame(minWidth: 400)
+            } else {
+                DiffView(
+                    files: model.selectedCommitDiffFiles,
+                    headerTitle: model.selectedCommitFilePath,
+                    mode: .readOnly
+                )
+                .padding(.leading, 8)
+                .frame(minWidth: 400)
+            }
+        }
+    }
+
+    private var inlineUncommittedPane: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("未提交改动 (\(model.changes.count))")
+                    .font(.system(size: 12.5, weight: .bold))
+                Spacer()
+                if !model.unstagedFiles.isEmpty {
+                    Button("全部暂存") {
+                        Task { await model.stageAll() }
+                    }
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(Color(hex: 0xF06A4E))
+                    .buttonStyle(.plain)
+                }
+                Button("完整视图") {
+                    model.selectedTab = .changes
+                }
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(Color(hex: 0x3B82F6))
+                .buttonStyle(.plain)
+            }
+
+            Divider()
+
+            ScrollView {
+                LazyVStack(spacing: 2) {
+                    ForEach(model.stagedFiles) { file in
+                        inlineChangeRow(file, staged: true)
+                    }
+                    ForEach(model.unstagedFiles) { file in
+                        inlineChangeRow(file, staged: false)
+                    }
+                }
+            }
+
+            Divider()
+
+            // Quick single-line commit bar right inside History
+            HStack(spacing: 6) {
+                TextField("快捷提交摘要...", text: $model.commitSummary)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11.5))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(GitXTheme.subtleFill(scheme: scheme), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .onSubmit {
+                        if model.canCommit {
+                            Task { await model.submitCommit() }
+                        }
+                    }
+
+                Button("提交") {
+                    Task { await model.submitCommit() }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(!model.canCommit)
+            }
+        }
+    }
+
+    private func inlineChangeRow(_ file: GitFileChange, staged: Bool) -> some View {
+        let isSelected = model.selectedFile?.path == file.path && model.selectedFileIsStaged == staged
+        return HStack(spacing: 6) {
+            Button {
+                Task {
+                    if staged { await model.unstageFile(file) } else { await model.stageFile(file) }
+                }
+            } label: {
+                Image(systemName: staged ? "checkmark.square.fill" : "square")
+                    .font(.system(size: 12))
+                    .foregroundStyle(staged ? Color(hex: 0x10B981) : .secondary)
+            }
+            .buttonStyle(.plain)
+
+            Text(file.path)
+                .font(.system(size: 11.5))
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer()
+            if staged {
+                StatusBadgePill(text: "已暂存", tint: Color(hex: 0x10B981))
+            }
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 4)
+        .background(isSelected ? Color(hex: 0xF06A4E).opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .contentShape(Rectangle())
+        .onTapGesture {
+            model.selectFile(file, staged: staged)
         }
     }
 }

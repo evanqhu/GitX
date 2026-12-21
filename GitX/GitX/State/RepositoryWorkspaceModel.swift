@@ -109,6 +109,7 @@ final class RepositoryWorkspaceModel {
     var historyIncludeRemotes: Bool = true
     var historyTopoOrder: Bool = true
     var historySearchQuery: String = ""
+    var isSelectingUncommittedInHistory: Bool = false
     var selectedCommit: GitCommit?
     var selectedCommitFiles: [CommitFileStat] = []
     var selectedCommitFilePath: String?
@@ -116,6 +117,7 @@ final class RepositoryWorkspaceModel {
     var isLoadingHistory: Bool = false
     var hasMoreCommits: Bool = true
     private var historyLoadedOnce: Bool = false
+    private var hasLoadedInitial: Bool = false
 
     // Branches / Stashes / Tags / Remotes
     var branches: [GitBranch] = []
@@ -216,9 +218,19 @@ final class RepositoryWorkspaceModel {
 
     // MARK: - Loading & Refresh
 
-    /// Lean initial load: single git status snapshot + lightweight branch list for the header switcher.
-    /// History, tags, stashes, and remotes load lazily when their tabs or sheets open.
+    /// Loads once for a cached workspace instance; subsequent tab switches return immediately.
+    func loadInitialIfNeeded() async {
+        if hasLoadedInitial {
+            startWatchingIfNeeded()
+            return
+        }
+        await loadInitial()
+    }
+
+    /// Lean initial load: single git status snapshot + lightweight branch list for header switcher & ref drawer.
+    /// History loads lazily when entering the History tab.
     func loadInitial() async {
+        hasLoadedInitial = true
         async let statusTask: Void = refreshStatusAndChanges()
         async let branchesTask = GitService.branches(at: repository.path)
         _ = await statusTask
@@ -226,6 +238,16 @@ final class RepositoryWorkspaceModel {
             branches = fetchedBranches
         }
         startWatchingIfNeeded()
+        Task { [weak self] in
+            await self?.loadRefDrawerMeta()
+        }
+    }
+
+    private func loadRefDrawerMeta() async {
+        async let t = GitService.tags(at: repository.path)
+        async let s = GitService.stashes(at: repository.path)
+        tags = (try? await t) ?? []
+        stashes = (try? await s) ?? []
     }
 
     func refreshAll() async {
@@ -553,9 +575,12 @@ final class RepositoryWorkspaceModel {
             hasMoreCommits = fetched.count == pageSize
             historyLoadedOnce = true
 
-            if reset, let first = commits.first {
+            if reset && !changes.isEmpty && isSelectingUncommittedInHistory {
+                selectUncommittedInHistory()
+            } else if reset, let first = commits.first {
                 selectCommit(first)
             } else if reset {
+                isSelectingUncommittedInHistory = false
                 selectedCommit = nil
                 selectedCommitFiles = []
                 selectedCommitDiffFiles = []
@@ -565,7 +590,18 @@ final class RepositoryWorkspaceModel {
         }
     }
 
+    func selectUncommittedInHistory() {
+        isSelectingUncommittedInHistory = true
+        selectedCommit = nil
+        commitSelectTask?.cancel()
+        commitFileDiffTask?.cancel()
+        if selectedFile == nil {
+            autoSelectFirstFile()
+        }
+    }
+
     func selectCommit(_ commit: GitCommit) {
+        isSelectingUncommittedInHistory = false
         selectedCommit = commit
         selectedCommitFilePath = nil
         selectedCommitDiffFiles = []
