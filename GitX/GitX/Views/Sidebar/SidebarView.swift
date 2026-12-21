@@ -440,25 +440,27 @@ struct SidebarView: View {
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            HStack(spacing: 6) {
+            HStack(spacing: 4.5) {
                 Image(systemName: icon)
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(isSelected ? .white : tint)
                 Text(title)
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(isSelected ? .white : .primary.opacity(0.86))
                     .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                 if let badge {
                     Text(badge)
-                        .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                        .foregroundStyle(isSelected ? tint : tint)
-                        .padding(.horizontal, 4.5)
+                        .font(.system(size: 9, weight: .bold, design: .rounded))
+                        .foregroundStyle(tint)
+                        .padding(.horizontal, 4)
                         .padding(.vertical, 1)
                         .background(isSelected ? Color.white.opacity(0.92) : tint.opacity(0.16), in: Capsule())
+                        .fixedSize(horizontal: true, vertical: false)
                 }
             }
             .frame(maxWidth: .infinity)
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 6)
             .padding(.vertical, 7)
             .background {
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
