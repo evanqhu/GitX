@@ -6,10 +6,9 @@ struct SidebarView: View {
     @Environment(\.colorScheme) private var scheme
     @State private var sidebarSearch = ""
 
-    // Drag & Drop state
+    // Drag & Drop state (hover state is isolated per row view to avoid full sidebar re-renders)
     @State private var draggingRepoId: UUID?
     @State private var dropVersionByRepo: [UUID: Int] = [:]
-    @State private var hoveredRepoId: UUID?
     @State private var dropTargetGroupId: UUID?
     @State private var dropTargetUngrouped = false
     @State private var dropTargetPinned = false
@@ -389,7 +388,6 @@ struct SidebarView: View {
                 dropTargetUngrouped = false
                 dropTargetPinned = false
                 dropTargetRepoId = nil
-                hoveredRepoId = nil
                 draggingRepoId = nil
 
                 DispatchQueue.main.async {
@@ -480,68 +478,59 @@ struct SidebarView: View {
 
     private func repoRow(_ repo: SavedRepository, indent: CGFloat = 0) -> some View {
         let isSelected = store.selectedDestination == .repository(repo.id)
-        let isHovered = hoveredRepoId == repo.id
         let summary = store.statusSummaries[repo.id]
         let isInsertTarget = dropTargetRepoId == repo.id
 
-        return HStack(spacing: 8) {
-            RepoAvatarBadge(name: repo.name, accentIndex: repo.accentIndex, size: 22, cornerRadius: 6)
+        return SidebarHoverableRow(isSelected: isSelected) {
+            HStack(spacing: 8) {
+                RepoAvatarBadge(name: repo.name, accentIndex: repo.accentIndex, size: 22, cornerRadius: 6)
 
-            VStack(alignment: .leading, spacing: 1) {
-                Text(repo.name)
-                    .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
-                    .foregroundStyle(summary?.isMissing == true ? .secondary : .primary)
-                    .lineLimit(1)
-                if let summary, !summary.isMissing {
-                    Text(summary.currentBranch)
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(.tertiary)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(repo.name)
+                        .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
+                        .foregroundStyle(summary?.isMissing == true ? .secondary : .primary)
                         .lineLimit(1)
-                } else if summary?.isMissing == true {
-                    Text("路径失效")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Color(hex: 0xF59E0B))
+                    if let summary, !summary.isMissing {
+                        Text(summary.currentBranch)
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                    } else if summary?.isMissing == true {
+                        Text("路径失效")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Color(hex: 0xF59E0B))
+                    }
                 }
-            }
 
-            Spacer(minLength: 4)
+                Spacer(minLength: 4)
 
-            if let summary {
-                if summary.isMissing {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Color(hex: 0xF59E0B))
-                } else {
-                    HStack(spacing: 3) {
-                        if summary.aheadCount > 0 {
-                            Text("↑\(summary.aheadCount)")
-                                .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                                .foregroundStyle(Color(hex: 0x3B82F6))
-                        }
-                        if summary.totalDirtyCount > 0 {
-                            Text("\(summary.totalDirtyCount)")
-                                .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1.5)
-                                .background(Color(hex: 0xF06A4E), in: Capsule())
+                if let summary {
+                    if summary.isMissing {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color(hex: 0xF59E0B))
+                    } else {
+                        HStack(spacing: 3) {
+                            if summary.aheadCount > 0 {
+                                Text("↑\(summary.aheadCount)")
+                                    .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                                    .foregroundStyle(Color(hex: 0x3B82F6))
+                            }
+                            if summary.totalDirtyCount > 0 {
+                                Text("\(summary.totalDirtyCount)")
+                                    .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1.5)
+                                    .background(Color(hex: 0xF06A4E), in: Capsule())
+                            }
                         }
                     }
                 }
             }
-        }
-        .padding(.leading, 8 + indent)
-        .padding(.trailing, 8)
-        .padding(.vertical, 5)
-        .background {
-            if isSelected {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(scheme == .dark ? Color.white.opacity(0.12) : Color.white.opacity(0.9))
-                    .shadow(color: Color.black.opacity(scheme == .dark ? 0.2 : 0.05), radius: 5, x: 0, y: 2)
-            } else if isHovered {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(GitXTheme.subtleFill(scheme: scheme))
-            }
+            .padding(.leading, 8 + indent)
+            .padding(.trailing, 8)
+            .padding(.vertical, 5)
         }
         .overlay(alignment: .top) {
             if isInsertTarget {
@@ -553,14 +542,10 @@ struct SidebarView: View {
             }
         }
         .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .onHover { hovering in
-            hoveredRepoId = hovering ? repo.id : (hoveredRepoId == repo.id ? nil : hoveredRepoId)
-        }
         .onTapGesture {
             store.selectedDestination = .repository(repo.id)
         }
         .onDrag {
-            hoveredRepoId = nil
             draggingRepoId = repo.id
             return NSItemProvider(object: repo.id.uuidString as NSString)
         } preview: {
@@ -619,6 +604,28 @@ struct SidebarView: View {
             }
         }
         .id("\(repo.id.uuidString)-\(dropVersionByRepo[repo.id] ?? 0)")
+    }
+}
+
+private struct SidebarHoverableRow<Content: View>: View {
+    let isSelected: Bool
+    @ViewBuilder let content: Content
+    @State private var isHovered = false
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        content
+            .background {
+                if isSelected {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(scheme == .dark ? Color.white.opacity(0.12) : Color.white.opacity(0.9))
+                        .shadow(color: Color.black.opacity(scheme == .dark ? 0.2 : 0.05), radius: 5, x: 0, y: 2)
+                } else if isHovered {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(GitXTheme.subtleFill(scheme: scheme))
+                }
+            }
+            .onHover { isHovered = $0 }
     }
 }
 

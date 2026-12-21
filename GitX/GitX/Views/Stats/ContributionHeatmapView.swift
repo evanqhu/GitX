@@ -11,7 +11,17 @@ struct ContributionHeatmapView: View {
 
     private var cellSize: CGFloat { compact ? 11 : 13.5 }
     private var spacing: CGFloat { compact ? 3 : 3.5 }
+    private var step: CGFloat { cellSize + spacing }
+    private var cornerRadius: CGFloat { compact ? 2.5 : 3.2 }
     private let weekdayLabels = ["日", "", "二", "", "四", "", "六"]
+
+    private var gridWidth: CGFloat {
+        max(cellSize, CGFloat(weeks.count) * step - spacing)
+    }
+
+    private var gridHeight: CGFloat {
+        7 * step - spacing
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -33,7 +43,7 @@ struct ContributionHeatmapView: View {
                         }
                     }
 
-                    // 7 x 53 heatmap grid
+                    // Single-Canvas 53x7 grid (1 view + 1 hover tracker instead of 371)
                     HStack(alignment: .top, spacing: spacing) {
                         VStack(spacing: spacing) {
                             ForEach(0..<7, id: \.self) { dayIdx in
@@ -45,32 +55,43 @@ struct ContributionHeatmapView: View {
                         }
                         .padding(.trailing, 2)
 
-                        ForEach(weeks) { week in
-                            VStack(spacing: spacing) {
-                                ForEach(0..<7, id: \.self) { dayIdx in
-                                    if let day = week.days[safe: dayIdx] ?? nil {
-                                        let isHovered = hoveredDay?.id == day.id
-                                        let isSelected = selectedDayId == day.id
-                                        RoundedRectangle(cornerRadius: compact ? 2.5 : 3.2, style: .continuous)
-                                            .fill(GitXTheme.heatmapColor(level: day.intensityLevel, scheme: scheme))
-                                            .frame(width: cellSize, height: cellSize)
-                                            .overlay {
-                                                if isHovered || isSelected {
-                                                    RoundedRectangle(cornerRadius: compact ? 2.5 : 3.2, style: .continuous)
-                                                        .strokeBorder(Color.primary.opacity(0.65), lineWidth: 1.2)
-                                                }
-                                            }
-                                            .onHover { hovering in
-                                                hoveredDay = hovering ? day : (hoveredDay?.id == day.id ? nil : hoveredDay)
-                                            }
-                                            .onTapGesture {
-                                                selectedDayId = day.id
-                                                onSelectDay?(day)
-                                            }
-                                    } else {
-                                        Color.clear.frame(width: cellSize, height: cellSize)
+                        Canvas { context, _ in
+                            let hoveredId = hoveredDay?.id
+                            let selectedId = selectedDayId
+                            let size = CGSize(width: cellSize, height: cellSize)
+                            let strokeColor = scheme == .dark ? Color.white.opacity(0.75) : Color.black.opacity(0.65)
+
+                            for (weekIdx, week) in weeks.enumerated() {
+                                let x = CGFloat(weekIdx) * step
+                                for dayIdx in 0..<7 {
+                                    guard let day = week.days[safe: dayIdx] ?? nil else { continue }
+                                    let y = CGFloat(dayIdx) * step
+                                    let rect = CGRect(origin: CGPoint(x: x, y: y), size: size)
+                                    let path = Path(roundedRect: rect, cornerRadius: cornerRadius, style: .continuous)
+                                    context.fill(path, with: .color(GitXTheme.heatmapColor(level: day.intensityLevel, scheme: scheme)))
+                                    if day.id == hoveredId || day.id == selectedId {
+                                        context.stroke(path, with: .color(strokeColor), lineWidth: 1.2)
                                     }
                                 }
+                            }
+                        }
+                        .frame(width: gridWidth, height: gridHeight)
+                        .contentShape(Rectangle())
+                        .onContinuousHover { phase in
+                            switch phase {
+                            case let .active(location):
+                                let hit = day(at: location)
+                                if hoveredDay?.id != hit?.id {
+                                    hoveredDay = hit
+                                }
+                            case .ended:
+                                hoveredDay = nil
+                            }
+                        }
+                        .onTapGesture(coordinateSpace: .local) { location in
+                            if let hit = day(at: location) {
+                                selectedDayId = hit.id
+                                onSelectDay?(hit)
                             }
                         }
                     }
@@ -122,6 +143,17 @@ struct ContributionHeatmapView: View {
                 }
             }
         }
+    }
+
+    private func day(at location: CGPoint) -> DailyContribution? {
+        guard location.x >= 0, location.y >= 0 else { return nil }
+        let weekIdx = Int(location.x / step)
+        let dayIdx = Int(location.y / step)
+        guard weekIdx >= 0, weekIdx < weeks.count, dayIdx >= 0, dayIdx < 7 else { return nil }
+        let localX = location.x - CGFloat(weekIdx) * step
+        let localY = location.y - CGFloat(dayIdx) * step
+        guard localX <= cellSize, localY <= cellSize else { return nil }
+        return weeks[weekIdx].days[safe: dayIdx] ?? nil
     }
 }
 

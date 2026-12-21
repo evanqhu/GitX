@@ -3,7 +3,6 @@ import SwiftUI
 struct GlobalDashboardView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.colorScheme) private var scheme
-    @State private var hoveredRepoId: UUID?
 
     private let columns = [
         GridItem(.adaptive(minimum: 270, maximum: 400), spacing: 14)
@@ -222,7 +221,7 @@ struct GlobalDashboardView: View {
                         .frame(maxWidth: .infinity, minHeight: 120)
                         .glassCard()
                 } else if store.settings.showCompactDashboard {
-                    VStack(spacing: 8) {
+                    LazyVStack(spacing: 8) {
                         ForEach(store.filteredRepositories) { repo in
                             compactRepoRow(repo)
                         }
@@ -231,7 +230,7 @@ struct GlobalDashboardView: View {
                 } else {
                     LazyVGrid(columns: columns, spacing: 14) {
                         ForEach(store.filteredRepositories) { repo in
-                            repoCard(repo)
+                            DashboardRepoCardView(repo: repo, summary: store.statusSummaries[repo.id])
                         }
                     }
                 }
@@ -323,11 +322,69 @@ struct GlobalDashboardView: View {
         .opacity(disabled ? 0.65 : 1)
     }
 
-    private func repoCard(_ repo: SavedRepository) -> some View {
+    private func compactRepoRow(_ repo: SavedRepository) -> some View {
         let summary = store.statusSummaries[repo.id]
-        let isHovered = hoveredRepoId == repo.id
+        return HStack(spacing: 12) {
+            RepoAvatarBadge(name: repo.name, accentIndex: repo.accentIndex, size: 28, cornerRadius: 8)
+            Text(repo.name)
+                .font(.system(size: 13, weight: .semibold))
+                .frame(width: 160, alignment: .leading)
+                .lineLimit(1)
+            if let summary, !summary.isMissing {
+                StatusBadgePill(text: summary.currentBranch, icon: "arrow.triangle.branch", tint: GitXTheme.accentColor(for: repo.accentIndex))
+                Text(summary.lastCommitSubject ?? "")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer()
+                if summary.totalDirtyCount > 0 {
+                    StatusBadgePill(text: "改动 \(summary.totalDirtyCount)", tint: Color(hex: 0xF06A4E))
+                }
+                if summary.aheadCount > 0 {
+                    StatusBadgePill(text: "↑\(summary.aheadCount)", tint: Color(hex: 0x3B82F6))
+                }
+                Text(DateDisplay.relativeString(from: summary.lastCommitDate))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
+                    .frame(width: 68, alignment: .trailing)
+            } else {
+                StatusBadgePill(text: "已失效", tint: Color(hex: 0xF59E0B), filled: true)
+                Spacer()
+                Button("移除") { store.removeRepository(repo.id) }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(GitXTheme.subtleFill(scheme: scheme).opacity(0.6), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .contentShape(Rectangle())
+        .onTapGesture {
+            store.selectedDestination = .repository(repo.id)
+        }
+    }
 
-        return VStack(alignment: .leading, spacing: 11) {
+    private func quickIcon(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.primary)
+                .frame(width: 24, height: 24)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+}
+
+private struct DashboardRepoCardView: View {
+    let repo: SavedRepository
+    let summary: RepositoryStatusSummary?
+    @Environment(AppStore.self) private var store
+    @State private var isHovered = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 11) {
                 RepoAvatarBadge(name: repo.name, accentIndex: repo.accentIndex, size: 38, cornerRadius: 11)
 
@@ -402,9 +459,7 @@ struct GlobalDashboardView: View {
         .glassCard(cornerRadius: 18, padding: 15)
         .scaleEffect(isHovered ? 1.012 : 1.0)
         .animation(.spring(response: 0.24, dampingFraction: 0.8), value: isHovered)
-        .onHover { hovering in
-            hoveredRepoId = hovering ? repo.id : nil
-        }
+        .onHover { isHovered = $0 }
         .onTapGesture {
             store.selectedDestination = .repository(repo.id)
         }
@@ -426,48 +481,6 @@ struct GlobalDashboardView: View {
                 .padding(8)
                 .transition(.opacity)
             }
-        }
-    }
-
-    private func compactRepoRow(_ repo: SavedRepository) -> some View {
-        let summary = store.statusSummaries[repo.id]
-        return HStack(spacing: 12) {
-            RepoAvatarBadge(name: repo.name, accentIndex: repo.accentIndex, size: 28, cornerRadius: 8)
-            Text(repo.name)
-                .font(.system(size: 13, weight: .semibold))
-                .frame(width: 160, alignment: .leading)
-                .lineLimit(1)
-            if let summary, !summary.isMissing {
-                StatusBadgePill(text: summary.currentBranch, icon: "arrow.triangle.branch", tint: GitXTheme.accentColor(for: repo.accentIndex))
-                Text(summary.lastCommitSubject ?? "")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                Spacer()
-                if summary.totalDirtyCount > 0 {
-                    StatusBadgePill(text: "改动 \(summary.totalDirtyCount)", tint: Color(hex: 0xF06A4E))
-                }
-                if summary.aheadCount > 0 {
-                    StatusBadgePill(text: "↑\(summary.aheadCount)", tint: Color(hex: 0x3B82F6))
-                }
-                Text(DateDisplay.relativeString(from: summary.lastCommitDate))
-                    .font(.system(size: 11))
-                    .foregroundStyle(.tertiary)
-                    .frame(width: 68, alignment: .trailing)
-            } else {
-                StatusBadgePill(text: "已失效", tint: Color(hex: 0xF59E0B), filled: true)
-                Spacer()
-                Button("移除") { store.removeRepository(repo.id) }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(GitXTheme.subtleFill(scheme: scheme).opacity(0.6), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .contentShape(Rectangle())
-        .onTapGesture {
-            store.selectedDestination = .repository(repo.id)
         }
     }
 
