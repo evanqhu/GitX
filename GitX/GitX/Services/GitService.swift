@@ -1,0 +1,856 @@
+import Foundation
+
+struct ParsedPorcelainStatus: Equatable, Sendable {
+    var branch: String = "HEAD"
+    var isDetachedHead: Bool = false
+    var upstream: String? = nil
+    var ahead: Int = 0
+    var behind: Int = 0
+    var changes: [GitFileChange] = []
+}
+
+enum GitService {
+    // MARK: - Pure Parsers (Unit-Testable)
+
+    static func parsePorcelainV2Status(_ raw: String) -> ParsedPorcelainStatus {
+        var result = ParsedPorcelainStatus()
+        let records = raw.split(separator: "\0", omittingEmptySubsequences: true).map(String.init)
+        var i = 0
+
+        while i < records.count {
+            let record = records[i]
+            if record.hasPrefix("# branch.head ") {
+                let head = String(record.dropFirst("# branch.head ".count))
+                if head == "(detached)" {
+                    result.branch = "HEAD (游离)"
+                    result.isDetachedHead = true
+                } else {
+                    result.branch = head
+                    result.isDetachedHead = false
+                }
+            } else if record.hasPrefix("# branch.upstream ") {
+                result.upstream = String(record.dropFirst("# branch.upstream ".count))
+            } else if record.hasPrefix("# branch.ab ") {
+                let parts = String(record.dropFirst("# branch.ab ".count)).split(separator: " ")
+                for part in parts {
+                    if part.hasPrefix("+"), let val = Int(part.dropFirst()) {
+                        result.ahead = val
+                    } else if part.hasPrefix("-"), let val = Int(part.dropFirst()) {
+                        result.behind = val
+                    }
+                }
+            } else if record.hasPrefix("1 ") {
+                // Ordinary changed entry: 1 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <path>
+                let parts = record.split(separator: " ", maxSplits: 8).map(String.init)
+                if parts.count == 9 {
+                    let xy = Array(parts[1])
+                    let indexKind = xy.count > 0 ? GitChangeKind.fromCode(xy[0]) : nil
+                    let workKind = xy.count > 1 ? GitChangeKind.fromCode(xy[1]) : nil
+                    result.changes.append(GitFileChange(
+                        path: parts[8],
+                        oldPath: nil,
+                        indexKind: indexKind,
+                        workTreeKind: workKind,
+                        isStaged: indexKind != nil,
+                        isUnstaged: workKind != nil,
+                        isUntracked: false,
+                        isConflicted: false
+                    ))
+                }
+            } else if record.hasPrefix("2 ") {
+                // Renamed/copied entry: 2 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <X><score> <path>\0<origPath>
+                let parts = record.split(separator: " ", maxSplits: 9).map(String.init)
+                if parts.count == 10 {
+                    let xy = Array(parts[1])
+                    let indexKind = xy.count > 0 ? GitChangeKind.fromCode(xy[0]) : nil
+                    let workKind = xy.count > 1 ? GitChangeKind.fromCode(xy[1]) : nil
+                    let origPath = (i + 1 < records.count) ? records[i + 1] : nil
+                    if origPath != nil { i += 1 }
+                    result.changes.append(GitFileChange(
+                        path: parts[9],
+                        oldPath: origPath,
+                        indexKind: indexKind,
+                        workTreeKind: workKind,
+                        isStaged: indexKind != nil,
+                        isUnstaged: workKind != nil,
+                        isUntracked: false,
+                        isConflicted: false
+                    ))
+                }
+            } else if record.hasPrefix("u ") {
+                // Unmerged entry: u <XY> <sub> <m1> <m2> <m3> <mW> <h1> <h2> <h3> <path>
+                let parts = record.split(separator: " ", maxSplits: 10).map(String.init)
+                if parts.count == 11 {
+                    result.changes.append(GitFileChange(
+                        path: parts[10],
+                        oldPath: nil,
+                        indexKind: .unmerged,
+                        workTreeKind: .unmerged,
+                        isStaged: false,
+                        isUnstaged: true,
+                        isUntracked: false,
+                        isConflicted: true
+                    ))
+                }
+            } else if record.hasPrefix("? ") {
+                let path = String(record.dropFirst(2))
+                result.changes.append(GitFileChange(
+                    path: path,
+                    oldPath: nil,
+                    indexKind: nil,
+                    workTreeKind: .untracked,
+                    isStaged: false,
+                    isUnstaged: true,
+                    isUntracked: true,
+                    isConflicted: false
+                ))
+            }
+            i += 1
+        }
+        return result
+    }
+
+    static func parseRefs(_ raw: String, currentBranch: String?) -> [GitRef] {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        var refs: [GitRef] = []
+        for token in trimmed.split(separator: ",").map({ $0.trimmingCharacters(in: .whitespaces) }) {
+            if token == "HEAD" {
+                refs.append(GitRef(kind: .head, name: "HEAD"))
+            } else if token.hasPrefix("HEAD -> ") {
+                let target = String(token.dropFirst("HEAD -> ".count))
+                refs.append(GitRef(kind: .head, name: target))
+            } else if token.hasPrefix("tag: ") {
+                refs.append(GitRef(kind: .tag, name: String(token.dropFirst("tag: ".count))))
+            } else if token.contains("/") {
+                refs.append(GitRef(kind: .remoteBranch, name: token))
+            } else if !token.isEmpty {
+                refs.append(GitRef(kind: .localBranch, name: token))
+            }
+        }
+        return refs
+    }
+
+    static func convertRemoteToWebURL(_ rawURL: String) -> URL? {
+        let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        var normalized = trimmed
+        if normalized.hasPrefix("git@") {
+            let withoutPrefix = String(normalized.dropFirst(4))
+            normalized = "https://" + withoutPrefix.replacingOccurrences(of: ":", with: "/", options: [], range: withoutPrefix.range(of: ":"))
+        } else if normalized.hasPrefix("ssh://git@") {
+            normalized = "https://" + String(normalized.dropFirst("ssh://git@".count))
+        }
+        if normalized.hasSuffix(".git") {
+            normalized = String(normalized.dropLast(4))
+        }
+        return URL(string: normalized)
+    }
+
+    // MARK: - Repository Detection & Summary
+
+    static func isGitRepository(at path: String) -> Bool {
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue else {
+            return false
+        }
+        let gitPath = (path as NSString).appendingPathComponent(".git")
+        return FileManager.default.fileExists(atPath: gitPath)
+    }
+
+    static func statusSummary(at path: String) async -> RepositoryStatusSummary {
+        guard isGitRepository(at: path) else {
+            return .missing
+        }
+        do {
+            async let statusResult = GitRunner.shared.run(
+                args: ["status", "--porcelain=v2", "--branch", "-z"],
+                in: path,
+                allowFailure: true
+            )
+            async let lastCommitResult = GitRunner.shared.run(
+                args: ["log", "-1", "--format=%ct%x1f%s"],
+                in: path,
+                allowFailure: true
+            )
+            async let remoteResult = GitRunner.shared.run(
+                args: ["remote", "get-url", "origin"],
+                in: path,
+                allowFailure: true
+            )
+
+            let status = try await statusResult
+            let lastCommit = try await lastCommitResult
+            let remote = try await remoteResult
+
+            let parsed = status.succeeded ? parsePorcelainV2Status(status.stdout) : ParsedPorcelainStatus()
+            var staged = 0
+            var unstaged = 0
+            var untracked = 0
+            var conflicted = 0
+            for change in parsed.changes {
+                if change.isConflicted {
+                    conflicted += 1
+                } else if change.isUntracked {
+                    untracked += 1
+                } else {
+                    if change.isStaged { staged += 1 }
+                    if change.isUnstaged { unstaged += 1 }
+                }
+            }
+
+            var lastDate: Date?
+            var lastSubject: String?
+            if lastCommit.succeeded {
+                let text = lastCommit.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+                let pieces = text.split(separator: "\u{1f}", maxSplits: 1).map(String.init)
+                if let ts = pieces.first.flatMap(TimeInterval.init) {
+                    lastDate = Date(timeIntervalSince1970: ts)
+                }
+                if pieces.count > 1 {
+                    lastSubject = pieces[1]
+                }
+            }
+
+            let remoteURL = remote.succeeded ? remote.stdout.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+
+            return RepositoryStatusSummary(
+                currentBranch: parsed.branch,
+                upstream: parsed.upstream,
+                stagedCount: staged,
+                unstagedCount: unstaged,
+                untrackedCount: untracked,
+                conflictedCount: conflicted,
+                aheadCount: parsed.ahead,
+                behindCount: parsed.behind,
+                isMissing: false,
+                isDetachedHead: parsed.isDetachedHead,
+                lastCommitSubject: lastSubject,
+                lastCommitDate: lastDate,
+                remoteURL: (remoteURL?.isEmpty == false) ? remoteURL : nil
+            )
+        } catch {
+            return .missing
+        }
+    }
+
+    static func workingChanges(at path: String) async throws -> ParsedPorcelainStatus {
+        let result = try await GitRunner.shared.run(
+            args: ["status", "--porcelain=v2", "--branch", "-z"],
+            in: path
+        )
+        return parsePorcelainV2Status(result.stdout)
+    }
+
+    // MARK: - Diff & Staging
+
+    static func diff(at path: String, file: GitFileChange, staged: Bool) async throws -> [DiffFile] {
+        if file.isUntracked && !staged {
+            return diffUntracked(at: path, filePath: file.path)
+        }
+        var args = ["diff", "--no-color", "--unified=3"]
+        if staged {
+            args.append("--cached")
+        }
+        args.append("--")
+        args.append(file.path)
+        let result = try await GitRunner.shared.run(args: args, in: path, allowFailure: true)
+        return DiffParser.parse(diffText: result.stdout)
+    }
+
+    static func diffUntracked(at path: String, filePath: String) -> [DiffFile] {
+        let fullURL = URL(fileURLWithPath: path).appendingPathComponent(filePath)
+        guard let data = try? Data(contentsOf: fullURL) else {
+            return []
+        }
+        if data.count > 1_000_000 || data.prefix(4096).contains(0) {
+            return [DiffFile(
+                oldPath: nil,
+                newPath: filePath,
+                isBinary: true,
+                isTruncated: false,
+                hunks: [],
+                rawText: ""
+            )]
+        }
+        let text = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
+        var rawLines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        if rawLines.last == "" { rawLines.removeLast() }
+        let maxLines = 2000
+        let truncated = rawLines.count > maxLines
+        let slice = truncated ? Array(rawLines.prefix(maxLines)) : rawLines
+
+        let diffLines = slice.enumerated().map { idx, content in
+            DiffLine(id: idx + 1, kind: .addition, oldLineNumber: nil, newLineNumber: idx + 1, content: content)
+        }
+        let hunk = DiffHunk(
+            id: 1,
+            header: "@@ -0,0 +1,\(diffLines.count) @@",
+            oldStart: 0,
+            oldCount: 0,
+            newStart: 1,
+            newCount: diffLines.count,
+            lines: diffLines
+        )
+        return [DiffFile(
+            oldPath: nil,
+            newPath: filePath,
+            isBinary: false,
+            isTruncated: truncated,
+            hunks: [hunk],
+            rawText: text
+        )]
+    }
+
+    static func stagedDiffRaw(at path: String, maxChars: Int = 12_000) async throws -> String {
+        let result = try await GitRunner.shared.run(args: ["diff", "--cached", "--no-color"], in: path)
+        if result.stdout.count > maxChars {
+            return String(result.stdout.prefix(maxChars)) + "\n... (diff 已截断)"
+        }
+        return result.stdout
+    }
+
+    static func stageFile(at path: String, filePath: String) async throws {
+        try await GitRunner.shared.run(args: ["add", "--", filePath], in: path)
+    }
+
+    static func unstageFile(at path: String, filePath: String) async throws {
+        let result = try await GitRunner.shared.run(
+            args: ["reset", "HEAD", "--", filePath],
+            in: path,
+            allowFailure: true
+        )
+        if !result.succeeded {
+            // Unborn branch fallback (no HEAD yet)
+            try await GitRunner.shared.run(args: ["rm", "--cached", "--", filePath], in: path)
+        }
+    }
+
+    static func stageAll(at path: String) async throws {
+        try await GitRunner.shared.run(args: ["add", "-A"], in: path)
+    }
+
+    static func unstageAll(at path: String) async throws {
+        let result = try await GitRunner.shared.run(args: ["reset", "HEAD"], in: path, allowFailure: true)
+        if !result.succeeded {
+            try await GitRunner.shared.run(args: ["rm", "-r", "--cached", "."], in: path)
+        }
+    }
+
+    static func discardFile(at path: String, file: GitFileChange) async throws {
+        if file.isUntracked {
+            let fullURL = URL(fileURLWithPath: path).appendingPathComponent(file.path)
+            if FileManager.default.fileExists(atPath: fullURL.path) {
+                try FileManager.default.trashItem(at: fullURL, resultingItemURL: nil)
+            }
+        } else {
+            try await GitRunner.shared.run(args: ["checkout", "--", file.path], in: path)
+        }
+    }
+
+    static func stageHunk(at path: String, filePath: String, oldPath: String?, hunk: DiffHunk) async throws {
+        let patch = DiffParser.buildHunkPatch(filePath: filePath, oldPath: oldPath, hunk: hunk)
+        try await GitRunner.shared.run(
+            args: ["apply", "--cached", "--unidiff-zero"],
+            in: path,
+            stdinData: Data(patch.utf8)
+        )
+    }
+
+    static func unstageHunk(at path: String, filePath: String, oldPath: String?, hunk: DiffHunk) async throws {
+        let patch = DiffParser.buildHunkPatch(filePath: filePath, oldPath: oldPath, hunk: hunk)
+        try await GitRunner.shared.run(
+            args: ["apply", "--cached", "--reverse", "--unidiff-zero"],
+            in: path,
+            stdinData: Data(patch.utf8)
+        )
+    }
+
+    static func discardHunk(at path: String, filePath: String, oldPath: String?, hunk: DiffHunk) async throws {
+        let patch = DiffParser.buildHunkPatch(filePath: filePath, oldPath: oldPath, hunk: hunk)
+        try await GitRunner.shared.run(
+            args: ["apply", "--reverse", "--unidiff-zero"],
+            in: path,
+            stdinData: Data(patch.utf8)
+        )
+    }
+
+    // MARK: - Commit & Sync
+
+    static func commit(at path: String, message: String, amend: Bool = false) async throws {
+        var args = ["commit", "-m", message]
+        if amend {
+            args.append("--amend")
+        }
+        try await GitRunner.shared.run(args: args, in: path)
+    }
+
+    static func lastCommitMessage(at path: String) async -> (subject: String, body: String) {
+        let result = try? await GitRunner.shared.run(
+            args: ["log", "-1", "--format=%s%x1f%b"],
+            in: path,
+            allowFailure: true
+        )
+        guard let stdout = result?.stdout else { return ("", "") }
+        let parts = stdout.split(separator: "\u{1f}", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+        let subject = parts.first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let body = parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        return (subject, body)
+    }
+
+    static func pull(at path: String, rebase: Bool = false) async throws {
+        var args = ["pull"]
+        if rebase { args.append("--rebase") }
+        try await GitRunner.shared.run(args: args, in: path)
+    }
+
+    static func push(at path: String, tags: Bool = false, forceWithLease: Bool = false) async throws {
+        var args = ["push"]
+        if tags { args.append("--tags") }
+        if forceWithLease { args.append("--force-with-lease") }
+        let result = try await GitRunner.shared.run(args: args, in: path, allowFailure: true)
+        if !result.succeeded {
+            if result.stderr.contains("has no upstream branch") || result.stderr.contains("--set-upstream") {
+                let branchResult = try await GitRunner.shared.run(args: ["rev-parse", "--abbrev-ref", "HEAD"], in: path)
+                let branch = branchResult.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+                var retryArgs = ["push", "-u", "origin", branch]
+                if tags { retryArgs.append("--tags") }
+                try await GitRunner.shared.run(args: retryArgs, in: path)
+            } else {
+                throw GitError.commandFailed(args: args, exitCode: result.exitCode, stderr: result.stderr)
+            }
+        }
+    }
+
+    static func fetch(at path: String, prune: Bool = true) async throws {
+        var args = ["fetch", "--all"]
+        if prune { args.append("--prune") }
+        try await GitRunner.shared.run(args: args, in: path)
+    }
+
+    // MARK: - History & Commit Details
+
+    static func commitLog(
+        at path: String,
+        allBranches: Bool = true,
+        includeRemotes: Bool = true,
+        topoOrder: Bool = true,
+        searchQuery: String = "",
+        limit: Int = 200,
+        skip: Int = 0
+    ) async throws -> [GitCommit] {
+        // %x1e = record separator, %x1f = field separator
+        let format = "%H%x1f%h%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%D%x1f%s%x1f%b%x1e"
+        var args = ["log", "--format=\(format)", "-n", "\(limit)", "--skip=\(skip)"]
+        if topoOrder {
+            args.append("--topo-order")
+        } else {
+            args.append("--date-order")
+        }
+        if allBranches {
+            args.append("--branches")
+            args.append("--tags")
+            if includeRemotes {
+                args.append("--remotes")
+            }
+            args.append("HEAD")
+        }
+
+        let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            if trimmed.range(of: "^[0-9a-fA-F]{6,40}$", options: .regularExpression) != nil {
+                // Hash lookup
+                args.append("--grep=\(trimmed)")
+            } else {
+                args.append("-i")
+                args.append("--grep=\(trimmed)")
+            }
+        }
+
+        let result = try await GitRunner.shared.run(args: args, in: path, allowFailure: true)
+        guard result.succeeded else { return [] }
+
+        var commits: [GitCommit] = []
+        let records = result.stdout.split(separator: "\u{1e}", omittingEmptySubsequences: true)
+        for record in records {
+            let clean = record.trimmingCharacters(in: .newlines)
+            let fields = clean.split(separator: "\u{1f}", maxSplits: 8, omittingEmptySubsequences: false).map(String.init)
+            guard fields.count >= 8 else { continue }
+            let hash = fields[0]
+            let shortHash = fields[1]
+            let parents = fields[2].split(separator: " ").map(String.init)
+            let authorName = fields[3]
+            let authorEmail = fields[4]
+            let timestamp = TimeInterval(fields[5]) ?? 0
+            let refs = parseRefs(fields[6], currentBranch: nil)
+            let subject = fields[7]
+            let body = fields.count > 8 ? fields[8].trimmingCharacters(in: .whitespacesAndNewlines) : ""
+
+            commits.append(GitCommit(
+                hash: hash,
+                shortHash: shortHash,
+                parents: parents,
+                authorName: authorName,
+                authorEmail: authorEmail,
+                authorDate: Date(timeIntervalSince1970: timestamp),
+                subject: subject,
+                body: body,
+                refs: refs
+            ))
+        }
+        return commits
+    }
+
+    static func commitFiles(at path: String, hash: String) async throws -> [CommitFileStat] {
+        async let numstatRes = GitRunner.shared.run(
+            args: ["show", "--numstat", "--format=", hash],
+            in: path,
+            allowFailure: true
+        )
+        async let nameStatusRes = GitRunner.shared.run(
+            args: ["show", "--name-status", "--format=", hash],
+            in: path,
+            allowFailure: true
+        )
+        let numstat = try await numstatRes
+        let nameStatus = try await nameStatusRes
+
+        var statusMap: [String: (status: String, oldPath: String?)] = [:]
+        for line in nameStatus.stdout.split(separator: "\n") {
+            let parts = line.split(separator: "\t").map(String.init)
+            guard parts.count >= 2 else { continue }
+            let st = String(parts[0].prefix(1))
+            if parts.count >= 3 {
+                statusMap[parts[2]] = (st, parts[1])
+            } else {
+                statusMap[parts[1]] = (st, nil)
+            }
+        }
+
+        var stats: [CommitFileStat] = []
+        for line in numstat.stdout.split(separator: "\n") {
+            let parts = line.split(separator: "\t").map(String.init)
+            guard parts.count >= 3 else { continue }
+            let additions = Int(parts[0]) ?? 0
+            let deletions = Int(parts[1]) ?? 0
+            let filePath = parts[2]
+            let info = statusMap[filePath]
+            stats.append(CommitFileStat(
+                path: filePath,
+                oldPath: info?.oldPath,
+                status: info?.status ?? "M",
+                additions: additions,
+                deletions: deletions
+            ))
+        }
+        return stats
+    }
+
+    static func commitFileDiff(at path: String, hash: String, filePath: String) async throws -> [DiffFile] {
+        let result = try await GitRunner.shared.run(
+            args: ["show", "--no-color", "--format=", "--unified=3", hash, "--", filePath],
+            in: path,
+            allowFailure: true
+        )
+        return DiffParser.parse(diffText: result.stdout)
+    }
+
+    // MARK: - Branches
+
+    static func branches(at path: String) async throws -> [GitBranch] {
+        let sep = "\u{1f}"
+        let format = "%(refname:short)\(sep)%(refname)\(sep)%(HEAD)\(sep)%(upstream:short)\(sep)%(upstream:track)\(sep)%(objectname:short)\(sep)%(contents:subject)\(sep)%(committerdate:unix)"
+        let result = try await GitRunner.shared.run(
+            args: ["for-each-ref", "--format=\(format)", "refs/heads", "refs/remotes"],
+            in: path,
+            allowFailure: true
+        )
+        guard result.succeeded else { return [] }
+
+        var list: [GitBranch] = []
+        for line in result.stdout.split(separator: "\n") {
+            let fields = line.split(separator: "\u{1f}", omittingEmptySubsequences: false).map(String.init)
+            guard fields.count >= 8 else { continue }
+            let shortName = fields[0]
+            let fullRef = fields[1]
+            if shortName.hasSuffix("/HEAD") { continue }
+            let isRemote = fullRef.hasPrefix("refs/remotes/")
+            let isCurrent = fields[2].trimmingCharacters(in: .whitespaces) == "*"
+            let upstream = fields[3].isEmpty ? nil : fields[3]
+            let track = fields[4]
+            let (ahead, behind) = parseTrackCounts(track)
+            let ts = TimeInterval(fields[7])
+            list.append(GitBranch(
+                name: shortName,
+                shortName: shortName,
+                isRemote: isRemote,
+                isCurrent: isCurrent,
+                upstream: upstream,
+                ahead: ahead,
+                behind: behind,
+                lastCommitHash: fields[5],
+                lastCommitSubject: fields[6],
+                lastCommitDate: ts.map { Date(timeIntervalSince1970: $0) }
+            ))
+        }
+        return list.sorted { lhs, rhs in
+            if lhs.isCurrent != rhs.isCurrent { return lhs.isCurrent }
+            if lhs.isRemote != rhs.isRemote { return !lhs.isRemote }
+            return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+        }
+    }
+
+    private static func parseTrackCounts(_ track: String) -> (Int, Int) {
+        var ahead = 0
+        var behind = 0
+        if let range = track.range(of: #"ahead (\d+)"#, options: .regularExpression) {
+            let num = track[range].split(separator: " ").last.flatMap { Int($0) } ?? 0
+            ahead = num
+        }
+        if let range = track.range(of: #"behind (\d+)"#, options: .regularExpression) {
+            let num = track[range].split(separator: " ").last.flatMap { Int($0) } ?? 0
+            behind = num
+        }
+        return (ahead, behind)
+    }
+
+    static func checkoutBranch(at path: String, name: String) async throws {
+        try await GitRunner.shared.run(args: ["checkout", name], in: path)
+    }
+
+    static func createBranch(at path: String, name: String, startPoint: String? = nil, checkout: Bool = true) async throws {
+        var args = checkout ? ["checkout", "-b", name] : ["branch", name]
+        if let startPoint, !startPoint.isEmpty {
+            args.append(startPoint)
+        }
+        try await GitRunner.shared.run(args: args, in: path)
+    }
+
+    static func deleteBranch(at path: String, name: String, force: Bool = false) async throws {
+        try await GitRunner.shared.run(args: ["branch", force ? "-D" : "-d", name], in: path)
+    }
+
+    static func mergeBranch(at path: String, name: String) async throws {
+        try await GitRunner.shared.run(args: ["merge", name], in: path)
+    }
+
+    static func mergedLocalBranches(at path: String) async throws -> [String] {
+        let result = try await GitRunner.shared.run(
+            args: ["branch", "--merged", "--format=%(refname:short)"],
+            in: path,
+            allowFailure: true
+        )
+        guard result.succeeded else { return [] }
+        let current = try? await GitRunner.shared.run(args: ["rev-parse", "--abbrev-ref", "HEAD"], in: path)
+        let currentName = current?.stdout.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let protected = Set(["main", "master", "develop", currentName])
+        return result.stdout
+            .split(separator: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !protected.contains($0) }
+    }
+
+    // MARK: - Tags
+
+    static func tags(at path: String) async throws -> [GitTag] {
+        let sep = "\u{1f}"
+        let format = "%(refname:short)\(sep)%(objectname:short)\(sep)%(contents:subject)\(sep)%(creatordate:unix)"
+        let result = try await GitRunner.shared.run(
+            args: ["for-each-ref", "--sort=-creatordate", "--format=\(format)", "refs/tags"],
+            in: path,
+            allowFailure: true
+        )
+        guard result.succeeded else { return [] }
+        return result.stdout.split(separator: "\n").compactMap { line in
+            let fields = line.split(separator: "\u{1f}", omittingEmptySubsequences: false).map(String.init)
+            guard fields.count >= 4 else { return nil }
+            let ts = TimeInterval(fields[3])
+            return GitTag(
+                name: fields[0],
+                targetHash: fields[1],
+                message: fields[2],
+                date: ts.map { Date(timeIntervalSince1970: $0) }
+            )
+        }
+    }
+
+    static func createTag(at path: String, name: String, target: String? = nil, message: String? = nil) async throws {
+        var args = ["tag"]
+        if let message, !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            args.append(contentsOf: ["-a", name, "-m", message])
+        } else {
+            args.append(name)
+        }
+        if let target, !target.isEmpty {
+            args.append(target)
+        }
+        try await GitRunner.shared.run(args: args, in: path)
+    }
+
+    static func deleteTag(at path: String, name: String) async throws {
+        try await GitRunner.shared.run(args: ["tag", "-d", name], in: path)
+    }
+
+    static func pushTag(at path: String, name: String) async throws {
+        try await GitRunner.shared.run(args: ["push", "origin", name], in: path)
+    }
+
+    // MARK: - Stashes
+
+    static func stashes(at path: String) async throws -> [GitStash] {
+        let result = try await GitRunner.shared.run(
+            args: ["stash", "list", "--format=%gd%x1f%gs%x1f%ct"],
+            in: path,
+            allowFailure: true
+        )
+        guard result.succeeded else { return [] }
+        return result.stdout.split(separator: "\n").enumerated().compactMap { index, line in
+            let fields = line.split(separator: "\u{1f}", omittingEmptySubsequences: false).map(String.init)
+            guard fields.count >= 3 else { return nil }
+            let ts = TimeInterval(fields[2])
+            return GitStash(
+                index: index,
+                ref: fields[0],
+                message: fields[1],
+                date: ts.map { Date(timeIntervalSince1970: $0) }
+            )
+        }
+    }
+
+    static func saveStash(at path: String, message: String, includeUntracked: Bool) async throws {
+        var args = ["stash", "push"]
+        if includeUntracked { args.append("-u") }
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            args.append(contentsOf: ["-m", trimmed])
+        }
+        try await GitRunner.shared.run(args: args, in: path)
+    }
+
+    static func applyStash(at path: String, ref: String) async throws {
+        try await GitRunner.shared.run(args: ["stash", "apply", ref], in: path)
+    }
+
+    static func popStash(at path: String, ref: String) async throws {
+        try await GitRunner.shared.run(args: ["stash", "pop", ref], in: path)
+    }
+
+    static func dropStash(at path: String, ref: String) async throws {
+        try await GitRunner.shared.run(args: ["stash", "drop", ref], in: path)
+    }
+
+    static func stashDiff(at path: String, ref: String) async throws -> [DiffFile] {
+        let result = try await GitRunner.shared.run(
+            args: ["stash", "show", "-p", "--no-color", ref],
+            in: path,
+            allowFailure: true
+        )
+        return DiffParser.parse(diffText: result.stdout)
+    }
+
+    // MARK: - Remotes & Local Config
+
+    static func remotes(at path: String) async throws -> [GitRemote] {
+        let result = try await GitRunner.shared.run(args: ["remote", "-v"], in: path, allowFailure: true)
+        guard result.succeeded else { return [] }
+        var map: [String: (fetch: String, push: String)] = [:]
+        for line in result.stdout.split(separator: "\n") {
+            let parts = line.split(whereSeparator: { $0 == "\t" || $0 == " " }).map(String.init)
+            guard parts.count >= 3 else { continue }
+            let name = parts[0]
+            let url = parts[1]
+            let kind = parts[2]
+            var entry = map[name] ?? ("", "")
+            if kind.contains("fetch") { entry.fetch = url }
+            if kind.contains("push") { entry.push = url }
+            map[name] = entry
+        }
+        return map.keys.sorted().map { name in
+            let entry = map[name]!
+            return GitRemote(name: name, fetchURL: entry.fetch, pushURL: entry.push)
+        }
+    }
+
+    static func setRemoteURL(at path: String, name: String, url: String) async throws {
+        try await GitRunner.shared.run(args: ["remote", "set-url", name, url], in: path)
+    }
+
+    static func readLocalConfig(at path: String, key: String) async -> String {
+        let result = try? await GitRunner.shared.run(
+            args: ["config", "--local", "--get", key],
+            in: path,
+            allowFailure: true
+        )
+        return result?.stdout.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    }
+
+    static func writeLocalConfig(at path: String, key: String, value: String) async throws {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            try await GitRunner.shared.run(args: ["config", "--local", "--unset", key], in: path, allowFailure: true)
+        } else {
+            try await GitRunner.shared.run(args: ["config", "--local", key, trimmed], in: path)
+        }
+    }
+
+    // MARK: - Commit Actions
+
+    static func cherryPick(at path: String, hash: String) async throws {
+        try await GitRunner.shared.run(args: ["cherry-pick", hash], in: path)
+    }
+
+    static func revertCommit(at path: String, hash: String) async throws {
+        try await GitRunner.shared.run(args: ["revert", "--no-edit", hash], in: path)
+    }
+
+    static func resetToCommit(at path: String, hash: String, mode: String) async throws {
+        // mode: --soft, --mixed, --hard
+        try await GitRunner.shared.run(args: ["reset", mode, hash], in: path)
+    }
+
+    // MARK: - Repo Creation & Scanning
+
+    static func initRepository(at path: String) async throws {
+        try await GitRunner.shared.run(args: ["init", "-b", "main"], in: path)
+    }
+
+    static func cloneRepository(url: String, destinationParent: String, folderName: String?) async throws -> String {
+        let cleanURL = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        var args = ["clone", cleanURL]
+        let targetName: String
+        if let folderName, !folderName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            targetName = folderName.trimmingCharacters(in: .whitespacesAndNewlines)
+            args.append(targetName)
+        } else {
+            let last = (cleanURL as NSString).lastPathComponent
+            targetName = last.hasSuffix(".git") ? String(last.dropLast(4)) : last
+        }
+        try await GitRunner.shared.run(args: args, in: destinationParent)
+        return (destinationParent as NSString).appendingPathComponent(targetName)
+    }
+
+    static func scanForRepositories(in rootPath: String, maxDepth: Int = 3) -> [String] {
+        var found: [String] = []
+        let fm = FileManager.default
+        let ignoredNames: Set<String> = ["node_modules", ".Trash", "Library", "DerivedData", "Pods", ".build", ".git"]
+
+        func walk(dir: String, depth: Int) {
+            guard depth <= maxDepth else { return }
+            if isGitRepository(at: dir) {
+                found.append(dir)
+                return
+            }
+            guard let items = try? fm.contentsOfDirectory(atPath: dir) else { return }
+            for item in items.sorted() {
+                if item.hasPrefix(".") || ignoredNames.contains(item) { continue }
+                let child = (dir as NSString).appendingPathComponent(item)
+                var isDir: ObjCBool = false
+                if fm.fileExists(atPath: child, isDirectory: &isDir), isDir.boolValue {
+                    walk(dir: child, depth: depth + 1)
+                }
+            }
+        }
+        walk(dir: rootPath, depth: 0)
+        return found
+    }
+}

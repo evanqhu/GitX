@@ -1,0 +1,92 @@
+import Foundation
+
+enum AICommitError: LocalizedError {
+    case disabled
+    case invalidEndpoint
+    case emptyDiff
+    case apiError(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .disabled: return "尚未启用 AI 提交信息助手，请在设置中开启并配置接口。"
+        case .invalidEndpoint: return "AI 接口地址无效，请检查设置中的 Base URL。"
+        case .emptyDiff: return "当前没有已暂存（Staged）的改动可用于生成提交信息。"
+        case let .apiError(msg): return msg
+        }
+    }
+}
+
+enum AICommitService {
+    static func generateCommitMessage(diff: String, config: AIConfig) async throws -> String {
+        guard config.isEnabled else { throw AICommitError.disabled }
+        let trimmedDiff = diff.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedDiff.isEmpty else { throw AICommitError.emptyDiff }
+
+        return try await sendChatCompletion(
+            config: config,
+            systemPrompt: config.systemPrompt,
+            userPrompt: "请根据以下 git diff 生成提交信息：\n\n\(trimmedDiff)"
+        )
+    }
+
+    static func testConnection(config: AIConfig) async throws -> String {
+        let reply = try await sendChatCompletion(
+            config: config,
+            systemPrompt: "你是连通性测试助手。",
+            userPrompt: "请只回复 OK"
+        )
+        return reply
+    }
+
+    private static func sendChatCompletion(
+        config: AIConfig,
+        systemPrompt: String,
+        userPrompt: String
+    ) async throws -> String {
+        var base = config.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if base.hasSuffix("/") { base.removeLast() }
+        let endpointString = base.hasSuffix("/chat/completions") ? base : "\(base)/chat/completions"
+        guard let url = URL(string: endpointString) else {
+            throw AICommitError.invalidEndpoint
+        }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 30
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if !config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            request.setValue("Bearer \(config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines))", forHTTPHeaderField: "Authorization")
+        }
+
+        let body: [String: Any] = [
+            "model": config.model,
+            "temperature": 0.2,
+            "messages": [
+                ["role": "system", "content": systemPrompt],
+                ["role": "user", "content": userPrompt]
+            ]
+        ]
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw AICommitError.apiError("未收到有效的 HTTP 响应")
+        }
+        guard (200...299).contains(http.statusCode) else {
+            let text = String(data: data, encoding: .utf8) ?? ""
+            throw AICommitError.apiError("接口返回错误 \(http.statusCode)：\(text.prefix(200))")
+        }
+
+        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let choices = json["choices"] as? [[String: Any]],
+              let first = choices.first,
+              let message = first["message"] as? [String: Any],
+              let content = message["content"] as? String else {
+            throw AICommitError.apiError("无法解析模型返回内容")
+        }
+
+        return content
+            .replacingOccurrences(of: "```", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
