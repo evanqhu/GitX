@@ -91,6 +91,8 @@ struct AppSettings: Codable, Equatable, Sendable {
     var aiConfig: AIConfig = AIConfig()
     var showCompactDashboard: Bool = false
     var autoRefreshEnabled: Bool = true
+    var autoCheckUpdates: Bool = true
+    var skippedUpdateVersion: String? = nil
     var language: AppLanguage = .zhHans
     var changesViewMode: ChangesViewMode = .changelists
     var useChangesTreeView: Bool = false
@@ -100,6 +102,8 @@ struct AppSettings: Codable, Equatable, Sendable {
         aiConfig: AIConfig = AIConfig(),
         showCompactDashboard: Bool = false,
         autoRefreshEnabled: Bool = true,
+        autoCheckUpdates: Bool = true,
+        skippedUpdateVersion: String? = nil,
         language: AppLanguage = .zhHans,
         changesViewMode: ChangesViewMode = .changelists,
         useChangesTreeView: Bool = false
@@ -108,6 +112,8 @@ struct AppSettings: Codable, Equatable, Sendable {
         self.aiConfig = aiConfig
         self.showCompactDashboard = showCompactDashboard
         self.autoRefreshEnabled = autoRefreshEnabled
+        self.autoCheckUpdates = autoCheckUpdates
+        self.skippedUpdateVersion = skippedUpdateVersion
         self.language = language
         self.changesViewMode = changesViewMode
         self.useChangesTreeView = useChangesTreeView
@@ -118,6 +124,8 @@ struct AppSettings: Codable, Equatable, Sendable {
         case aiConfig
         case showCompactDashboard
         case autoRefreshEnabled
+        case autoCheckUpdates
+        case skippedUpdateVersion
         case language
         case changesViewMode
         case useChangesTreeView
@@ -129,6 +137,8 @@ struct AppSettings: Codable, Equatable, Sendable {
         self.aiConfig = try container.decodeIfPresent(AIConfig.self, forKey: .aiConfig) ?? AIConfig()
         self.showCompactDashboard = try container.decodeIfPresent(Bool.self, forKey: .showCompactDashboard) ?? false
         self.autoRefreshEnabled = try container.decodeIfPresent(Bool.self, forKey: .autoRefreshEnabled) ?? true
+        self.autoCheckUpdates = try container.decodeIfPresent(Bool.self, forKey: .autoCheckUpdates) ?? true
+        self.skippedUpdateVersion = try container.decodeIfPresent(String.self, forKey: .skippedUpdateVersion)
         self.language = try container.decodeIfPresent(AppLanguage.self, forKey: .language) ?? .zhHans
         self.changesViewMode = try container.decodeIfPresent(ChangesViewMode.self, forKey: .changesViewMode) ?? .changelists
         self.useChangesTreeView = try container.decodeIfPresent(Bool.self, forKey: .useChangesTreeView) ?? false
