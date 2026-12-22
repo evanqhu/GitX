@@ -4,9 +4,7 @@ struct ChangesView: View {
     @Bindable var model: RepositoryWorkspaceModel
     @Environment(\.colorScheme) private var scheme
     @Environment(\.appLanguage) private var lang
-    @State private var filePendingDiscard: GitFileChange?
-    @State private var sectionPendingDiscard: ChangeListSection?
-    @State private var confirmDiscardUnversioned = false
+    @State private var confirmDialog: GlassConfirmDialogData?
     @State private var hoveredDropListId: UUID?
     @State private var hoveredDropUnversioned = false
 
@@ -135,8 +133,8 @@ struct ChangesView: View {
                             Color.clear
                                 .frame(maxWidth: .infinity, minHeight: 40, maxHeight: .infinity)
                                 .contentShape(Rectangle())
-                                .contextMenu {
-                                    changesBlankAreaMenuItems
+                                .glassContextMenu {
+                                    changesBlankAreaMenuContent
                                 }
                         }
                         .frame(minHeight: max(0, scrollGeo.size.height), alignment: .top)
@@ -196,100 +194,142 @@ struct ChangesView: View {
             .padding(.bottom, 14)
             .frame(minWidth: 420)
         }
-        .confirmationDialog(
-            lang.t("确认丢弃「\(filePendingDiscard?.fileName ?? "")」的改动？", "Discard changes in \"\(filePendingDiscard?.fileName ?? "")\"?"),
-            isPresented: Binding(
-                get: { filePendingDiscard != nil },
-                set: { if !$0 { filePendingDiscard = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button(filePendingDiscard?.isUntracked == true ? lang.t("移到废纸篓", "Move to Trash") : lang.t("确认丢弃改动", "Discard Changes"), role: .destructive) {
-                if let file = filePendingDiscard {
-                    Task { await model.discardFile(file) }
-                }
-                filePendingDiscard = nil
-            }
-            Button(lang.t("取消", "Cancel"), role: .cancel) { filePendingDiscard = nil }
-        } message: {
-            Text(filePendingDiscard?.isUntracked == true ? lang.t("未跟踪的文件将被移动到系统废纸篓。", "Untracked file will be moved to Trash.") : lang.t("此操作将还原工作区中未暂存的修改，且无法撤销。", "This will revert unstaged changes in the working tree and cannot be undone."))
-        }
-        .confirmationDialog(
-            lang.t(
-                "确认丢弃变更列表「\(sectionPendingDiscard?.list.displayName(in: lang) ?? "")」中的 \(sectionPendingDiscard?.allActiveFiles.count ?? 0) 个文件改动？",
-                "Discard changes for \(sectionPendingDiscard?.allActiveFiles.count ?? 0) file(s) in \"\(sectionPendingDiscard?.list.displayName(in: lang) ?? "")\"?"
-            ),
-            isPresented: Binding(
-                get: { sectionPendingDiscard != nil },
-                set: { if !$0 { sectionPendingDiscard = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button(lang.t("确认丢弃全部改动", "Discard All Changes"), role: .destructive) {
-                if let section = sectionPendingDiscard {
-                    Task { await model.discardChangeList(section) }
-                }
-                sectionPendingDiscard = nil
-            }
-            Button(lang.t("取消", "Cancel"), role: .cancel) { sectionPendingDiscard = nil }
-        } message: {
-            Text(lang.t("已跟踪文件的修改将被还原，未跟踪文件将被移至系统废纸篓，此操作无法撤销。", "Tracked modifications will be reverted and untracked files will be moved to Trash. This cannot be undone."))
-        }
-        .confirmationDialog(
-            lang.t(
-                "确认将 \(model.allUnversionedFiles.count) 个未版本控制文件移至废纸篓？",
-                "Move \(model.allUnversionedFiles.count) unversioned file(s) to Trash?"
-            ),
-            isPresented: $confirmDiscardUnversioned,
-            titleVisibility: .visible
-        ) {
-            Button(lang.t("全部移至废纸篓", "Move All to Trash"), role: .destructive) {
-                Task { await model.discardUnversionedFiles() }
-            }
-            Button(lang.t("取消", "Cancel"), role: .cancel) {}
-        } message: {
-            Text(lang.t("这些新增且未被 Git 跟踪的文件将被移动到系统废纸篓。", "These newly added untracked files will be moved to Trash."))
+        .sheet(item: $confirmDialog) { data in
+            GlassConfirmSheet(data: data)
         }
     }
 
-    // MARK: - Blank Area Context Menu
+    // MARK: - Glass Confirmation Requests
 
-    @ViewBuilder
-    private var changesBlankAreaMenuItems: some View {
+    private func requestDiscardFile(_ file: GitFileChange) {
+        let isUntracked = file.isUntracked
+        confirmDialog = GlassConfirmDialogData(
+            title: isUntracked
+                ? lang.t("移到废纸篓", "Move to Trash")
+                : lang.t("丢弃本地改动", "Discard Local Changes"),
+            subtitle: file.fileName,
+            message: isUntracked
+                ? lang.t(
+                    "未跟踪文件「\(file.path)」将被移动到系统废纸篓。",
+                    "Untracked file \"\(file.path)\" will be moved to Trash."
+                )
+                : lang.t(
+                    "将还原「\(file.path)」在工作区中未暂存的修改，此操作无法撤销。",
+                    "This will revert unstaged changes in \"\(file.path)\" and cannot be undone."
+                ),
+            confirmTitle: isUntracked
+                ? lang.t("移到废纸篓", "Move to Trash")
+                : lang.t("确认丢弃改动", "Discard Changes"),
+            symbol: isUntracked ? "trash.fill" : "arrow.uturn.backward.circle.fill",
+            accentIndex: 0,
+            isDestructive: true
+        ) {
+            Task { await model.discardFile(file) }
+        }
+    }
+
+    private func requestDiscardSection(_ section: ChangeListSection) {
+        let count = section.allActiveFiles.count
+        let name = section.list.displayName(in: lang)
+        confirmDialog = GlassConfirmDialogData(
+            title: lang.t("回滚分组改动", "Rollback Changelist"),
+            subtitle: lang.t("\(name) · \(count) 个文件", "\(name) · \(count) file(s)"),
+            message: lang.t(
+                "变更列表「\(name)」中 \(count) 个文件的修改将被还原，未跟踪文件将被移至系统废纸篓，此操作无法撤销。",
+                "Tracked modifications for \(count) file(s) in \"\(name)\" will be reverted and untracked files will be moved to Trash. This cannot be undone."
+            ),
+            confirmTitle: lang.t("确认丢弃全部改动", "Discard All Changes"),
+            symbol: "arrow.uturn.backward.circle.fill",
+            accentIndex: 0,
+            isDestructive: true
+        ) {
+            Task { await model.discardChangeList(section) }
+        }
+    }
+
+    private func requestDiscardUnversioned() {
+        let count = model.allUnversionedFiles.count
+        confirmDialog = GlassConfirmDialogData(
+            title: lang.t("清空新增 / 未跟踪文件", "Clear Unversioned Files"),
+            subtitle: lang.t("共 \(count) 个未跟踪文件", "\(count) untracked file(s)"),
+            message: lang.t(
+                "这 \(count) 个新增且未被 Git 跟踪的文件将被移动到系统废纸篓。",
+                "These \(count) newly added untracked file(s) will be moved to Trash."
+            ),
+            confirmTitle: lang.t("全部移至废纸篓", "Move All to Trash"),
+            symbol: "trash.fill",
+            accentIndex: 0,
+            isDestructive: true
+        ) {
+            Task { await model.discardUnversionedFiles() }
+        }
+    }
+
+    // MARK: - Blank Area Glass Context Menu
+
+    private var changesBlankAreaMenuContent: GlassContextMenuContent {
+        var entries: [GlassMenuEntry] = []
+
         if isChangeListMode {
-            Button {
+            entries.append(.action(GlassMenuAction(
+                title: lang.t("新建更改列表...", "New Changelist..."),
+                icon: "plus",
+                tint: Color(hex: 0x4A8EF7)
+            ) {
                 model.moveAfterCreatePaths = []
                 model.showCreateChangeListSheet = true
-            } label: {
-                Label(lang.t("新建更改列表...", "New Changelist..."), systemImage: "plus")
-            }
+            }))
 
-            Divider()
+            entries.append(.divider())
 
-            Button {
+            entries.append(.action(GlassMenuAction(
+                title: lang.t("展开全部分组", "Expand All Changelists"),
+                icon: "rectangle.expand.vertical",
+                tint: Color(hex: 0x32B5AD)
+            ) {
                 withAnimation(.easeOut(duration: 0.16)) {
                     model.setAllChangeListsCollapsed(false)
                 }
-            } label: {
-                Label(lang.t("展开全部分组", "Expand All Changelists"), systemImage: "rectangle.expand.vertical")
-            }
+            }))
 
-            Button {
+            entries.append(.action(GlassMenuAction(
+                title: lang.t("折叠全部分组", "Collapse All Changelists"),
+                icon: "rectangle.compress.vertical",
+                tint: Color(hex: 0x5B6DF2)
+            ) {
                 withAnimation(.easeOut(duration: 0.16)) {
                     model.setAllChangeListsCollapsed(true)
                 }
-            } label: {
-                Label(lang.t("折叠全部分组", "Collapse All Changelists"), systemImage: "rectangle.compress.vertical")
-            }
+            }))
 
-            Divider()
+            entries.append(.divider())
         }
 
-        Button {
+        entries.append(.action(GlassMenuAction(
+            title: lang.t("刷新", "Refresh"),
+            icon: "arrow.clockwise",
+            tint: Color(hex: 0x39B87A)
+        ) {
             Task { await model.refreshStatusAndChanges() }
-        } label: {
-            Label(lang.t("刷新", "Refresh"), systemImage: "arrow.clockwise")
-        }
+        }))
+
+        return GlassContextMenuContent(
+            header: GlassMenuHeader(
+                title: isChangeListMode
+                    ? lang.t("变更列表", "Changelists")
+                    : lang.t("工作区改动", "Working Tree"),
+                badgeText: isChangeListMode
+                    ? lang.t("\(model.changeListSections.count) 个分组", "\(model.changeListSections.count) list(s)")
+                    : nil,
+                badgeTint: GitXTheme.accentColor(for: model.repository.accentIndex),
+                icon: .symbol(
+                    isChangeListMode ? "list.bullet.rectangle.portrait" : "tray.2",
+                    GitXTheme.accentColor(for: model.repository.accentIndex)
+                )
+            ),
+            width: 224,
+            entries: entries
+        )
     }
 
     // MARK: - Changelist Mode Card
@@ -379,25 +419,28 @@ struct ChangesView: View {
 
                 Spacer(minLength: 4)
 
-                Menu {
-                    changeListMenuItems(for: section)
-                } label: {
+                GlassMenuAnchorButton(
+                    alignTrailing: true,
+                    helpText: lang.t("变更列表操作", "Changelist Actions"),
+                    content: { changeListMenuContent(for: section) }
+                ) { isHovered, isOpen in
                     Image(systemName: "ellipsis")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(isOpen || isHovered ? accent : .secondary)
                         .frame(width: 22, height: 22)
-                        .background(GitXTheme.subtleFill(scheme: scheme), in: Circle())
+                        .background(
+                            isOpen
+                                ? accent.opacity(scheme == .dark ? 0.24 : 0.14)
+                                : (isHovered ? GitXTheme.subtleFill(scheme: scheme).opacity(1.5) : GitXTheme.subtleFill(scheme: scheme)),
+                            in: Circle()
+                        )
                         .contentShape(Circle())
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help(lang.t("变更列表操作", "Changelist Actions"))
             }
             .padding(.horizontal, 4)
             .contentShape(Rectangle())
-            .contextMenu {
-                changeListMenuItems(for: section)
+            .glassContextMenu {
+                changeListMenuContent(for: section)
             }
 
             if !list.isCollapsed {
@@ -421,8 +464,8 @@ struct ChangesView: View {
                         .padding(.horizontal, 10)
                         .padding(.vertical, 8)
                         .contentShape(Rectangle())
-                        .contextMenu {
-                            changeListMenuItems(for: section)
+                        .glassContextMenu {
+                            changeListMenuContent(for: section)
                         }
                 } else if model.useTreeView {
                     LazyVStack(alignment: .leading, spacing: 2) {
@@ -477,143 +520,184 @@ struct ChangesView: View {
         }
     }
 
-    @ViewBuilder
-    private func changeListMenuItems(for section: ChangeListSection) -> some View {
+    private func changeListMenuContent(for section: ChangeListSection) -> GlassContextMenuContent {
         let list = section.list
+        let accent = GitXTheme.accentColor(for: list.accentIndex)
         let otherLists = model.changeListState.lists.filter { $0.id != list.id }
         let activePaths = section.allActiveFiles.map(\.path)
+        let hasFiles = !section.allActiveFiles.isEmpty
+
+        var entries: [GlassMenuEntry] = []
 
         if !list.isExcludedFromCommit {
-            Button {
+            entries.append(.action(GlassMenuAction(
+                title: lang.t("只提交此分组...", "Commit This Changelist Only..."),
+                icon: "checkmark.circle",
+                tint: Color(hex: 0x10B981),
+                isDisabled: !hasFiles
+            ) {
                 model.selectOnlyChangeListForCommit(section, focusComposer: true)
-            } label: {
-                Label(lang.t("只提交此分组...", "Commit This Changelist Only..."), systemImage: "checkmark.circle")
-            }
-            .disabled(section.allActiveFiles.isEmpty)
+            }))
         }
 
-        if !section.allActiveFiles.isEmpty {
-            Button(role: .destructive) {
-                sectionPendingDiscard = section
-            } label: {
-                Label(lang.t("回滚此分组改动...", "Rollback Changes..."), systemImage: "arrow.uturn.backward")
-            }
+        if hasFiles {
+            entries.append(.action(GlassMenuAction(
+                title: lang.t("回滚此分组改动...", "Rollback Changes..."),
+                icon: "arrow.uturn.backward",
+                tint: Color(hex: 0xEF4444),
+                isDestructive: true
+            ) {
+                requestDiscardSection(section)
+            }))
 
-            Menu {
-                ForEach(otherLists) { target in
-                    Button {
-                        model.moveFiles(activePaths, to: target.id)
-                    } label: {
-                        Label(
-                            target.displayName(in: lang),
-                            systemImage: target.isExcludedFromCommit ? "lock.fill" : "list.bullet.rectangle.portrait"
-                        )
-                    }
-                }
-                if !otherLists.isEmpty {
-                    Divider()
-                }
-                Button {
-                    model.moveAfterCreatePaths = activePaths
-                    model.showCreateChangeListSheet = true
-                } label: {
-                    Label(lang.t("新建更改列表并移动...", "New Changelist and Move..."), systemImage: "plus")
-                }
-            } label: {
-                Label(lang.t("将文件移动到另一个更改列表", "Move Files to Another Changelist"), systemImage: "arrow.right.circle")
+            var moveItems: [GlassMenuSubmenuItem] = otherLists.map { target in
+                .option(GlassMenuSubmenuOption(
+                    title: target.displayName(in: lang),
+                    dotColor: GitXTheme.accentColor(for: target.accentIndex),
+                    trailingSymbol: target.isExcludedFromCommit ? "lock.fill" : nil,
+                    trailingTint: Color(hex: 0xF29F3D)
+                ) {
+                    model.moveFiles(activePaths, to: target.id)
+                })
             }
+            if !otherLists.isEmpty {
+                moveItems.append(.divider())
+            }
+            moveItems.append(.option(GlassMenuSubmenuOption(
+                title: lang.t("新建更改列表并移动...", "New Changelist and Move..."),
+                icon: "plus",
+                tint: Color(hex: 0x4A8EF7)
+            ) {
+                model.moveAfterCreatePaths = activePaths
+                model.showCreateChangeListSheet = true
+            }))
+
+            entries.append(.submenu(GlassMenuSubmenu(
+                title: lang.t("移动到另一个更改列表", "Move to Another Changelist"),
+                icon: "arrow.right.circle",
+                tint: Color(hex: 0x5B6DF2),
+                items: moveItems
+            )))
         }
 
-        Divider()
+        if !entries.isEmpty {
+            entries.append(.divider())
+        }
 
-        Button {
+        entries.append(.action(GlassMenuAction(
+            title: lang.t("新建更改列表...", "New Changelist..."),
+            icon: "plus",
+            tint: Color(hex: 0x4A8EF7)
+        ) {
             model.moveAfterCreatePaths = []
             model.showCreateChangeListSheet = true
-        } label: {
-            Label(lang.t("新建更改列表...", "New Changelist..."), systemImage: "plus")
-        }
+        }))
 
         if !list.isDefault {
-            Button(role: .destructive) {
+            entries.append(.action(GlassMenuAction(
+                title: lang.t("删除更改列表", "Delete Changelist"),
+                icon: "trash",
+                tint: Color(hex: 0xEF4444),
+                isDestructive: true
+            ) {
                 model.deleteChangeList(id: list.id)
-            } label: {
-                Label(lang.t("删除更改列表", "Delete Changelist"), systemImage: "trash")
-            }
+            }))
         }
 
         if !list.isActive {
-            Button {
+            entries.append(.action(GlassMenuAction(
+                title: lang.t("设为活动更改列表", "Set Active Changelist"),
+                icon: "bolt.circle",
+                tint: Color(hex: 0xF29F3D)
+            ) {
                 model.setActiveChangeList(id: list.id)
-            } label: {
-                Label(lang.t("设为活动更改列表", "Set Active Changelist"), systemImage: "bolt.circle")
-            }
+            }))
         }
 
-        Button {
+        entries.append(.action(GlassMenuAction(
+            title: lang.t("编辑更改列表...", "Edit Changelist..."),
+            icon: "pencil",
+            tint: accent
+        ) {
             model.editingChangeList = list
-        } label: {
-            Label(lang.t("编辑更改列表...", "Edit Changelist..."), systemImage: "pencil")
-        }
+        }))
 
-        Button {
+        entries.append(.action(GlassMenuAction(
+            title: list.isExcludedFromCommit
+                ? lang.t("关闭不提交保护", "Disable Commit Protection")
+                : lang.t("开启不提交保护", "Protect from Commit"),
+            icon: list.isExcludedFromCommit ? "lock.open" : "lock",
+            tint: Color(hex: 0xF29F3D)
+        ) {
             model.toggleChangeListProtection(id: list.id)
-        } label: {
-            Label(
-                list.isExcludedFromCommit
-                    ? lang.t("关闭不提交保护", "Disable Commit Protection")
-                    : lang.t("开启不提交保护", "Protect from Commit"),
-                systemImage: list.isExcludedFromCommit ? "lock.open" : "lock"
-            )
-        }
+        }))
 
         if list.isExcludedFromCommit && section.rememberedCleanCount > 0 {
-            Button {
+            entries.append(.action(GlassMenuAction(
+                title: lang.t("清理 \(section.rememberedCleanCount) 个已还原路径", "Clear \(section.rememberedCleanCount) Clean Path(s)"),
+                icon: "sparkles",
+                tint: Color(hex: 0x8A63F2)
+            ) {
                 model.pruneRememberedPaths(for: list.id)
-            } label: {
-                Label(
-                    lang.t("清理 \(section.rememberedCleanCount) 个已还原路径", "Clear \(section.rememberedCleanCount) Clean Path(s)"),
-                    systemImage: "sparkles"
-                )
-            }
+            }))
         }
 
-        Divider()
+        entries.append(.divider())
 
-        Button {
+        entries.append(.action(GlassMenuAction(
+            title: lang.t("从本地更改创建补丁...", "Create Patch from Local Changes..."),
+            icon: "doc.badge.plus",
+            tint: Color(hex: 0x8A63F2),
+            isDisabled: !hasFiles
+        ) {
             Task {
                 await model.exportPatch(
                     for: section.allActiveFiles,
                     defaultName: list.displayName(in: lang)
                 )
             }
-        } label: {
-            Label(lang.t("从本地更改创建补丁...", "Create Patch from Local Changes..."), systemImage: "doc.badge.plus")
-        }
-        .disabled(section.allActiveFiles.isEmpty)
+        }))
 
-        Button {
+        entries.append(.action(GlassMenuAction(
+            title: lang.t("作为补丁复制到剪贴板", "Copy as Patch to Clipboard"),
+            icon: "doc.on.doc",
+            tint: Color(hex: 0x8A63F2),
+            isDisabled: !hasFiles
+        ) {
             Task {
                 await model.copyPatchToClipboard(for: section.allActiveFiles)
             }
-        } label: {
-            Label(lang.t("作为补丁复制到剪贴板", "Copy as Patch to Clipboard"), systemImage: "doc.on.doc")
-        }
-        .disabled(section.allActiveFiles.isEmpty)
+        }))
 
-        Button {
+        entries.append(.action(GlassMenuAction(
+            title: lang.t("搁置 / 贮藏更改", "Shelve / Stash Changes"),
+            icon: "archivebox",
+            tint: Color(hex: 0x32B5AD),
+            isDisabled: !hasFiles
+        ) {
             Task { await model.stashChangeList(section) }
-        } label: {
-            Label(lang.t("搁置 / 贮藏更改", "Shelve / Stash Changes"), systemImage: "archivebox")
-        }
-        .disabled(section.allActiveFiles.isEmpty)
+        }))
 
-        Divider()
+        entries.append(.divider())
 
-        Button {
+        entries.append(.action(GlassMenuAction(
+            title: lang.t("刷新", "Refresh"),
+            icon: "arrow.clockwise",
+            tint: Color(hex: 0x39B87A)
+        ) {
             Task { await model.refreshStatusAndChanges() }
-        } label: {
-            Label(lang.t("刷新", "Refresh"), systemImage: "arrow.clockwise")
-        }
+        }))
+
+        return GlassContextMenuContent(
+            header: GlassMenuHeader(
+                title: list.displayName(in: lang),
+                badgeText: lang.t("\(section.allActiveFiles.count) 个文件", "\(section.allActiveFiles.count) file(s)"),
+                badgeTint: accent,
+                icon: .dot(accent)
+            ),
+            width: 262,
+            entries: entries
+        )
     }
 
     private func changeListFileRow(_ file: GitFileChange, in list: ChangeList, indent: CGFloat = 0) -> some View {
@@ -646,7 +730,7 @@ struct ChangesView: View {
                 model.selectOnlyFilesForCommit([file.path], focusComposer: true)
             },
             onDiscard: {
-                filePendingDiscard = file
+                requestDiscardFile(file)
             },
             onSelect: {
                 model.selectFile(file, staged: false)
@@ -727,25 +811,28 @@ struct ChangesView: View {
 
                 Spacer(minLength: 4)
 
-                Menu {
-                    unversionedMenuItems
-                } label: {
+                GlassMenuAnchorButton(
+                    alignTrailing: true,
+                    helpText: lang.t("新增 / 未跟踪文件操作", "New / Unversioned Files Actions"),
+                    content: { unversionedMenuContent }
+                ) { isHovered, isOpen in
                     Image(systemName: "ellipsis")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(isOpen || isHovered ? accent : .secondary)
                         .frame(width: 22, height: 22)
-                        .background(GitXTheme.subtleFill(scheme: scheme), in: Circle())
+                        .background(
+                            isOpen
+                                ? accent.opacity(scheme == .dark ? 0.24 : 0.14)
+                                : (isHovered ? GitXTheme.subtleFill(scheme: scheme).opacity(1.5) : GitXTheme.subtleFill(scheme: scheme)),
+                            in: Circle()
+                        )
                         .contentShape(Circle())
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help(lang.t("新增 / 未跟踪文件操作", "New / Unversioned Files Actions"))
             }
             .padding(.horizontal, 4)
             .contentShape(Rectangle())
-            .contextMenu {
-                unversionedMenuItems
+            .glassContextMenu {
+                unversionedMenuContent
             }
 
             if !model.isUnversionedCollapsed {
@@ -809,105 +896,137 @@ struct ChangesView: View {
         }
     }
 
-    @ViewBuilder
-    private var unversionedMenuItems: some View {
+    private var unversionedMenuContent: GlassContextMenuContent {
         let paths = model.allUnversionedFiles.map(\.path)
+        let hasFiles = !paths.isEmpty
         let customLists = model.changeListState.lists.filter { !$0.isDefault }
+        let accent = GitXTheme.changeKindColor(.untracked, scheme: scheme)
 
-        Button {
-            model.selectOnlyFilesForCommit(paths, focusComposer: true)
-        } label: {
-            Label(lang.t("只提交这些新增文件...", "Commit Only Unversioned Files..."), systemImage: "checkmark.circle")
-        }
-        .disabled(paths.isEmpty)
+        var entries: [GlassMenuEntry] = [
+            .action(GlassMenuAction(
+                title: lang.t("只提交这些新增文件...", "Commit Only Unversioned Files..."),
+                icon: "checkmark.circle",
+                tint: Color(hex: 0x10B981),
+                isDisabled: !hasFiles
+            ) {
+                model.selectOnlyFilesForCommit(paths, focusComposer: true)
+            }),
+            .action(GlassMenuAction(
+                title: lang.t("全部加入版本控制 (git add)", "Add All to Version Control (git add)"),
+                icon: "plus.circle",
+                tint: Color(hex: 0x39B87A),
+                isDisabled: !hasFiles
+            ) {
+                Task { await model.stageUnversionedFiles() }
+            })
+        ]
 
-        Button {
-            Task { await model.stageUnversionedFiles() }
-        } label: {
-            Label(
-                lang.t("全部加入版本控制 (git add)", "Add All to Version Control (git add)"),
-                systemImage: "plus.circle"
-            )
-        }
-        .disabled(paths.isEmpty)
-
-        if !paths.isEmpty {
-            Menu {
-                ForEach(customLists) { target in
-                    Button {
-                        model.moveFiles(paths, to: target.id)
-                    } label: {
-                        Label(
-                            target.displayName(in: lang),
-                            systemImage: target.isExcludedFromCommit ? "lock.fill" : "list.bullet.rectangle.portrait"
-                        )
-                    }
-                }
-                if !customLists.isEmpty {
-                    Divider()
-                }
-                Button {
-                    model.moveAfterCreatePaths = paths
-                    model.showCreateChangeListSheet = true
-                } label: {
-                    Label(lang.t("新建更改列表并移动...", "New Changelist and Move..."), systemImage: "plus")
-                }
-            } label: {
-                Label(lang.t("将文件移动到更改列表", "Move Files to Changelist"), systemImage: "arrow.right.circle")
+        if hasFiles {
+            var moveItems: [GlassMenuSubmenuItem] = customLists.map { target in
+                .option(GlassMenuSubmenuOption(
+                    title: target.displayName(in: lang),
+                    dotColor: GitXTheme.accentColor(for: target.accentIndex),
+                    trailingSymbol: target.isExcludedFromCommit ? "lock.fill" : nil,
+                    trailingTint: Color(hex: 0xF29F3D)
+                ) {
+                    model.moveFiles(paths, to: target.id)
+                })
             }
+            if !customLists.isEmpty {
+                moveItems.append(.divider())
+            }
+            moveItems.append(.option(GlassMenuSubmenuOption(
+                title: lang.t("新建更改列表并移动...", "New Changelist and Move..."),
+                icon: "plus",
+                tint: Color(hex: 0x4A8EF7)
+            ) {
+                model.moveAfterCreatePaths = paths
+                model.showCreateChangeListSheet = true
+            }))
+
+            entries.append(.submenu(GlassMenuSubmenu(
+                title: lang.t("移动到更改列表", "Move Files to Changelist"),
+                icon: "arrow.right.circle",
+                tint: Color(hex: 0x5B6DF2),
+                items: moveItems
+            )))
         }
 
-        Divider()
+        entries.append(.divider())
 
-        Button {
+        entries.append(.action(GlassMenuAction(
+            title: lang.t("新建更改列表...", "New Changelist..."),
+            icon: "plus",
+            tint: Color(hex: 0x4A8EF7)
+        ) {
             model.moveAfterCreatePaths = []
             model.showCreateChangeListSheet = true
-        } label: {
-            Label(lang.t("新建更改列表...", "New Changelist..."), systemImage: "plus")
-        }
+        }))
 
-        Button {
+        entries.append(.action(GlassMenuAction(
+            title: lang.t("从本地更改创建补丁...", "Create Patch from Local Changes..."),
+            icon: "doc.badge.plus",
+            tint: Color(hex: 0x8A63F2),
+            isDisabled: !hasFiles
+        ) {
             Task {
                 await model.exportPatch(
                     for: model.allUnversionedFiles,
                     defaultName: "unversioned-files"
                 )
             }
-        } label: {
-            Label(lang.t("从本地更改创建补丁...", "Create Patch from Local Changes..."), systemImage: "doc.badge.plus")
-        }
-        .disabled(paths.isEmpty)
+        }))
 
-        Button {
+        entries.append(.action(GlassMenuAction(
+            title: lang.t("作为补丁复制到剪贴板", "Copy as Patch to Clipboard"),
+            icon: "doc.on.doc",
+            tint: Color(hex: 0x8A63F2),
+            isDisabled: !hasFiles
+        ) {
             Task { await model.copyPatchToClipboard(for: model.allUnversionedFiles) }
-        } label: {
-            Label(lang.t("作为补丁复制到剪贴板", "Copy as Patch to Clipboard"), systemImage: "doc.on.doc")
-        }
-        .disabled(paths.isEmpty)
+        }))
 
-        Button {
+        entries.append(.action(GlassMenuAction(
+            title: lang.t("搁置 / 贮藏这些新增文件", "Shelve / Stash Unversioned Files"),
+            icon: "archivebox",
+            tint: Color(hex: 0x32B5AD),
+            isDisabled: !hasFiles
+        ) {
             Task { await model.stashUnversionedFiles() }
-        } label: {
-            Label(lang.t("搁置 / 贮藏这些新增文件", "Shelve / Stash Unversioned Files"), systemImage: "archivebox")
+        }))
+
+        if hasFiles {
+            entries.append(.divider())
+            entries.append(.action(GlassMenuAction(
+                title: lang.t("全部移至废纸篓...", "Move All to Trash..."),
+                icon: "trash",
+                tint: Color(hex: 0xEF4444),
+                isDestructive: true
+            ) {
+                requestDiscardUnversioned()
+            }))
         }
-        .disabled(paths.isEmpty)
 
-        if !paths.isEmpty {
-            Divider()
-            Button(role: .destructive) {
-                confirmDiscardUnversioned = true
-            } label: {
-                Label(lang.t("全部移至废纸篓...", "Move All to Trash..."), systemImage: "trash")
-            }
-        }
+        entries.append(.divider())
 
-        Divider()
-
-        Button {
+        entries.append(.action(GlassMenuAction(
+            title: lang.t("刷新", "Refresh"),
+            icon: "arrow.clockwise",
+            tint: Color(hex: 0x39B87A)
+        ) {
             Task { await model.refreshStatusAndChanges() }
-        } label: {
-            Label(lang.t("刷新", "Refresh"), systemImage: "arrow.clockwise")
-        }
+        }))
+
+        return GlassContextMenuContent(
+            header: GlassMenuHeader(
+                title: lang.t("新增 / 未跟踪", "New / Unversioned"),
+                badgeText: lang.t("\(model.allUnversionedFiles.count) 个文件", "\(model.allUnversionedFiles.count) file(s)"),
+                badgeTint: accent,
+                icon: .dot(accent)
+            ),
+            width: 262,
+            entries: entries
+        )
     }
 
     private func unversionedFileRow(_ file: GitFileChange, indent: CGFloat = 0) -> some View {
@@ -934,7 +1053,7 @@ struct ChangesView: View {
                 model.selectOnlyFilesForCommit([file.path], focusComposer: true)
             },
             onDiscard: {
-                filePendingDiscard = file
+                requestDiscardFile(file)
             },
             onSelect: {
                 model.selectFile(file, staged: false)
@@ -1035,43 +1154,75 @@ struct ChangesView: View {
                 model.toggleTreeDirectoryCollapsed(row.collapseKey)
             }
         }
-        .contextMenu {
+        .glassContextMenu {
+            var entries: [GlassMenuEntry] = []
+
             if showCheckbox && !isProtected {
-                Button(dirCheckState == .all ? lang.t("取消勾选此目录", "Uncheck Directory") : lang.t("勾选此目录下全部文件", "Check Directory")) {
+                entries.append(.action(GlassMenuAction(
+                    title: dirCheckState == .all
+                        ? lang.t("取消勾选此目录", "Uncheck Directory")
+                        : lang.t("勾选此目录下全部文件", "Check Directory"),
+                    icon: dirCheckState == .all ? "minus.square" : "checkmark.square",
+                    tint: accent
+                ) {
                     model.toggleFilesCommitSelection(row.descendantFilePaths, isProtected: isProtected)
-                }
+                }))
             }
+
             if isChangeListMode {
-                Menu(lang.t("将此目录 \(row.descendantFilePaths.count) 个文件移动到", "Move \(row.descendantFilePaths.count) File(s) to")) {
-                    ForEach(otherLists) { target in
-                        Button {
-                            model.moveFiles(row.descendantFilePaths, to: target.id)
-                        } label: {
-                            Label(
-                                target.displayName(in: lang),
-                                systemImage: target.isExcludedFromCommit ? "lock.fill" : "list.bullet.rectangle.portrait"
-                            )
-                        }
-                    }
-                    if includeMoveToUnversioned {
-                        Divider()
-                        Button {
-                            model.moveFilesToUnversioned(row.descendantFilePaths)
-                        } label: {
-                            Label(lang.t("移回新增 / 未跟踪", "Move Back to New / Unversioned"), systemImage: "arrow.uturn.down.circle")
-                        }
-                    }
-                    if !otherLists.isEmpty {
-                        Divider()
-                    }
-                    Button {
-                        model.moveAfterCreatePaths = row.descendantFilePaths
-                        model.showCreateChangeListSheet = true
-                    } label: {
-                        Label(lang.t("新建变更列表并移动...", "New Changelist and Move..."), systemImage: "plus")
-                    }
+                var moveItems: [GlassMenuSubmenuItem] = otherLists.map { target in
+                    .option(GlassMenuSubmenuOption(
+                        title: target.displayName(in: lang),
+                        dotColor: GitXTheme.accentColor(for: target.accentIndex),
+                        trailingSymbol: target.isExcludedFromCommit ? "lock.fill" : nil,
+                        trailingTint: Color(hex: 0xF29F3D)
+                    ) {
+                        model.moveFiles(row.descendantFilePaths, to: target.id)
+                    })
                 }
+                if includeMoveToUnversioned {
+                    if !moveItems.isEmpty {
+                        moveItems.append(.divider())
+                    }
+                    moveItems.append(.option(GlassMenuSubmenuOption(
+                        title: lang.t("移回新增 / 未跟踪", "Move Back to New / Unversioned"),
+                        icon: "arrow.uturn.down.circle",
+                        tint: Color(hex: 0x10B981)
+                    ) {
+                        model.moveFilesToUnversioned(row.descendantFilePaths)
+                    }))
+                }
+                if !otherLists.isEmpty {
+                    moveItems.append(.divider())
+                }
+                moveItems.append(.option(GlassMenuSubmenuOption(
+                    title: lang.t("新建更改列表并移动...", "New Changelist and Move..."),
+                    icon: "plus",
+                    tint: Color(hex: 0x4A8EF7)
+                ) {
+                    model.moveAfterCreatePaths = row.descendantFilePaths
+                    model.showCreateChangeListSheet = true
+                }))
+
+                entries.append(.submenu(GlassMenuSubmenu(
+                    title: lang.t("移动目录内文件到", "Move Directory Files to"),
+                    icon: "arrow.right.circle",
+                    tint: Color(hex: 0x5B6DF2),
+                    countBadge: "\(row.descendantFilePaths.count)",
+                    items: moveItems
+                )))
             }
+
+            return GlassContextMenuContent(
+                header: GlassMenuHeader(
+                    title: row.name,
+                    badgeText: lang.t("\(row.descendantFilePaths.count) 个文件", "\(row.descendantFilePaths.count)"),
+                    badgeTint: accent,
+                    icon: .symbol("folder.fill", accent)
+                ),
+                width: 248,
+                entries: entries
+            )
         }
     }
 
@@ -1178,7 +1329,7 @@ struct ChangesView: View {
                 }
             },
             onDiscard: {
-                filePendingDiscard = file
+                requestDiscardFile(file)
             },
             onSelect: {
                 model.selectFile(file, staged: staged)
@@ -1302,17 +1453,21 @@ private struct CommitComposerView: View {
                     .strokeBorder(GitXTheme.cardBorder(scheme: scheme), lineWidth: 1)
             }
 
-            HStack(spacing: 12) {
-                Toggle("Amend", isOn: Binding(
-                    get: { model.isAmend },
-                    set: { val in Task { await model.toggleAmend(val) } }
-                ))
-                .toggleStyle(.checkbox)
-                .font(.system(size: 11.5))
+            HStack(spacing: 8) {
+                GlassCompactCheckboxToggle(
+                    title: "Amend",
+                    isOn: Binding(
+                        get: { model.isAmend },
+                        set: { val in Task { await model.toggleAmend(val) } }
+                    ),
+                    tint: GitXTheme.accentColor(for: model.repository.accentIndex)
+                )
 
-                Toggle(lang.t("提交后推送", "Push after commit"), isOn: $model.pushAfterCommit)
-                    .toggleStyle(.checkbox)
-                    .font(.system(size: 11.5))
+                GlassCompactCheckboxToggle(
+                    title: lang.t("提交后推送", "Push after commit"),
+                    isOn: $model.pushAfterCommit,
+                    tint: GitXTheme.accentColor(for: model.repository.accentIndex)
+                )
 
                 Spacer()
 
@@ -1409,13 +1564,41 @@ private struct ChangeFileRowView: View {
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
         .onTapGesture(perform: onSelect)
-        .contextMenu {
-            Button(staged ? lang.t("取消暂存", "Unstage") : lang.t("暂存文件", "Stage File"), action: onToggleStage)
+        .glassContextMenu {
+            var entries: [GlassMenuEntry] = [
+                .action(GlassMenuAction(
+                    title: staged ? lang.t("取消暂存", "Unstage") : lang.t("暂存文件", "Stage File"),
+                    icon: staged ? "minus.circle" : "plus.circle",
+                    tint: staged ? Color(hex: 0xF29F3D) : Color(hex: 0x10B981),
+                    action: onToggleStage
+                ))
+            ]
             if !staged {
-                Button(file.isUntracked ? lang.t("移到废纸篓", "Move to Trash") : lang.t("丢弃改动", "Discard Changes"), role: .destructive, action: onDiscard)
+                entries.append(.action(GlassMenuAction(
+                    title: file.isUntracked ? lang.t("移到废纸篓...", "Move to Trash...") : lang.t("丢弃改动...", "Discard Changes..."),
+                    icon: file.isUntracked ? "trash" : "arrow.uturn.backward",
+                    tint: Color(hex: 0xEF4444),
+                    isDestructive: true,
+                    action: onDiscard
+                )))
             }
-            Divider()
-            Button(lang.t("复制相对路径", "Copy Relative Path"), action: onCopyPath)
+            entries.append(.divider())
+            entries.append(.action(GlassMenuAction(
+                title: lang.t("复制相对路径", "Copy Relative Path"),
+                icon: "link",
+                tint: Color(hex: 0x4A8EF7),
+                action: onCopyPath
+            )))
+
+            return GlassContextMenuContent(
+                header: GlassMenuHeader(
+                    title: file.fileName,
+                    subtitle: file.directoryPath.isEmpty ? nil : file.directoryPath,
+                    icon: .badge(kind.label, kindColor)
+                ),
+                width: 236,
+                entries: entries
+            )
         }
     }
 }
@@ -1517,83 +1700,187 @@ private struct ChangeListFileRowView: View {
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
         .onTapGesture(perform: onSelect)
-        .contextMenu {
-            if !isProtected {
-                Button(action: onCommitOnlyThisFile) {
-                    Label(lang.t("只提交此文件...", "Commit This File Only..."), systemImage: "checkmark.circle")
-                }
-                Button(isChecked ? lang.t("取消勾选提交", "Exclude from Commit") : lang.t("勾选加入提交", "Include in Commit"), action: onToggleCheck)
-            }
-
-            Button(role: .destructive, action: onDiscard) {
-                Label(
-                    file.isUntracked ? lang.t("移到废纸篓...", "Move to Trash...") : lang.t("回滚改动...", "Rollback Changes..."),
-                    systemImage: file.isUntracked ? "trash" : "arrow.uturn.backward"
-                )
-            }
-
-            Divider()
-
-            Menu {
-                ForEach(otherLists) { target in
-                    Button {
-                        onMoveToList(target.id)
-                    } label: {
-                        Label(
-                            target.displayName(in: lang),
-                            systemImage: target.isExcludedFromCommit ? "lock.fill" : "list.bullet.rectangle.portrait"
-                        )
-                    }
-                }
-                if let onMoveToUnversioned {
-                    Divider()
-                    Button(action: onMoveToUnversioned) {
-                        Label(lang.t("移回新增 / 未跟踪", "Move Back to New / Unversioned"), systemImage: "arrow.uturn.down.circle")
-                    }
-                }
-                if !otherLists.isEmpty {
-                    Divider()
-                }
-                Button(action: onMoveToNewList) {
-                    Label(lang.t("新建更改列表并移动...", "New Changelist and Move..."), systemImage: "plus")
-                }
-            } label: {
-                Label(lang.t("移动到另一个更改列表", "Move to Another Changelist"), systemImage: "arrow.right.circle")
-            }
-
-            Button(action: onMoveToNewList) {
-                Label(lang.t("新建更改列表...", "New Changelist..."), systemImage: "plus")
-            }
-
-            if let onStageIntoChanges {
-                Button(action: onStageIntoChanges) {
-                    Label(lang.t("添加到版本控制 (git add)", "Add to Version Control (git add)"), systemImage: "plus.circle")
-                }
-            }
-
-            Divider()
-
-            Button(action: onOpenSource) {
-                Label(lang.t("打开源文件", "Open Source File"), systemImage: "arrow.up.forward.app")
-            }
-
-            Button(action: onRevealInFinder) {
-                Label(lang.t("在 Finder 中显示", "Reveal in Finder"), systemImage: "folder")
-            }
-
-            Divider()
-
-            Button(action: onCreatePatch) {
-                Label(lang.t("从本地更改创建补丁...", "Create Patch from Local Changes..."), systemImage: "doc.badge.plus")
-            }
-
-            Button(action: onCopyPatch) {
-                Label(lang.t("作为补丁复制到剪贴板", "Copy as Patch to Clipboard"), systemImage: "doc.on.doc")
-            }
-
-            Button(action: onCopyPath) {
-                Label(lang.t("复制相对路径", "Copy Relative Path"), systemImage: "link")
-            }
+        .glassContextMenu {
+            fileContextMenuContent
         }
+    }
+
+    private var fileContextMenuContent: GlassContextMenuContent {
+        var entries: [GlassMenuEntry] = []
+
+        if !isProtected {
+            entries.append(.action(GlassMenuAction(
+                title: lang.t("只提交此文件...", "Commit This File Only..."),
+                icon: "checkmark.circle",
+                tint: Color(hex: 0x10B981),
+                action: onCommitOnlyThisFile
+            )))
+            entries.append(.action(GlassMenuAction(
+                title: isChecked ? lang.t("取消勾选提交", "Exclude from Commit") : lang.t("勾选加入提交", "Include in Commit"),
+                icon: isChecked ? "minus.square" : "checkmark.square",
+                tint: checkTint,
+                action: onToggleCheck
+            )))
+        }
+
+        entries.append(.action(GlassMenuAction(
+            title: file.isUntracked ? lang.t("移到废纸篓...", "Move to Trash...") : lang.t("回滚改动...", "Rollback Changes..."),
+            icon: file.isUntracked ? "trash" : "arrow.uturn.backward",
+            tint: Color(hex: 0xEF4444),
+            isDestructive: true,
+            action: onDiscard
+        )))
+
+        entries.append(.divider())
+
+        var moveItems: [GlassMenuSubmenuItem] = otherLists.map { target in
+            .option(GlassMenuSubmenuOption(
+                title: target.displayName(in: lang),
+                dotColor: GitXTheme.accentColor(for: target.accentIndex),
+                trailingSymbol: target.isExcludedFromCommit ? "lock.fill" : nil,
+                trailingTint: Color(hex: 0xF29F3D)
+            ) {
+                onMoveToList(target.id)
+            })
+        }
+        if let onMoveToUnversioned {
+            if !moveItems.isEmpty {
+                moveItems.append(.divider())
+            }
+            moveItems.append(.option(GlassMenuSubmenuOption(
+                title: lang.t("移回新增 / 未跟踪", "Move Back to New / Unversioned"),
+                icon: "arrow.uturn.down.circle",
+                tint: Color(hex: 0x10B981),
+                action: onMoveToUnversioned
+            )))
+        }
+        if !otherLists.isEmpty {
+            moveItems.append(.divider())
+        }
+        moveItems.append(.option(GlassMenuSubmenuOption(
+            title: lang.t("新建更改列表并移动...", "New Changelist and Move..."),
+            icon: "plus",
+            tint: Color(hex: 0x4A8EF7),
+            action: onMoveToNewList
+        )))
+
+        entries.append(.submenu(GlassMenuSubmenu(
+            title: lang.t("移动到另一个更改列表", "Move to Another Changelist"),
+            icon: "arrow.right.circle",
+            tint: Color(hex: 0x5B6DF2),
+            items: moveItems
+        )))
+
+        entries.append(.action(GlassMenuAction(
+            title: lang.t("新建更改列表...", "New Changelist..."),
+            icon: "plus",
+            tint: Color(hex: 0x4A8EF7),
+            action: onMoveToNewList
+        )))
+
+        if let onStageIntoChanges {
+            entries.append(.action(GlassMenuAction(
+                title: lang.t("添加到版本控制 (git add)", "Add to Version Control (git add)"),
+                icon: "plus.circle",
+                tint: Color(hex: 0x39B87A),
+                action: onStageIntoChanges
+            )))
+        }
+
+        entries.append(.divider())
+
+        entries.append(.action(GlassMenuAction(
+            title: lang.t("打开源文件", "Open Source File"),
+            icon: "arrow.up.forward.app",
+            tint: Color(hex: 0x4A8EF7),
+            action: onOpenSource
+        )))
+
+        entries.append(.action(GlassMenuAction(
+            title: lang.t("在 Finder 中显示", "Reveal in Finder"),
+            icon: "folder",
+            tint: Color(hex: 0x32B5AD),
+            action: onRevealInFinder
+        )))
+
+        entries.append(.divider())
+
+        entries.append(.action(GlassMenuAction(
+            title: lang.t("从本地更改创建补丁...", "Create Patch from Local Changes..."),
+            icon: "doc.badge.plus",
+            tint: Color(hex: 0x8A63F2),
+            action: onCreatePatch
+        )))
+
+        entries.append(.action(GlassMenuAction(
+            title: lang.t("作为补丁复制到剪贴板", "Copy as Patch to Clipboard"),
+            icon: "doc.on.doc",
+            tint: Color(hex: 0x8A63F2),
+            action: onCopyPatch
+        )))
+
+        entries.append(.action(GlassMenuAction(
+            title: lang.t("复制相对路径", "Copy Relative Path"),
+            icon: "link",
+            tint: Color(hex: 0x6B7280),
+            action: onCopyPath
+        )))
+
+        return GlassContextMenuContent(
+            header: GlassMenuHeader(
+                title: file.fileName,
+                subtitle: file.directoryPath.isEmpty ? nil : file.directoryPath,
+                icon: .badge(kind.label, kindColor)
+            ),
+            width: 264,
+            entries: entries
+        )
+    }
+}
+
+private struct GlassCompactCheckboxToggle: View {
+    let title: String
+    @Binding var isOn: Bool
+    var tint: Color
+
+    @Environment(\.colorScheme) private var scheme
+    @State private var isHovered = false
+
+    var body: some View {
+        Button {
+            withAnimation(.easeOut(duration: 0.14)) {
+                isOn.toggle()
+            }
+        } label: {
+            HStack(spacing: 5.5) {
+                Image(systemName: isOn ? "checkmark.square.fill" : "square")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(isOn ? tint : (isHovered ? Color.primary.opacity(0.75) : Color.secondary))
+                Text(title)
+                    .font(.system(size: 11.5, weight: isOn ? .semibold : .medium))
+                    .foregroundStyle(isOn ? Color.primary : Color.secondary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 7.5)
+            .padding(.vertical, 4.5)
+            .background {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(
+                        isOn
+                            ? tint.opacity(scheme == .dark ? 0.16 : 0.10)
+                            : (isHovered ? GitXTheme.subtleFill(scheme: scheme) : Color.clear)
+                    )
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(
+                        isOn ? tint.opacity(0.30) : Color.clear,
+                        lineWidth: 1
+                    )
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
     }
 }
