@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -6,6 +7,7 @@ struct SidebarView: View {
     @Environment(WindowSession.self) private var session
     @Environment(\.colorScheme) private var scheme
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.appLanguage) private var lang
     @State private var sidebarSearch = ""
     @State private var showAddPopover = false
 
@@ -61,7 +63,7 @@ struct SidebarView: View {
                         .background(GitXTheme.subtleFill(scheme: scheme), in: Circle())
                 }
                 .buttonStyle(.plain)
-                .help("收起侧边栏 (⌘\\)")
+                .help(lang.t("收起侧边栏 (⌘\\)", "Hide Sidebar (⌘\\)"))
             }
             .padding(.leading, 74)
             .padding(.trailing, 12)
@@ -73,7 +75,7 @@ struct SidebarView: View {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(.secondary)
-                TextField("过滤仓库...", text: $sidebarSearch)
+                TextField(lang.t("过滤仓库...", "Filter repositories..."), text: $sidebarSearch)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12))
                 if !sidebarSearch.isEmpty {
@@ -99,7 +101,7 @@ struct SidebarView: View {
                             .background(GitXTheme.subtleFill(scheme: scheme), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                     }
                     .buttonStyle(.plain)
-                    .help("快速切换仓库 (⌘K)")
+                    .help(lang.t("快速切换仓库 (⌘K)", "Quick Switch Repository (⌘K)"))
                 }
             }
             .padding(.horizontal, 10)
@@ -119,7 +121,7 @@ struct SidebarView: View {
             // Pinned quick-navigation cards (always visible above scroll area)
             HStack(spacing: 8) {
                 quickNavCard(
-                    title: "全局总览",
+                    title: lang.t("全局总览", "Overview"),
                     icon: "square.grid.2x2.fill",
                     tint: Color(hex: 0x4A8EF7),
                     badge: store.dirtyCount > 0 ? "\(store.dirtyCount)" : nil,
@@ -129,7 +131,7 @@ struct SidebarView: View {
                 }
 
                 quickNavCard(
-                    title: "数据统计",
+                    title: lang.t("数据统计", "Stats"),
                     icon: "chart.bar.xaxis",
                     tint: Color(hex: 0x39B87A),
                     badge: (store.globalStats?.todayCommits ?? 0) > 0 ? "+\(store.globalStats!.todayCommits)" : nil,
@@ -153,7 +155,7 @@ struct SidebarView: View {
                     // Pinned repositories
                     let pinned = filteredRepos(store.repositories.filter(\.isPinned))
                     if !pinned.isEmpty {
-                        sectionHeader("已置顶", count: pinned.count, isDropTargeted: dropTargetPinned)
+                        sectionHeader(lang.t("已置顶", "Pinned"), count: pinned.count, isDropTargeted: dropTargetPinned)
                             .onDrop(
                                 of: [.plainText],
                                 delegate: makeDropDelegate(
@@ -237,7 +239,7 @@ struct SidebarView: View {
                                 )
                             )
                             .contextMenu {
-                                Button("删除分组（保留仓库）", role: .destructive) {
+                                Button(lang.t("删除分组（保留仓库）", "Delete Group (Keep Repos)"), role: .destructive) {
                                     store.deleteGroup(group.id)
                                 }
                             }
@@ -247,7 +249,7 @@ struct SidebarView: View {
                                     HStack(spacing: 6) {
                                         Image(systemName: "arrow.down.doc")
                                             .font(.system(size: 10.5))
-                                        Text("拖拽仓库到此分组")
+                                        Text(lang.t("拖拽仓库到此分组", "Drag repositories here"))
                                             .font(.system(size: 10.5, weight: .medium))
                                     }
                                     .foregroundStyle(isGroupTargeted ? Color(hex: 0x3B82F6) : Color.secondary.opacity(0.75))
@@ -296,7 +298,7 @@ struct SidebarView: View {
                     let ungrouped = filteredRepos(store.repositories.filter { $0.groupId == nil && !$0.isPinned })
                     if !ungrouped.isEmpty || !store.groups.isEmpty {
                         sectionHeader(
-                            store.groups.isEmpty ? "本地仓库" : "未分组",
+                            store.groups.isEmpty ? lang.t("本地仓库", "Repositories") : lang.t("未分组", "Ungrouped"),
                             count: ungrouped.count,
                             isDropTargeted: dropTargetUngrouped
                         )
@@ -319,11 +321,11 @@ struct SidebarView: View {
                             Image(systemName: "tray")
                                 .font(.system(size: 22))
                                 .foregroundStyle(.tertiary)
-                            Text("还没有仓库")
+                            Text(lang.t("还没有仓库", "No Repositories"))
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(.secondary)
                             if SourcetreeImporter.canImport() {
-                                Button("一键导入 Sourcetree") {
+                                Button(lang.t("一键导入 Sourcetree", "Import from Sourcetree")) {
                                     store.showSourcetreeImportSheet = true
                                 }
                                 .buttonStyle(.borderedProminent)
@@ -342,20 +344,21 @@ struct SidebarView: View {
                 .fill(GitXTheme.cardBorder(scheme: scheme))
                 .frame(height: 1)
 
-            // Modern Footer Bar: Custom Add-Repo Popover + Inline 3-State Theme Switcher + Refresh
-            HStack(spacing: 6) {
+            // Modern Footer Bar: Custom Add-Repo Popover + Inline 3-State Theme Switcher + Refresh + Settings
+            HStack(spacing: 5) {
                 Button {
                     showAddPopover.toggle()
                 } label: {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 4.5) {
                         Image(systemName: "plus")
                             .font(.system(size: 10.5, weight: .bold))
-                        Text("添加")
+                        Text(lang.t("添加", "Add"))
                             .font(.system(size: 11.5, weight: .semibold))
+                            .lineLimit(1)
                     }
                     .foregroundStyle(scheme == .dark ? Color(hex: 0x93C5FD) : Color(hex: 0x1D4ED8))
-                    .padding(.horizontal, 10)
-                    .frame(height: 28)
+                    .padding(.horizontal, 9)
+                    .frame(height: 26)
                     .background {
                         Capsule(style: .continuous)
                             .fill(scheme == .dark ? Color(hex: 0x2563EB).opacity(0.22) : Color(hex: 0xE8F1FF))
@@ -369,9 +372,10 @@ struct SidebarView: View {
                 .popover(isPresented: $showAddPopover, arrowEdge: .top) {
                     AddRepoPopoverContent(isPresented: $showAddPopover)
                         .environment(store)
+                        .environment(\.appLanguage, lang)
                 }
 
-                Spacer()
+                Spacer(minLength: 4)
 
                 // Inline 3-state theme switcher pill (Light / Dark / System)
                 SidebarThemeSwitcher()
@@ -380,15 +384,28 @@ struct SidebarView: View {
                     Task { await store.refreshAllStatuses() }
                 } label: {
                     Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.secondary)
-                        .frame(width: 28, height: 28)
+                        .frame(width: 26, height: 26)
                         .background(GitXTheme.subtleFill(scheme: scheme), in: Circle())
                         .rotationEffect(.degrees(store.isRefreshingStatuses ? 360 : 0))
                         .animation(store.isRefreshingStatuses ? .linear(duration: 0.8).repeatForever(autoreverses: false) : .default, value: store.isRefreshingStatuses)
                 }
                 .buttonStyle(.plain)
-                .help("刷新所有仓库状态 (⌘R)")
+                .help(lang.t("刷新所有仓库状态 (⌘R)", "Refresh All Repositories (⌘R)"))
+
+                Button {
+                    openWindow(id: "settings-window")
+                    NSApp.activate(ignoringOtherApps: true)
+                } label: {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 26, height: 26)
+                        .background(GitXTheme.subtleFill(scheme: scheme), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .help(lang.t("设置 (⌘,)", "Settings (⌘,)"))
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
@@ -524,7 +541,7 @@ struct SidebarView: View {
                             .foregroundStyle(.tertiary)
                             .lineLimit(1)
                     } else if summary?.isMissing == true {
-                        Text("路径失效")
+                        Text(lang.t("路径失效", "Missing Path"))
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(Color(hex: 0xF59E0B))
                     }
@@ -605,23 +622,23 @@ struct SidebarView: View {
             )
         )
         .contextMenu {
-            Button("在新窗口中打开") {
+            Button(lang.t("在新窗口中打开", "Open in New Window")) {
                 let newId = store.openNewWindow(with: repo.id)
                 openWindow(id: "workspace-window", value: newId)
             }
             Divider()
-            Button(repo.isPinned ? "取消置顶" : "置顶仓库") {
+            Button(repo.isPinned ? lang.t("取消置顶", "Unpin Repository") : lang.t("置顶仓库", "Pin Repository")) {
                 store.togglePin(repo.id)
             }
-            Button("在 Finder 中显示") {
+            Button(lang.t("在 Finder 中显示", "Reveal in Finder")) {
                 store.openInFinder(repo)
             }
-            Button("在终端中打开") {
+            Button(lang.t("在终端中打开", "Open in Terminal")) {
                 store.openInTerminal(repo)
             }
             if !store.groups.isEmpty {
-                Menu("移动到分组") {
-                    Button("未分组") { store.moveRepository(repo.id, toGroup: nil) }
+                Menu(lang.t("移动到分组", "Move to Group")) {
+                    Button(lang.t("未分组", "Ungrouped")) { store.moveRepository(repo.id, toGroup: nil) }
                     Divider()
                     ForEach(store.groups) { group in
                         Button(group.name) { store.moveRepository(repo.id, toGroup: group.id) }
@@ -629,10 +646,10 @@ struct SidebarView: View {
                 }
             }
             Divider()
-            Button("抓取远端 (Fetch)") {
+            Button(lang.t("抓取远端 (Fetch)", "Fetch Remote")) {
                 Task { await store.fetchSingleRepository(repo) }
             }
-            Button("从列表移除", role: .destructive) {
+            Button(lang.t("从列表移除", "Remove from List"), role: .destructive) {
                 store.removeRepository(repo.id)
             }
         }
@@ -645,13 +662,14 @@ struct SidebarView: View {
 private struct SidebarThemeSwitcher: View {
     @Environment(AppStore.self) private var store
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.appLanguage) private var lang
     @Namespace private var themeNamespace
 
     private var options: [(mode: AppThemeMode, icon: String, tip: String)] {
         [
-            (.light, "sun.max.fill", "浅色主题"),
-            (.dark, "moon.fill", "深色主题"),
-            (.system, "circle.lefthalf.filled", "跟随系统")
+            (.light, "sun.max.fill", lang.t("浅色主题", "Light Theme")),
+            (.dark, "moon.fill", lang.t("深色主题", "Dark Theme")),
+            (.system, "circle.lefthalf.filled", lang.t("跟随系统", "System Theme"))
         ]
     }
 
@@ -665,9 +683,9 @@ private struct SidebarThemeSwitcher: View {
                     }
                 } label: {
                     Image(systemName: option.icon)
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(isSelected ? activeIconColor(for: option.mode) : Color.secondary)
-                        .frame(width: 24, height: 22)
+                        .frame(width: 22, height: 22)
                         .background {
                             if isSelected {
                                 Capsule(style: .continuous)
@@ -707,37 +725,38 @@ private struct SidebarThemeSwitcher: View {
 private struct AddRepoPopoverContent: View {
     @Binding var isPresented: Bool
     @Environment(AppStore.self) private var store
+    @Environment(\.appLanguage) private var lang
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("添加仓库与分组")
+            Text(lang.t("添加仓库与分组", "Add Repositories & Groups"))
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 10)
                 .padding(.top, 4)
                 .padding(.bottom, 2)
 
-            popoverRow(title: "添加已有本地仓库", subtitle: "选择一个或多个 .git 目录", icon: "folder.badge.plus", tint: Color(hex: 0x4A8EF7)) {
+            popoverRow(title: lang.t("添加已有本地仓库", "Add Existing Local Repository"), subtitle: lang.t("选择一个或多个 .git 目录", "Select one or more .git directories"), icon: "folder.badge.plus", tint: Color(hex: 0x4A8EF7)) {
                 isPresented = false
                 store.addLocalRepositoryPanel()
             }
-            popoverRow(title: "从 URL 克隆仓库", subtitle: "支持 HTTPS / SSH 地址", icon: "arrow.down.circle.fill", tint: Color(hex: 0x32B5AD)) {
+            popoverRow(title: lang.t("从 URL 克隆仓库", "Clone from URL"), subtitle: lang.t("支持 HTTPS / SSH 地址", "Supports HTTPS / SSH URLs"), icon: "arrow.down.circle.fill", tint: Color(hex: 0x32B5AD)) {
                 isPresented = false
                 store.showCloneSheet = true
             }
-            popoverRow(title: "初始化全新仓库", subtitle: "在目标目录执行 git init", icon: "plus.square.fill", tint: Color(hex: 0x39B87A)) {
+            popoverRow(title: lang.t("初始化全新仓库", "Initialize New Repository"), subtitle: lang.t("在目标目录执行 git init", "Run git init in a folder"), icon: "plus.square.fill", tint: Color(hex: 0x39B87A)) {
                 isPresented = false
                 store.initNewRepositoryPanel()
             }
 
             Divider().padding(.vertical, 4).padding(.horizontal, 8)
 
-            popoverRow(title: "扫描文件夹批量导入", subtitle: "自动发现多层级本地仓库", icon: "doc.text.magnifyingglass", tint: Color(hex: 0xF29F3D)) {
+            popoverRow(title: lang.t("扫描文件夹批量导入", "Scan Folder to Import"), subtitle: lang.t("自动发现多层级本地仓库", "Discover nested local repos"), icon: "doc.text.magnifyingglass", tint: Color(hex: 0xF29F3D)) {
                 isPresented = false
                 store.showScanSheet = true
             }
             if SourcetreeImporter.canImport() {
-                popoverRow(title: "从 Sourcetree 导入", subtitle: "保留原有分组与项目清单", icon: "square.and.arrow.down.on.square.fill", tint: Color(hex: 0x8A63F2)) {
+                popoverRow(title: lang.t("从 Sourcetree 导入", "Import from Sourcetree"), subtitle: lang.t("保留原有分组与项目清单", "Keep original groups and repos"), icon: "square.and.arrow.down.on.square.fill", tint: Color(hex: 0x8A63F2)) {
                     isPresented = false
                     store.showSourcetreeImportSheet = true
                 }
@@ -745,7 +764,7 @@ private struct AddRepoPopoverContent: View {
 
             Divider().padding(.vertical, 4).padding(.horizontal, 8)
 
-            popoverRow(title: "新建分组文件夹", subtitle: "拖拽仓库即可归类整理", icon: "folder.badge.gearshape", tint: Color(hex: 0xEC5B8E)) {
+            popoverRow(title: lang.t("新建分组文件夹", "New Group Folder"), subtitle: lang.t("拖拽仓库即可归类整理", "Drag repositories to organize"), icon: "folder.badge.gearshape", tint: Color(hex: 0xEC5B8E)) {
                 isPresented = false
                 store.showNewGroupSheet = true
             }

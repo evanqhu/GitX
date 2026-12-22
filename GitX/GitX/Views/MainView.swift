@@ -5,6 +5,8 @@ struct MainView: View {
     let session: WindowSession
     @Environment(AppStore.self) private var store
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.appLanguage) private var lang
     @State private var sidebarWidth: CGFloat = 264
     @State private var dragStartWidth: CGFloat?
 
@@ -99,9 +101,29 @@ struct MainView: View {
                                             .shadow(color: Color.black.opacity(scheme == .dark ? 0.25 : 0.08), radius: 6, x: 0, y: 2)
                                     }
                                     .buttonStyle(.plain)
-                                    .help("展开侧边栏 (⌘\\)")
+                                    .help(lang.t("展开侧边栏 (⌘\\)", "Show Sidebar (⌘\\)"))
                                     .padding(.leading, 78)
                                     .padding(.top, session.openTabRepoIds.isEmpty ? 10 : -36)
+
+                                    Button {
+                                        openWindow(id: "settings-window")
+                                        NSApp.activate(ignoringOtherApps: true)
+                                    } label: {
+                                        Image(systemName: "gearshape")
+                                            .font(.system(size: 12.5, weight: .semibold))
+                                            .foregroundStyle(.secondary)
+                                            .frame(width: 28, height: 28)
+                                            .background(GitXTheme.cardSurface(scheme: scheme), in: Circle())
+                                            .overlay {
+                                                Circle()
+                                                    .strokeBorder(GitXTheme.cardBorder(scheme: scheme), lineWidth: 1)
+                                            }
+                                            .shadow(color: Color.black.opacity(scheme == .dark ? 0.25 : 0.08), radius: 6, x: 0, y: 2)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help(lang.t("设置 (⌘,)", "Settings (⌘,)"))
+                                    .padding(.top, session.openTabRepoIds.isEmpty ? 10 : -36)
+
                                     Spacer()
                                 }
                                 Spacer()
@@ -129,7 +151,7 @@ struct MainView: View {
             if let drag = store.activeTabDrag,
                drag.hoveredTargetSessionId == session.id,
                drag.sourceSessionId != session.id {
-                let draggedName = store.repositories.first(where: { $0.id == drag.repoId })?.name ?? "仓库"
+                let draggedName = store.repositories.first(where: { $0.id == drag.repoId })?.name ?? lang.t("仓库", "Repository")
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .strokeBorder(Color(hex: 0x3B82F6), lineWidth: 2.5)
                     .padding(3)
@@ -137,7 +159,7 @@ struct MainView: View {
                         HStack(spacing: 6) {
                             Image(systemName: "arrow.down.to.line.compact")
                                 .font(.system(size: 11, weight: .bold))
-                            Text("松手将「\(draggedName)」移入此窗口")
+                            Text(lang.t("松手将「\(draggedName)」移入此窗口", "Drop to move \"\(draggedName)\" into this window"))
                                 .font(.system(size: 12, weight: .semibold))
                         }
                         .foregroundStyle(.white)

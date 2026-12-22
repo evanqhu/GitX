@@ -1,108 +1,566 @@
+import AppKit
 import SwiftUI
 
 struct SettingsView: View {
     @Environment(AppStore.self) private var store
-    @State private var gitVersionText = "检测中..."
+    @Environment(\.appLanguage) private var lang
+    @Environment(\.colorScheme) private var scheme
+
+    @State private var selectedTab: SettingsTab = .general
+    @State private var gitVersionText = ""
     @State private var gitPathText = ""
     @State private var testResultText: String?
+    @State private var testSucceeded = false
     @State private var isTestingAI = false
 
-    var body: some View {
-        @Bindable var bindableStore = store
+    private enum SettingsTab: String, CaseIterable, Identifiable {
+        case general
+        case ai
 
-        TabView {
-            // General
-            Form {
-                Section("外观与体验") {
-                    Picker("主题模式", selection: $bindableStore.settings.themeMode) {
-                        ForEach(AppThemeMode.allCases) { mode in
-                            Text(mode.label).tag(mode)
-                        }
-                    }
-                    .onChange(of: store.settings.themeMode) { _, _ in store.saveSettings() }
+        var id: String { rawValue }
 
-                    Toggle("自动监听本地文件改动并刷新（FSEvents）", isOn: $bindableStore.settings.autoRefreshEnabled)
-                        .onChange(of: store.settings.autoRefreshEnabled) { _, _ in store.saveSettings() }
-                }
-
-                Section("Git 环境") {
-                    LabeledContent("Git 路径", value: gitPathText.isEmpty ? "未检测到" : gitPathText)
-                    LabeledContent("Git 版本", value: gitVersionText)
-                }
-            }
-            .formStyle(.grouped)
-            .tabItem {
-                Label("通用", systemImage: "gearshape")
-            }
-
-            // AI Commit Assistant
-            Form {
-                Section("AI 自动生成提交信息") {
-                    Toggle("启用 AI 提交信息助手", isOn: $bindableStore.settings.aiConfig.isEnabled)
-                        .onChange(of: store.settings.aiConfig.isEnabled) { _, _ in store.saveSettings() }
-
-                    Picker("服务预设", selection: $bindableStore.settings.aiConfig.preset) {
-                        ForEach(AIProviderPreset.allCases) { preset in
-                            Text(preset.label).tag(preset)
-                        }
-                    }
-                    .onChange(of: store.settings.aiConfig.preset) { _, newPreset in
-                        store.settings.aiConfig.baseURL = newPreset.defaultBaseURL
-                        store.settings.aiConfig.model = newPreset.defaultModel
-                        store.saveSettings()
-                    }
-
-                    TextField("Base URL", text: $bindableStore.settings.aiConfig.baseURL)
-                        .onChange(of: store.settings.aiConfig.baseURL) { _, _ in store.saveSettings() }
-
-                    TextField("模型名称", text: $bindableStore.settings.aiConfig.model)
-                        .onChange(of: store.settings.aiConfig.model) { _, _ in store.saveSettings() }
-
-                    SecureField("API Key（Ollama 本地可留空）", text: $bindableStore.settings.aiConfig.apiKey)
-                        .onChange(of: store.settings.aiConfig.apiKey) { _, _ in store.saveSettings() }
-
-                    HStack {
-                        Button(isTestingAI ? "测试中..." : "测试连接") {
-                            Task { await testAIConnection() }
-                        }
-                        .disabled(isTestingAI)
-                        if let testResultText {
-                            Text(testResultText)
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(testResultText.hasPrefix("连接成功") ? Color(hex: 0x10B981) : Color(hex: 0xEF4444))
-                                .lineLimit(2)
-                        }
-                    }
-                }
-
-                Section("System Prompt") {
-                    TextEditor(text: $bindableStore.settings.aiConfig.systemPrompt)
-                        .font(.system(size: 11.5))
-                        .frame(height: 110)
-                        .onChange(of: store.settings.aiConfig.systemPrompt) { _, _ in store.saveSettings() }
-                }
-            }
-            .formStyle(.grouped)
-            .tabItem {
-                Label("AI 助手", systemImage: "sparkles")
+        var icon: String {
+            switch self {
+            case .general: return "gearshape.fill"
+            case .ai: return "sparkles"
             }
         }
-        .frame(width: 540, height: 420)
+
+        func title(in lang: AppLanguage) -> String {
+            switch self {
+            case .general: return lang.t("通用", "General")
+            case .ai: return lang.t("AI 助手", "AI Assistant")
+            }
+        }
+    }
+
+    private var accentIndex: Int {
+        selectedTab == .general ? 1 : 5
+    }
+
+    var body: some View {
+        ZStack {
+            AmbientCanvasBackground(accentIndex: accentIndex)
+
+            VStack(spacing: 0) {
+                // Custom Header Bar aligned cleanly beside macOS traffic lights
+                HStack(spacing: 12) {
+                    HStack(spacing: 8) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(GitXTheme.accentGradient(for: accentIndex))
+                                .frame(width: 24, height: 24)
+                                .shadow(color: GitXTheme.accentColor(for: accentIndex).opacity(0.32), radius: 5, x: 0, y: 2)
+                            Image(systemName: selectedTab.icon)
+                                .font(.system(size: 11.5, weight: .bold))
+                                .foregroundStyle(.white)
+                        }
+                        Text(lang.t("设置", "Settings"))
+                            .font(.system(size: 15, weight: .bold, design: .rounded))
+                            .foregroundStyle(.primary)
+                    }
+
+                    Spacer()
+
+                    GlassPillSegmentedControl(
+                        options: SettingsTab.allCases,
+                        selection: $selectedTab,
+                        label: { $0.title(in: lang) },
+                        icon: { $0.icon }
+                    )
+                    .fixedSize()
+                }
+                .padding(.leading, 76)
+                .padding(.trailing, 20)
+                .padding(.top, 8)
+                .padding(.bottom, 6)
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        switch selectedTab {
+                        case .general:
+                            generalContent
+                                .transition(.opacity.combined(with: .offset(y: 4)))
+                        case .ai:
+                            aiContent
+                                .transition(.opacity.combined(with: .offset(y: 4)))
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 8)
+                    .padding(.bottom, 20)
+                }
+            }
+            .ignoresSafeArea(edges: .top)
+        }
+        .frame(width: 580, height: 456)
+        .background(SettingsWindowConfigurator(themeMode: store.settings.themeMode))
+        .animation(.spring(response: 0.28, dampingFraction: 0.86), value: selectedTab)
         .task {
             gitPathText = await GitRunner.shared.gitPath ?? ""
             gitVersionText = await GitRunner.shared.versionString()
         }
     }
 
+    // MARK: - General Tab
+
+    private var generalContent: some View {
+        @Bindable var bindableStore = store
+
+        return VStack(alignment: .leading, spacing: 14) {
+            // Card 1: Appearance & Experience
+            VStack(alignment: .leading, spacing: 14) {
+                SettingsCardHeader(
+                    title: lang.t("外观与体验", "Appearance & Experience"),
+                    icon: "paintbrush.fill",
+                    tint: Color(hex: 0x4A8EF7)
+                )
+
+                // Language Row
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(lang.t("界面语言", "Language"))
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(.primary)
+                        Text(lang.t("实时切换全应用显示语言", "Switch app display language immediately"))
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Spacer(minLength: 8)
+
+                    GlassPillSegmentedControl(
+                        options: AppLanguage.allCases,
+                        selection: Binding(
+                            get: { store.settings.language },
+                            set: { newLang in
+                                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                                    store.setLanguage(newLang)
+                                }
+                            }
+                        ),
+                        label: { $0.displayName }
+                    )
+                    .fixedSize()
+                }
+
+                cardDivider
+
+                // Theme Mode Row
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(lang.t("主题模式", "Theme Mode"))
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(.primary)
+                        Text(lang.t("支持浅色、深色或跟随系统", "Light, dark, or match system appearance"))
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Spacer(minLength: 8)
+
+                    GlassPillSegmentedControl(
+                        options: AppThemeMode.allCases,
+                        selection: Binding(
+                            get: { store.settings.themeMode },
+                            set: { newMode in
+                                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                                    store.setThemeMode(newMode)
+                                }
+                            }
+                        ),
+                        label: { $0.label(in: lang) },
+                        icon: { themeIcon(for: $0) }
+                    )
+                    .fixedSize()
+                }
+
+                cardDivider
+
+                // Auto Refresh Row
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(lang.t("自动监听本地文件改动", "Auto-watch Local Changes"))
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(.primary)
+                        Text(lang.t("通过 FSEvents 实时刷新工作区状态", "Refresh workspace status via FSEvents"))
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Spacer(minLength: 8)
+
+                    Toggle("", isOn: $bindableStore.settings.autoRefreshEnabled)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .tint(Color(hex: 0x4A8EF7))
+                        .onChange(of: store.settings.autoRefreshEnabled) { _, _ in
+                            store.saveSettings()
+                        }
+                }
+            }
+            .glassCard(cornerRadius: 18, padding: 16)
+
+            // Card 2: Git Environment
+            VStack(alignment: .leading, spacing: 14) {
+                SettingsCardHeader(
+                    title: lang.t("Git 环境", "Git Environment"),
+                    icon: "terminal.fill",
+                    tint: Color(hex: 0x39B87A)
+                )
+
+                HStack(spacing: 12) {
+                    Text(lang.t("Git 路径", "Git Path"))
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    if gitPathText.isEmpty {
+                        StatusBadgePill(
+                            text: lang.t("未检测到", "Not detected"),
+                            icon: "exclamationmark.triangle.fill",
+                            tint: Color(hex: 0xF59E0B)
+                        )
+                    } else {
+                        Text(gitPathText)
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(.primary)
+                            .textSelection(.enabled)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(GitXTheme.subtleFill(scheme: scheme), in: Capsule(style: .continuous))
+                    }
+                }
+
+                cardDivider
+
+                HStack(spacing: 12) {
+                    Text(lang.t("Git 版本", "Git Version"))
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text(gitVersionText.isEmpty ? lang.t("检测中...", "Detecting...") : gitVersionText)
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(.primary)
+                        .textSelection(.enabled)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(GitXTheme.subtleFill(scheme: scheme), in: Capsule(style: .continuous))
+                }
+            }
+            .glassCard(cornerRadius: 18, padding: 16)
+        }
+    }
+
+    // MARK: - AI Assistant Tab
+
+    private var aiContent: some View {
+        @Bindable var bindableStore = store
+        let aiTint = Color(hex: 0x8A63F2)
+
+        return VStack(alignment: .leading, spacing: 14) {
+            // Card 1: AI Commit Message Generation
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 10) {
+                    SettingsCardHeader(
+                        title: lang.t("AI 自动生成提交信息", "AI Commit Message Generation"),
+                        icon: "sparkles",
+                        tint: aiTint
+                    )
+                    Spacer()
+                    Toggle("", isOn: $bindableStore.settings.aiConfig.isEnabled)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .tint(aiTint)
+                        .onChange(of: store.settings.aiConfig.isEnabled) { _, _ in
+                            store.saveSettings()
+                        }
+                }
+
+                // Service Preset Row
+                HStack(spacing: 12) {
+                    Text(lang.t("服务预设", "Provider Preset"))
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    GlassPillSegmentedControl(
+                        options: AIProviderPreset.allCases,
+                        selection: Binding(
+                            get: { store.settings.aiConfig.preset },
+                            set: { newPreset in
+                                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                                    store.settings.aiConfig.preset = newPreset
+                                    store.settings.aiConfig.baseURL = newPreset.defaultBaseURL
+                                    store.settings.aiConfig.model = newPreset.defaultModel
+                                    store.saveSettings()
+                                }
+                            }
+                        ),
+                        label: { presetShortLabel($0) }
+                    )
+                    .fixedSize()
+                }
+
+                cardDivider
+
+                // Styled Input Fields
+                VStack(spacing: 10) {
+                    SettingsInputRow(label: "Base URL") {
+                        TextField("http://localhost:11434/v1", text: $bindableStore.settings.aiConfig.baseURL)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12, design: .monospaced))
+                            .onChange(of: store.settings.aiConfig.baseURL) { _, _ in store.saveSettings() }
+                    }
+
+                    SettingsInputRow(label: lang.t("模型名称", "Model Name")) {
+                        TextField(store.settings.aiConfig.preset.defaultModel, text: $bindableStore.settings.aiConfig.model)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12, design: .monospaced))
+                            .onChange(of: store.settings.aiConfig.model) { _, _ in store.saveSettings() }
+                    }
+
+                    SettingsInputRow(label: "API Key") {
+                        SecureField(
+                            lang.t("Ollama 本地可留空", "Optional for local Ollama"),
+                            text: $bindableStore.settings.aiConfig.apiKey
+                        )
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12, design: .monospaced))
+                        .onChange(of: store.settings.aiConfig.apiKey) { _, _ in store.saveSettings() }
+                    }
+                }
+
+                cardDivider
+
+                // Test Connection Row
+                HStack(spacing: 10) {
+                    Button {
+                        Task { await testAIConnection() }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if isTestingAI {
+                                ProgressView()
+                                    .controlSize(.mini)
+                                    .colorInvert()
+                                    .brightness(1)
+                            } else {
+                                Image(systemName: "bolt.fill")
+                                    .font(.system(size: 10.5, weight: .bold))
+                            }
+                            Text(isTestingAI ? lang.t("测试中...", "Testing...") : lang.t("测试连接", "Test Connection"))
+                                .font(.system(size: 12, weight: .semibold))
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6.5)
+                        .background(GitXTheme.accentGradient(for: 5), in: Capsule(style: .continuous))
+                        .shadow(color: aiTint.opacity(0.28), radius: 6, x: 0, y: 2)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isTestingAI)
+                    .opacity(isTestingAI ? 0.72 : 1)
+
+                    if let testResultText {
+                        StatusBadgePill(
+                            text: testResultText,
+                            icon: testSucceeded ? "checkmark.circle.fill" : "exclamationmark.triangle.fill",
+                            tint: testSucceeded ? Color(hex: 0x10B981) : Color(hex: 0xEF4444)
+                        )
+                        .lineLimit(2)
+                    }
+
+                    Spacer()
+                }
+            }
+            .glassCard(cornerRadius: 18, padding: 16)
+
+            // Card 2: System Prompt
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
+                    SettingsCardHeader(
+                        title: "System Prompt",
+                        icon: "text.alignleft",
+                        tint: aiTint
+                    )
+                    Spacer()
+                    Button {
+                        store.settings.aiConfig.systemPrompt = AIConfig.defaultSystemPrompt
+                        store.saveSettings()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.counterclockwise")
+                                .font(.system(size: 10, weight: .semibold))
+                            Text(lang.t("恢复默认", "Reset Default"))
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(GitXTheme.subtleFill(scheme: scheme), in: Capsule(style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                TextEditor(text: $bindableStore.settings.aiConfig.systemPrompt)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .scrollContentBackground(.hidden)
+                    .frame(height: 104)
+                    .padding(10)
+                    .background(GitXTheme.subtleFill(scheme: scheme), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(GitXTheme.cardBorder(scheme: scheme), lineWidth: 1)
+                    }
+                    .onChange(of: store.settings.aiConfig.systemPrompt) { _, _ in
+                        store.saveSettings()
+                    }
+            }
+            .glassCard(cornerRadius: 18, padding: 16)
+        }
+    }
+
+    // MARK: - Helpers
+
+    private var cardDivider: some View {
+        Rectangle()
+            .fill(GitXTheme.cardBorder(scheme: scheme))
+            .frame(height: 1)
+    }
+
+    private func themeIcon(for mode: AppThemeMode) -> String {
+        switch mode {
+        case .light: return "sun.max.fill"
+        case .dark: return "moon.fill"
+        case .system: return "circle.lefthalf.filled"
+        }
+    }
+
+    private func presetShortLabel(_ preset: AIProviderPreset) -> String {
+        switch preset {
+        case .ollama: return "Ollama"
+        case .openai: return "OpenAI"
+        case .deepseek: return "DeepSeek"
+        case .custom: return lang.t("自定义", "Custom")
+        }
+    }
+
     private func testAIConnection() async {
         isTestingAI = true
         testResultText = nil
+        testSucceeded = false
         defer { isTestingAI = false }
         do {
             let reply = try await AICommitService.testConnection(config: store.settings.aiConfig)
-            testResultText = "连接成功：\(reply.prefix(40))"
+            testSucceeded = true
+            testResultText = lang.t("连接成功：\(reply.prefix(40))", "Connected: \(reply.prefix(40))")
         } catch {
-            testResultText = "失败：\(error.localizedDescription)"
+            testSucceeded = false
+            testResultText = lang.t("失败：\(error.localizedDescription)", "Failed: \(error.localizedDescription)")
+        }
+    }
+}
+
+// MARK: - Reusable Theme Components
+
+private struct SettingsCardHeader: View {
+    let title: String
+    let icon: String
+    let tint: Color
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        HStack(spacing: 9) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(tint.opacity(scheme == .dark ? 0.22 : 0.13))
+                    .frame(width: 24, height: 24)
+                Image(systemName: icon)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(tint)
+            }
+            Text(title)
+                .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                .foregroundStyle(.primary)
+        }
+    }
+}
+
+private struct SettingsInputRow<Field: View>: View {
+    let label: String
+    @ViewBuilder let field: Field
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(label)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 82, alignment: .leading)
+
+            field
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(GitXTheme.subtleFill(scheme: scheme), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(GitXTheme.cardBorder(scheme: scheme), lineWidth: 1)
+                }
+        }
+    }
+}
+
+// MARK: - Transparent Titlebar & Live Appearance Sync
+
+private final class SettingsWindowAccessorNSView: NSView {
+    var onWindowReady: ((NSWindow) -> Void)?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let window {
+            onWindowReady?(window)
+        }
+    }
+}
+
+private struct SettingsWindowConfigurator: NSViewRepresentable {
+    let themeMode: AppThemeMode
+
+    func makeNSView(context: Context) -> SettingsWindowAccessorNSView {
+        let view = SettingsWindowAccessorNSView()
+        view.onWindowReady = { window in
+            configure(window)
+        }
+        DispatchQueue.main.async {
+            if let window = view.window {
+                configure(window)
+            }
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: SettingsWindowAccessorNSView, context: Context) {
+        nsView.onWindowReady = { window in
+            configure(window)
+        }
+        DispatchQueue.main.async {
+            if let window = nsView.window {
+                configure(window)
+            }
+        }
+    }
+
+    private func configure(_ window: NSWindow) {
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.titlebarSeparatorStyle = .none
+        window.isMovableByWindowBackground = true
+
+        switch themeMode {
+        case .system:
+            window.appearance = nil
+        case .light:
+            window.appearance = NSAppearance(named: .aqua)
+        case .dark:
+            window.appearance = NSAppearance(named: .darkAqua)
         }
     }
 }

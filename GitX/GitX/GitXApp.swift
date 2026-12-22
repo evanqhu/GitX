@@ -6,18 +6,29 @@ struct GitXApp: App {
     @Environment(\.openWindow) private var openWindow
 
     var body: some Scene {
+        let lang = store.settings.language
+
         WindowGroup {
             MainView(session: store.primarySession)
                 .environment(store)
                 .environment(store.primarySession)
+                .environment(\.appLanguage, store.settings.language)
+                .environment(\.locale, store.settings.language.locale)
                 .preferredColorScheme(store.settings.themeMode.colorScheme)
                 .frame(minWidth: 1020, minHeight: 680)
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1320, height: 840)
         .commands {
+            CommandGroup(replacing: .appSettings) {
+                Button(lang.t("设置...", "Settings...")) {
+                    openWindow(id: "settings-window")
+                }
+                .keyboardShortcut(",", modifiers: .command)
+            }
+
             CommandGroup(replacing: .newItem) {
-                Button("新建窗口") {
+                Button(lang.t("新建窗口", "New Window")) {
                     let newId = store.openNewWindow(with: nil)
                     openWindow(id: "workspace-window", value: newId)
                 }
@@ -25,56 +36,56 @@ struct GitXApp: App {
 
                 Divider()
 
-                Button("添加本地仓库...") {
+                Button(lang.t("添加本地仓库...", "Add Local Repository...")) {
                     store.addLocalRepositoryPanel()
                 }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
 
-                Button("从 URL 克隆...") {
+                Button(lang.t("从 URL 克隆...", "Clone from URL...")) {
                     store.showCloneSheet = true
                 }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
 
-                Button("扫描文件夹...") {
+                Button(lang.t("扫描文件夹...", "Scan Folder...")) {
                     store.showScanSheet = true
                 }
             }
 
-            CommandMenu("导航") {
-                Button("快速切换仓库...") {
+            CommandMenu(lang.t("导航", "Navigate")) {
+                Button(lang.t("快速切换仓库...", "Quick Switch Repository...")) {
                     withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
                         store.activeSession.showQuickSwitcher.toggle()
                     }
                 }
                 .keyboardShortcut("k", modifiers: .command)
 
-                Button("全局总览") {
+                Button(lang.t("全局总览", "Overview")) {
                     store.activeSession.selectedDestination = .dashboard
                 }
                 .keyboardShortcut("1", modifiers: .command)
 
-                Button("数据统计") {
+                Button(lang.t("数据统计", "Statistics")) {
                     store.activeSession.selectedDestination = .globalStats
                 }
                 .keyboardShortcut("2", modifiers: .command)
 
                 Divider()
 
-                Button("切换侧边栏") {
+                Button(lang.t("切换侧边栏", "Toggle Sidebar")) {
                     withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
                         store.activeSession.isSidebarVisible.toggle()
                     }
                 }
                 .keyboardShortcut("\\", modifiers: .command)
 
-                Button("切换深色 / 浅色模式") {
+                Button(lang.t("切换深色 / 浅色模式", "Toggle Dark / Light Mode")) {
                     withAnimation(.easeInOut(duration: 0.2)) {
                         store.toggleDarkMode()
                     }
                 }
                 .keyboardShortcut("d", modifiers: [.command, .shift])
 
-                Button("显示/隐藏分支栏") {
+                Button(lang.t("显示/隐藏分支栏", "Show/Hide Branch Drawer")) {
                     withAnimation(.spring(response: 0.25, dampingFraction: 0.86)) {
                         store.showRepoRefDrawer.toggle()
                     }
@@ -83,22 +94,22 @@ struct GitXApp: App {
 
                 Divider()
 
-                Button("切换上一个仓库") {
+                Button(lang.t("切换上一个仓库", "Switch to Previous Repository")) {
                     store.switchToPreviousRepository()
                 }
                 .keyboardShortcut(.tab, modifiers: .control)
 
-                Button("上一个活跃标签") {
+                Button(lang.t("上一个活跃标签", "Previous Open Tab")) {
                     store.selectAdjacentOpenTab(delta: -1)
                 }
                 .keyboardShortcut("[", modifiers: [.command, .shift])
 
-                Button("下一个活跃标签") {
+                Button(lang.t("下一个活跃标签", "Next Open Tab")) {
                     store.selectAdjacentOpenTab(delta: 1)
                 }
                 .keyboardShortcut("]", modifiers: [.command, .shift])
 
-                Button("关闭当前仓库标签") {
+                Button(lang.t("关闭当前仓库标签", "Close Current Repository Tab")) {
                     if case let .repository(id) = store.activeSession.selectedDestination {
                         store.closeTab(id, in: store.activeSession)
                     }
@@ -107,23 +118,23 @@ struct GitXApp: App {
 
                 Divider()
 
-                Button("文件状态") { store.selectActiveWorkspaceTab(.changes) }
+                Button(lang.t("文件状态", "Changes")) { store.selectActiveWorkspaceTab(.changes) }
                     .keyboardShortcut("1", modifiers: .option)
-                Button("提交历史") { store.selectActiveWorkspaceTab(.history) }
+                Button(lang.t("提交历史", "History")) { store.selectActiveWorkspaceTab(.history) }
                     .keyboardShortcut("2", modifiers: .option)
-                Button("分支贮藏") { store.selectActiveWorkspaceTab(.branches) }
+                Button(lang.t("分支贮藏", "Branches & Stashes")) { store.selectActiveWorkspaceTab(.branches) }
                     .keyboardShortcut("3", modifiers: .option)
-                Button("仓库统计") { store.selectActiveWorkspaceTab(.stats) }
+                Button(lang.t("仓库统计", "Repository Stats")) { store.selectActiveWorkspaceTab(.stats) }
                     .keyboardShortcut("4", modifiers: .option)
 
                 Divider()
 
-                Button("刷新所有仓库状态") {
+                Button(lang.t("刷新所有仓库状态", "Refresh All Repositories")) {
                     Task { await store.refreshAllStatuses() }
                 }
                 .keyboardShortcut("r", modifiers: .command)
 
-                Button("一键全部 Fetch") {
+                Button(lang.t("一键全部 Fetch", "Fetch All Repositories")) {
                     Task { await store.fetchAllRepositories() }
                 }
                 .keyboardShortcut("f", modifiers: [.command, .shift])
@@ -133,17 +144,23 @@ struct GitXApp: App {
         WindowGroup(id: "workspace-window", for: UUID.self) { $sessionId in
             SecondaryWindowRoot(sessionId: sessionId)
                 .environment(store)
+                .environment(\.appLanguage, store.settings.language)
+                .environment(\.locale, store.settings.language.locale)
                 .preferredColorScheme(store.settings.themeMode.colorScheme)
                 .frame(minWidth: 900, minHeight: 620)
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1180, height: 780)
 
-        Settings {
+        Window(lang.t("设置", "Settings"), id: "settings-window") {
             SettingsView()
                 .environment(store)
+                .environment(\.appLanguage, store.settings.language)
+                .environment(\.locale, store.settings.language.locale)
                 .preferredColorScheme(store.settings.themeMode.colorScheme)
         }
+        .windowStyle(.hiddenTitleBar)
+        .windowResizability(.contentSize)
     }
 }
 
