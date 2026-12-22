@@ -50,25 +50,52 @@ enum BranchesSubTab: String, CaseIterable, Identifiable, Sendable {
 struct FlatFileTreeRow: Identifiable, Hashable, Sendable {
     let id: String
     let name: String
+    let fullPath: String
+    let collapseKey: String
     let depth: Int
     let isDirectory: Bool
+    let isCollapsed: Bool
+    let descendantFilePaths: [String]
     let change: GitFileChange?
 
-    static func flatten(changes: [GitFileChange], staged: Bool) -> [FlatFileTreeRow] {
+    static func flatten(
+        changes: [GitFileChange],
+        staged: Bool,
+        collapsedDirectories: Set<String> = [],
+        scopeKey: String = ""
+    ) -> [FlatFileTreeRow] {
         let tree = FileTreeNode.buildTree(from: changes, staged: staged)
         var result: [FlatFileTreeRow] = []
         result.reserveCapacity(changes.count + 8)
 
+        func collectDescendants(_ node: FileTreeNode) -> [String] {
+            if !node.isDirectory {
+                return node.change.map { [$0.path] } ?? []
+            }
+            var paths: [String] = []
+            for child in node.children {
+                paths.append(contentsOf: collectDescendants(child))
+            }
+            return paths
+        }
+
         func walk(_ nodes: [FileTreeNode], depth: Int) {
             for node in nodes {
+                let collapseKey = scopeKey.isEmpty ? node.fullPath : "\(scopeKey)::\(node.fullPath)"
+                let isCollapsed = node.isDirectory && collapsedDirectories.contains(collapseKey)
+                let descendants = node.isDirectory ? collectDescendants(node) : (node.change.map { [$0.path] } ?? [])
                 result.append(FlatFileTreeRow(
                     id: node.id,
                     name: node.name,
+                    fullPath: node.fullPath,
+                    collapseKey: collapseKey,
                     depth: depth,
                     isDirectory: node.isDirectory,
+                    isCollapsed: isCollapsed,
+                    descendantFilePaths: descendants,
                     change: node.change
                 ))
-                if !node.children.isEmpty {
+                if node.isDirectory && !isCollapsed && !node.children.isEmpty {
                     walk(node.children, depth: depth + 1)
                 }
             }
@@ -97,14 +124,31 @@ final class RepositoryWorkspaceModel {
     var fileFilterText: String = "" {
         didSet { rebuildFilteredFileLists() }
     }
-    var useTreeView: Bool = false {
+    var useTreeView: Bool {
+        appStore?.settings.useChangesTreeView ?? false
+    }
+    var collapsedTreeDirectories: Set<String> = [] {
         didSet { rebuildTreeLists() }
     }
     private(set) var stagedFiles: [GitFileChange] = []
     private(set) var unstagedFiles: [GitFileChange] = []
     private(set) var stagedTreeRows: [FlatFileTreeRow] = []
     private(set) var unstagedTreeRows: [FlatFileTreeRow] = []
+    private(set) var allStagedTreeRows: [FlatFileTreeRow] = []
+    private(set) var allUnstagedTreeRows: [FlatFileTreeRow] = []
     private(set) var hasStagedChanges: Bool = false
+
+    // Changelists (file-level IDEA-style grouping)
+    var changeListState: RepoChangeListState = .initialDefault()
+    private(set) var changeListSections: [ChangeListSection] = []
+    private(set) var allUnversionedFiles: [GitFileChange] = []
+    private(set) var unversionedFiles: [GitFileChange] = []
+    private(set) var unversionedTreeRows: [FlatFileTreeRow] = []
+    private(set) var allUnversionedTreeRows: [FlatFileTreeRow] = []
+    var isUnversionedCollapsed: Bool = false
+    var selectedCommitPaths: Set<String> = []
+    private var manuallyUncheckedPaths: Set<String> = []
+    private var knownActiveChangePaths: Set<String> = []
 
     var selectedFile: GitFileChange?
     var selectedFileIsStaged: Bool = false
@@ -158,6 +202,9 @@ final class RepositoryWorkspaceModel {
     var showCreateTagSheet: Bool = false
     var tagTargetHash: String?
     var showRepoSettingsSheet: Bool = false
+    var showCreateChangeListSheet: Bool = false
+    var editingChangeList: ChangeList? = nil
+    var moveAfterCreatePaths: [String] = []
 
     private var watcher: DirectoryWatcher?
     private weak var appStore: AppStore?
@@ -172,6 +219,7 @@ final class RepositoryWorkspaceModel {
     init(repository: SavedRepository, appStore: AppStore) {
         self.repository = repository
         self.appStore = appStore
+        self.changeListState = appStore.loadChangeListState(for: repository.id)
         if let existing = appStore.statusSummaries[repository.id] {
             self.statusSummary = existing
         }
@@ -260,6 +308,102 @@ final class RepositoryWorkspaceModel {
 
     // MARK: - Cached Derived Lists
 
+    var changesViewMode: ChangesViewMode {
+        appStore?.settings.changesViewMode ?? .changelists
+    }
+
+    var modifiedChangesCount: Int {
+        changes.filter { change in
+            !change.isUntracked
+                && change.indexKind != .added
+                && change.workTreeKind != .deleted
+                && change.indexKind != .deleted
+        }.count
+    }
+
+    var addedChangesCount: Int {
+        changes.filter { $0.isUntracked || $0.indexKind == .added }.count
+    }
+
+    var deletedChangesCount: Int {
+        changes.filter { $0.workTreeKind == .deleted || $0.indexKind == .deleted }.count
+    }
+
+    func setChangesViewMode(_ mode: ChangesViewMode) {
+        guard changesViewMode != mode else { return }
+        appStore?.setChangesViewMode(mode)
+        if let selected = selectedFile {
+            let isStagedSelection = mode == .staging ? selectedFileIsStaged : false
+            selectedFileIsStaged = isStagedSelection
+            diffLoadTask?.cancel()
+            diffLoadTask = Task { [weak self] in
+                await self?.loadDiff(for: selected, staged: isStagedSelection)
+            }
+        } else {
+            autoSelectFirstFile()
+        }
+    }
+
+    var selectedFilesForChangeListCommit: [GitFileChange] {
+        let protectedPaths = Set(
+            changeListState.lists
+                .filter(\.isExcludedFromCommit)
+                .flatMap(\.filePaths)
+        )
+        return changes.filter {
+            selectedCommitPaths.contains($0.path) && !protectedPaths.contains($0.path)
+        }
+    }
+
+    func setUseTreeView(_ enabled: Bool) {
+        guard useTreeView != enabled else { return }
+        appStore?.setUseChangesTreeView(enabled)
+    }
+
+    func refreshTreeListsForSettingChange() {
+        rebuildTreeLists()
+    }
+
+    func toggleTreeDirectoryCollapsed(_ collapseKey: String) {
+        if collapsedTreeDirectories.contains(collapseKey) {
+            collapsedTreeDirectories.remove(collapseKey)
+        } else {
+            collapsedTreeDirectories.insert(collapseKey)
+        }
+    }
+
+    func checkState(forFilePaths paths: [String], isProtected: Bool = false) -> ChangeListCheckState {
+        guard !isProtected, !paths.isEmpty else { return .none }
+        var checkedCount = 0
+        for path in paths {
+            if selectedCommitPaths.contains(path) {
+                checkedCount += 1
+            }
+        }
+        if checkedCount == 0 { return .none }
+        if checkedCount == paths.count { return .all }
+        return .partial
+    }
+
+    func toggleFilesCommitSelection(_ paths: [String], isProtected: Bool = false) {
+        guard !isProtected, !paths.isEmpty else { return }
+        let state = checkState(forFilePaths: paths, isProtected: isProtected)
+        if state == .all {
+            selectedCommitPaths.subtract(paths)
+            manuallyUncheckedPaths.formUnion(paths)
+        } else {
+            selectedCommitPaths.formUnion(paths)
+            manuallyUncheckedPaths.subtract(paths)
+        }
+    }
+
+    func checkState(for section: ChangeListSection) -> ChangeListCheckState {
+        checkState(
+            forFilePaths: section.allActiveFiles.map(\.path),
+            isProtected: section.list.isExcludedFromCommit
+        )
+    }
+
     private func rebuildFilteredFileLists() {
         let query = fileFilterText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let stagedRaw = changes.filter { $0.isStaged && !$0.isConflicted }
@@ -274,18 +418,179 @@ final class RepositoryWorkspaceModel {
             unstagedFiles = unstagedRaw.filter { $0.path.lowercased().contains(query) }
         }
         if useTreeView {
-            rebuildTreeLists()
+            rebuildTreeLists(includeSections: false, stagedRaw: stagedRaw, unstagedRaw: unstagedRaw)
         }
+        reconcileAndRebuildChangeLists(query: query)
     }
 
-    private func rebuildTreeLists() {
+    private func rebuildTreeLists(
+        includeSections: Bool = true,
+        stagedRaw: [GitFileChange]? = nil,
+        unstagedRaw: [GitFileChange]? = nil
+    ) {
         guard useTreeView else {
             stagedTreeRows = []
             unstagedTreeRows = []
+            allStagedTreeRows = []
+            allUnstagedTreeRows = []
+            if includeSections {
+                rebuildChangeListSectionsOnly()
+            }
             return
         }
-        stagedTreeRows = FlatFileTreeRow.flatten(changes: stagedFiles, staged: true)
-        unstagedTreeRows = FlatFileTreeRow.flatten(changes: unstagedFiles, staged: false)
+        let query = fileFilterText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let rawStaged = stagedRaw ?? changes.filter { $0.isStaged && !$0.isConflicted }
+        let rawUnstaged = unstagedRaw ?? changes.filter { $0.isUnstaged || $0.isUntracked || $0.isConflicted }
+
+        stagedTreeRows = FlatFileTreeRow.flatten(
+            changes: stagedFiles,
+            staged: true,
+            collapsedDirectories: collapsedTreeDirectories,
+            scopeKey: "staged"
+        )
+        unstagedTreeRows = FlatFileTreeRow.flatten(
+            changes: unstagedFiles,
+            staged: false,
+            collapsedDirectories: collapsedTreeDirectories,
+            scopeKey: "unstaged"
+        )
+        if query.isEmpty {
+            allStagedTreeRows = stagedTreeRows
+            allUnstagedTreeRows = unstagedTreeRows
+        } else {
+            allStagedTreeRows = FlatFileTreeRow.flatten(
+                changes: rawStaged,
+                staged: true,
+                collapsedDirectories: collapsedTreeDirectories,
+                scopeKey: "staged"
+            )
+            allUnstagedTreeRows = FlatFileTreeRow.flatten(
+                changes: rawUnstaged,
+                staged: false,
+                collapsedDirectories: collapsedTreeDirectories,
+                scopeKey: "unstaged"
+            )
+        }
+        if includeSections {
+            rebuildChangeListSectionsOnly(query: query)
+        }
+    }
+
+    private func reconcileAndRebuildChangeLists(query: String) {
+        let reconciled = ChangeListReconciler.reconcile(state: changeListState, currentChanges: changes)
+        if reconciled != changeListState {
+            changeListState = reconciled
+            persistChangeListState()
+        }
+
+        let currentPathSet = Set(changes.map(\.path))
+        manuallyUncheckedPaths.formIntersection(currentPathSet)
+
+        let protectedPaths = Set(
+            changeListState.lists
+                .filter(\.isExcludedFromCommit)
+                .flatMap(\.filePaths)
+        )
+        selectedCommitPaths.formIntersection(currentPathSet)
+        selectedCommitPaths.subtract(protectedPaths)
+
+        if let activeList = changeListState.lists.first(where: \.isActive), !activeList.isExcludedFromCommit {
+            for path in activeList.filePaths where currentPathSet.contains(path) {
+                if !knownActiveChangePaths.contains(path) && !manuallyUncheckedPaths.contains(path) {
+                    selectedCommitPaths.insert(path)
+                }
+            }
+        }
+        knownActiveChangePaths = currentPathSet
+
+        rebuildChangeListSectionsOnly(query: query)
+    }
+
+    private func rebuildChangeListSectionsOnly(query precomputedQuery: String? = nil) {
+        let query = precomputedQuery ?? fileFilterText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let changeByPath = Dictionary(changes.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
+
+        changeListSections = changeListState.lists.map { list in
+            var allActive: [GitFileChange] = []
+            var cleanRemembered = 0
+            for path in list.filePaths {
+                if let change = changeByPath[path] {
+                    allActive.append(change)
+                } else if list.isExcludedFromCommit {
+                    cleanRemembered += 1
+                }
+            }
+            let filtered: [GitFileChange]
+            if query.isEmpty {
+                filtered = allActive
+            } else {
+                filtered = allActive.filter { $0.path.lowercased().contains(query) }
+            }
+            let treeRows: [FlatFileTreeRow]
+            let allTreeRows: [FlatFileTreeRow]
+            if useTreeView {
+                let scopeKey = "cl:\(list.id.uuidString)"
+                treeRows = FlatFileTreeRow.flatten(
+                    changes: filtered,
+                    staged: false,
+                    collapsedDirectories: collapsedTreeDirectories,
+                    scopeKey: scopeKey
+                )
+                if query.isEmpty {
+                    allTreeRows = treeRows
+                } else {
+                    allTreeRows = FlatFileTreeRow.flatten(
+                        changes: allActive,
+                        staged: false,
+                        collapsedDirectories: collapsedTreeDirectories,
+                        scopeKey: scopeKey
+                    )
+                }
+            } else {
+                treeRows = []
+                allTreeRows = []
+            }
+            return ChangeListSection(
+                list: list,
+                files: filtered,
+                allActiveFiles: allActive,
+                treeRows: treeRows,
+                allTreeRows: allTreeRows,
+                rememberedCleanCount: cleanRemembered
+            )
+        }
+
+        allUnversionedFiles = ChangeListReconciler.unversionedChanges(state: changeListState, currentChanges: changes)
+        if query.isEmpty {
+            unversionedFiles = allUnversionedFiles
+        } else {
+            unversionedFiles = allUnversionedFiles.filter { $0.path.lowercased().contains(query) }
+        }
+        if useTreeView {
+            unversionedTreeRows = FlatFileTreeRow.flatten(
+                changes: unversionedFiles,
+                staged: false,
+                collapsedDirectories: collapsedTreeDirectories,
+                scopeKey: "unversioned"
+            )
+            if query.isEmpty {
+                allUnversionedTreeRows = unversionedTreeRows
+            } else {
+                allUnversionedTreeRows = FlatFileTreeRow.flatten(
+                    changes: allUnversionedFiles,
+                    staged: false,
+                    collapsedDirectories: collapsedTreeDirectories,
+                    scopeKey: "unversioned"
+                )
+            }
+        } else {
+            unversionedTreeRows = []
+            allUnversionedTreeRows = []
+        }
+    }
+
+    private func persistChangeListState() {
+        appStore?.saveChangeListState(changeListState, for: repository.id)
     }
 
     func relativeDate(for commit: GitCommit) -> String {
@@ -316,6 +621,9 @@ final class RepositoryWorkspaceModel {
     var canCommit: Bool {
         let hasMessage = !commitSummary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         if isAmend { return hasMessage && !isBusy }
+        if changesViewMode == .changelists {
+            return hasMessage && !selectedFilesForChangeListCommit.isEmpty && !isBusy
+        }
         return hasMessage && hasStagedChanges && !isBusy
     }
 
@@ -400,8 +708,13 @@ final class RepositoryWorkspaceModel {
         changes = snapshot.changes
 
         if let sel = selectedFile {
-            let stillExists = snapshot.changes.first {
-                $0.path == sel.path && (selectedFileIsStaged ? $0.isStaged : ($0.isUnstaged || $0.isUntracked || $0.isConflicted))
+            let stillExists: GitFileChange?
+            if changesViewMode == .changelists {
+                stillExists = snapshot.changes.first { $0.path == sel.path }
+            } else {
+                stillExists = snapshot.changes.first {
+                    $0.path == sel.path && (selectedFileIsStaged ? $0.isStaged : ($0.isUnstaged || $0.isUntracked || $0.isConflicted))
+                }
             }
             if let updated = stillExists {
                 selectedFile = updated
@@ -418,6 +731,17 @@ final class RepositoryWorkspaceModel {
     }
 
     private func autoSelectFirstFile() {
+        if changesViewMode == .changelists {
+            if let first = changeListSections.first(where: { !$0.files.isEmpty })?.files.first
+                ?? unversionedFiles.first
+                ?? changes.first {
+                selectFile(first, staged: false)
+            } else {
+                selectedFile = nil
+                activeDiffFiles = []
+            }
+            return
+        }
         if let firstUnstaged = unstagedFiles.first {
             selectFile(firstUnstaged, staged: false)
         } else if let firstStaged = stagedFiles.first {
@@ -441,7 +765,12 @@ final class RepositoryWorkspaceModel {
         isLoadingDiff = true
         defer { isLoadingDiff = false }
         do {
-            let files = try await GitService.diff(at: repository.path, file: file, staged: staged)
+            let files: [DiffFile]
+            if changesViewMode == .changelists {
+                files = try await GitService.diffAgainstHead(at: repository.path, file: file)
+            } else {
+                files = try await GitService.diff(at: repository.path, file: file, staged: staged)
+            }
             guard !Task.isCancelled else { return }
             activeDiffFiles = files
         } catch {
@@ -591,7 +920,21 @@ final class RepositoryWorkspaceModel {
         }
 
         do {
-            try await GitService.commit(at: repository.path, message: fullMessage, amend: amend)
+            let usingChangeLists = changesViewMode == .changelists
+            let committedFiles = usingChangeLists ? selectedFilesForChangeListCommit : []
+            if usingChangeLists {
+                try await GitService.commitSelectedFiles(
+                    at: repository.path,
+                    files: committedFiles,
+                    message: fullMessage,
+                    amend: amend
+                )
+                let committedPaths = Set(committedFiles.map(\.path))
+                selectedCommitPaths.subtract(committedPaths)
+                manuallyUncheckedPaths.subtract(committedPaths)
+            } else {
+                try await GitService.commit(at: repository.path, message: fullMessage, amend: amend)
+            }
             commitSummary = ""
             commitBody = ""
             isAmend = false
@@ -622,10 +965,25 @@ final class RepositoryWorkspaceModel {
 
     func generateCommitMessageWithAI() async {
         guard let config = appStore?.settings.aiConfig else { return }
+        if changesViewMode == .changelists && selectedFilesForChangeListCommit.isEmpty {
+            appStore?.showToast(
+                L10n.t("请先勾选至少一个待提交的文件", "Select at least one file to commit first"),
+                isError: true
+            )
+            return
+        }
         isGeneratingAI = true
         defer { isGeneratingAI = false }
         do {
-            let diff = try await GitService.stagedDiffRaw(at: repository.path)
+            let diff: String
+            if changesViewMode == .changelists {
+                diff = try await GitService.diffRawForFiles(
+                    at: repository.path,
+                    files: selectedFilesForChangeListCommit
+                )
+            } else {
+                diff = try await GitService.stagedDiffRaw(at: repository.path)
+            }
             let generated = try await AICommitService.generateCommitMessage(diff: diff, config: config)
             let lines = generated.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
             commitSummary = lines.first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? generated
@@ -635,6 +993,293 @@ final class RepositoryWorkspaceModel {
             appStore?.showToast(L10n.t("AI 已生成提交信息", "AI generated commit message"))
         } catch {
             appStore?.showToast(error.localizedDescription, isError: true)
+        }
+    }
+
+    // MARK: - Changelist Actions
+
+    func createChangeList(
+        name: String,
+        comment: String,
+        accentIndex: Int,
+        setActive: Bool,
+        excludeFromCommit: Bool,
+        initialPaths: [String] = []
+    ) {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else { return }
+
+        let newList = ChangeList(
+            name: trimmedName,
+            comment: comment.trimmingCharacters(in: .whitespacesAndNewlines),
+            accentIndex: accentIndex,
+            isDefault: false,
+            isActive: false,
+            isExcludedFromCommit: excludeFromCommit,
+            filePaths: []
+        )
+
+        var updated = changeListState
+        updated.lists.append(newList)
+        if !initialPaths.isEmpty {
+            updated = ChangeListReconciler.moveFiles(initialPaths, to: newList.id, in: updated)
+        }
+        if setActive {
+            updated = ChangeListReconciler.setActive(listId: newList.id, in: updated)
+        }
+        changeListState = ChangeListReconciler.normalize(updated)
+        if excludeFromCommit {
+            selectedCommitPaths.subtract(initialPaths)
+        } else if setActive {
+            selectedCommitPaths.formUnion(initialPaths)
+            manuallyUncheckedPaths.subtract(initialPaths)
+        }
+        persistChangeListState()
+        rebuildChangeListSectionsOnly()
+        appStore?.showToast(L10n.t("已创建变更列表「\(trimmedName)」", "Created changelist \"\(trimmedName)\""))
+    }
+
+    func updateChangeList(
+        id: UUID,
+        name: String,
+        comment: String,
+        accentIndex: Int,
+        setActive: Bool,
+        excludeFromCommit: Bool
+    ) {
+        guard let idx = changeListState.lists.firstIndex(where: { $0.id == id }) else { return }
+        var updated = changeListState
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if updated.lists[idx].isDefault {
+            updated.lists[idx].name = trimmedName
+        } else if !trimmedName.isEmpty {
+            updated.lists[idx].name = trimmedName
+        }
+        updated.lists[idx].comment = comment.trimmingCharacters(in: .whitespacesAndNewlines)
+        updated.lists[idx].accentIndex = accentIndex
+        updated.lists[idx].isExcludedFromCommit = excludeFromCommit
+
+        let memberPaths = updated.lists[idx].filePaths
+        if setActive {
+            updated = ChangeListReconciler.setActive(listId: id, in: updated)
+        }
+        let reconciled = ChangeListReconciler.reconcile(state: updated, currentChanges: changes)
+        changeListState = reconciled
+        if excludeFromCommit {
+            selectedCommitPaths.subtract(memberPaths)
+        }
+        persistChangeListState()
+        rebuildChangeListSectionsOnly()
+    }
+
+    func deleteChangeList(id: UUID) {
+        guard let target = changeListState.lists.first(where: { $0.id == id }), !target.isDefault else { return }
+        let displayName = target.displayName(in: L10n.current)
+        let updated = ChangeListReconciler.deleteList(listId: id, in: changeListState)
+        changeListState = ChangeListReconciler.reconcile(state: updated, currentChanges: changes)
+        persistChangeListState()
+        rebuildChangeListSectionsOnly()
+        appStore?.showToast(L10n.t("已删除变更列表「\(displayName)」", "Deleted changelist \"\(displayName)\""))
+    }
+
+    func setActiveChangeList(id: UUID) {
+        changeListState = ChangeListReconciler.setActive(listId: id, in: changeListState)
+        persistChangeListState()
+        rebuildChangeListSectionsOnly()
+    }
+
+    func toggleChangeListCollapsed(id: UUID) {
+        guard let idx = changeListState.lists.firstIndex(where: { $0.id == id }) else { return }
+        changeListState.lists[idx].isCollapsed.toggle()
+        persistChangeListState()
+        rebuildChangeListSectionsOnly()
+    }
+
+    func toggleChangeListProtection(id: UUID) {
+        guard let idx = changeListState.lists.firstIndex(where: { $0.id == id }) else { return }
+        let newValue = !changeListState.lists[idx].isExcludedFromCommit
+        changeListState.lists[idx].isExcludedFromCommit = newValue
+        let memberPaths = changeListState.lists[idx].filePaths
+        if newValue {
+            selectedCommitPaths.subtract(memberPaths)
+        }
+        changeListState = ChangeListReconciler.reconcile(state: changeListState, currentChanges: changes)
+        persistChangeListState()
+        rebuildChangeListSectionsOnly()
+        let name = changeListState.lists.first(where: { $0.id == id })?.displayName(in: L10n.current) ?? ""
+        appStore?.showToast(
+            newValue
+                ? L10n.t("已开启「\(name)」不提交保护", "Protected \"\(name)\" from commits")
+                : L10n.t("已关闭「\(name)」不提交保护", "Removed commit protection from \"\(name)\"")
+        )
+    }
+
+    func pruneRememberedPaths(for id: UUID) {
+        let currentPathSet = Set(changes.map(\.path))
+        changeListState = ChangeListReconciler.pruneCleanRememberedPaths(
+            listId: id,
+            currentPathSet: currentPathSet,
+            in: changeListState
+        )
+        persistChangeListState()
+        rebuildChangeListSectionsOnly()
+        appStore?.showToast(L10n.t("已清理已还原的历史保护路径", "Cleared clean remembered paths"))
+    }
+
+    func moveFiles(_ paths: [String], to listId: UUID) {
+        guard !paths.isEmpty,
+              let targetList = changeListState.lists.first(where: { $0.id == listId }) else { return }
+        let updated = ChangeListReconciler.moveFiles(paths, to: listId, in: changeListState)
+        guard updated != changeListState else { return }
+        changeListState = updated
+        if targetList.isExcludedFromCommit {
+            selectedCommitPaths.subtract(paths)
+        } else if targetList.isActive {
+            selectedCommitPaths.formUnion(paths)
+            manuallyUncheckedPaths.subtract(paths)
+        }
+        persistChangeListState()
+        rebuildChangeListSectionsOnly()
+    }
+
+    func toggleFileCommitSelection(_ path: String, in list: ChangeList) {
+        guard !list.isExcludedFromCommit else { return }
+        if selectedCommitPaths.contains(path) {
+            selectedCommitPaths.remove(path)
+            manuallyUncheckedPaths.insert(path)
+        } else {
+            selectedCommitPaths.insert(path)
+            manuallyUncheckedPaths.remove(path)
+        }
+    }
+
+    func toggleChangeListCommitSelection(_ section: ChangeListSection) {
+        guard !section.list.isExcludedFromCommit else { return }
+        let paths = section.allActiveFiles.map(\.path)
+        guard !paths.isEmpty else { return }
+        let state = checkState(for: section)
+        if state == .all {
+            selectedCommitPaths.subtract(paths)
+            manuallyUncheckedPaths.formUnion(paths)
+        } else {
+            selectedCommitPaths.formUnion(paths)
+            manuallyUncheckedPaths.subtract(paths)
+        }
+    }
+
+    func stashChangeList(_ section: ChangeListSection) async {
+        let paths = section.allActiveFiles.map(\.path)
+        guard !paths.isEmpty else { return }
+        let name = section.list.displayName(in: L10n.current)
+        await performAction(L10n.t("贮藏「\(name)」", "Stash \"\(name)\"")) {
+            try await GitService.stashFiles(
+                at: self.repository.path,
+                filePaths: paths,
+                message: name,
+                includeUntracked: true
+            )
+            self.selectedCommitPaths.subtract(paths)
+            self.manuallyUncheckedPaths.subtract(paths)
+            await self.loadBranchesAndMeta(force: true)
+        }
+    }
+
+    func discardChangeList(_ section: ChangeListSection) async {
+        let filesToDiscard = section.allActiveFiles
+        guard !filesToDiscard.isEmpty else { return }
+        let name = section.list.displayName(in: L10n.current)
+        await performAction(L10n.t("丢弃「\(name)」改动", "Discard \"\(name)\"")) {
+            for file in filesToDiscard {
+                try await GitService.discardFile(at: self.repository.path, file: file)
+            }
+            let discardedPaths = Set(filesToDiscard.map(\.path))
+            self.selectedCommitPaths.subtract(discardedPaths)
+            self.manuallyUncheckedPaths.subtract(discardedPaths)
+        }
+    }
+
+    // MARK: - Unversioned Files Group Actions
+
+    func unversionedCheckState() -> ChangeListCheckState {
+        guard !allUnversionedFiles.isEmpty else { return .none }
+        var checked = 0
+        for file in allUnversionedFiles {
+            if selectedCommitPaths.contains(file.path) {
+                checked += 1
+            }
+        }
+        if checked == 0 { return .none }
+        if checked == allUnversionedFiles.count { return .all }
+        return .partial
+    }
+
+    func toggleUnversionedSelection() {
+        let paths = allUnversionedFiles.map(\.path)
+        guard !paths.isEmpty else { return }
+        if unversionedCheckState() == .all {
+            selectedCommitPaths.subtract(paths)
+            manuallyUncheckedPaths.formUnion(paths)
+        } else {
+            selectedCommitPaths.formUnion(paths)
+            manuallyUncheckedPaths.subtract(paths)
+        }
+    }
+
+    func toggleUnversionedFileSelection(_ path: String) {
+        if selectedCommitPaths.contains(path) {
+            selectedCommitPaths.remove(path)
+            manuallyUncheckedPaths.insert(path)
+        } else {
+            selectedCommitPaths.insert(path)
+            manuallyUncheckedPaths.remove(path)
+        }
+    }
+
+    func moveFilesToUnversioned(_ paths: [String]) {
+        guard !paths.isEmpty else { return }
+        let updated = ChangeListReconciler.unassignFiles(paths, in: changeListState)
+        guard updated != changeListState else { return }
+        changeListState = updated
+        persistChangeListState()
+        rebuildChangeListSectionsOnly()
+    }
+
+    func stageUnversionedFiles() async {
+        let filesToStage = allUnversionedFiles
+        guard !filesToStage.isEmpty else { return }
+        await performAction(L10n.t("加入版本控制", "Add to version control")) {
+            for file in filesToStage {
+                try await GitService.stageFile(at: self.repository.path, filePath: file.path)
+            }
+        }
+    }
+
+    func stashUnversionedFiles() async {
+        let paths = allUnversionedFiles.map(\.path)
+        guard !paths.isEmpty else { return }
+        await performAction(L10n.t("贮藏未版本控制文件", "Stash unversioned files")) {
+            try await GitService.stashFiles(
+                at: self.repository.path,
+                filePaths: paths,
+                message: L10n.t("未版本控制的文件", "Unversioned Files"),
+                includeUntracked: true
+            )
+            self.selectedCommitPaths.subtract(paths)
+            self.manuallyUncheckedPaths.subtract(paths)
+            await self.loadBranchesAndMeta(force: true)
+        }
+    }
+
+    func discardUnversionedFiles() async {
+        let filesToDiscard = allUnversionedFiles
+        guard !filesToDiscard.isEmpty else { return }
+        await performAction(L10n.t("将未版本控制文件移到废纸篓", "Move unversioned files to Trash")) {
+            for file in filesToDiscard {
+                try await GitService.discardFile(at: self.repository.path, file: file)
+            }
+            let paths = Set(filesToDiscard.map(\.path))
+            self.selectedCommitPaths.subtract(paths)
+            self.manuallyUncheckedPaths.subtract(paths)
         }
     }
 

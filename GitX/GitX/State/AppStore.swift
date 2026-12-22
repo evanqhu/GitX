@@ -620,6 +620,29 @@ final class AppStore {
         }
     }
 
+    func setChangesViewMode(_ mode: ChangesViewMode) {
+        guard settings.changesViewMode != mode else { return }
+        settings.changesViewMode = mode
+        saveSettings()
+    }
+
+    func setUseChangesTreeView(_ enabled: Bool) {
+        guard settings.useChangesTreeView != enabled else { return }
+        settings.useChangesTreeView = enabled
+        saveSettings()
+        for model in workspaceCache.values {
+            model.refreshTreeListsForSettingChange()
+        }
+    }
+
+    func loadChangeListState(for repoId: UUID) -> RepoChangeListState {
+        persistence.loadChangeListState(for: repoId)
+    }
+
+    func saveChangeListState(_ state: RepoChangeListState, for repoId: UUID) {
+        persistence.saveChangeListState(state, for: repoId)
+    }
+
     func toggleDarkMode() {
         let isCurrentlyDark: Bool
         switch settings.themeMode {
@@ -1011,6 +1034,7 @@ final class AppStore {
         if let existing = repositories.first(where: { $0.id == repoId }) {
             persistence.deleteRepoIcon(fileName: existing.iconFileName)
         }
+        persistence.deleteChangeListState(for: repoId)
         repositories.removeAll { $0.id == repoId }
         statusSummaries.removeValue(forKey: repoId)
         workspaceCache.removeValue(forKey: repoId)?.stopWatching()
