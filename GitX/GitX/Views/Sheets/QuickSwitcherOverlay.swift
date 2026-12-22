@@ -21,13 +21,13 @@ struct QuickSwitcherOverlay: View {
                 .onTapGesture { close() }
 
             VStack(spacing: 0) {
-                HStack(spacing: 10) {
+                HStack(spacing: 11) {
                     Image(systemName: "magnifyingglass")
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(.secondary)
                     TextField(lang.t("快速跳转到仓库...", "Jump to repository..."), text: $query)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 15))
+                        .font(.system(size: 15.5))
                         .focused($searchFocused)
                         .onSubmit {
                             if let first = matches.first {
@@ -39,53 +39,57 @@ struct QuickSwitcherOverlay: View {
                         close()
                     } label: {
                         Text("ESC")
-                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                             .foregroundStyle(.secondary)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 3)
-                            .background(GitXTheme.subtleFill(scheme: scheme), in: RoundedRectangle(cornerRadius: 5))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3.5)
+                            .background(GitXTheme.subtleFill(scheme: scheme), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .strokeBorder(GitXTheme.cardBorder(scheme: scheme), lineWidth: 1)
+                            }
                     }
                     .buttonStyle(.plain)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 14)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 15)
 
-                Divider()
+                GlassHairlineDivider()
 
                 ScrollView {
                     LazyVStack(spacing: 4) {
-                        Button {
+                        QuickSwitcherHoverRow {
                             session.selectedDestination = .dashboard
                             close()
-                        } label: {
+                        } content: {
                             switcherActionRow(title: lang.t("全局总览", "Overview"), subtitle: lang.t("所有仓库状态与批量操作", "All repository statuses and batch actions"), icon: "square.grid.2x2.fill", tint: Color(hex: 0x4A8EF7))
                         }
-                        .buttonStyle(.plain)
 
-                        Button {
+                        QuickSwitcherHoverRow {
                             session.selectedDestination = .globalStats
                             close()
-                        } label: {
+                        } content: {
                             switcherActionRow(title: lang.t("数据统计", "Statistics"), subtitle: lang.t("跨仓库年度热力图与趋势", "Cross-repo yearly heatmap and trends"), icon: "chart.bar.xaxis", tint: Color(hex: 0x39B87A))
                         }
-                        .buttonStyle(.plain)
 
                         if !matches.isEmpty {
-                            Divider().padding(.vertical, 4)
+                            GlassHairlineDivider()
+                                .padding(.vertical, 5)
+                                .padding(.horizontal, 8)
                             ForEach(matches) { repo in
                                 let summary = store.statusSummaries[repo.id]
-                                Button {
+                                QuickSwitcherHoverRow {
                                     session.selectedDestination = .repository(repo.id)
                                     close()
-                                } label: {
-                                    HStack(spacing: 10) {
-                                        RepoAvatarBadge(name: repo.name, accentIndex: repo.accentIndex, size: 26, cornerRadius: 7, imagePath: store.iconPath(for: repo))
-                                        VStack(alignment: .leading, spacing: 1) {
+                                } content: {
+                                    HStack(spacing: 11) {
+                                        RepoAvatarBadge(name: repo.name, accentIndex: repo.accentIndex, size: 28, cornerRadius: 7.5, imagePath: store.iconPath(for: repo))
+                                        VStack(alignment: .leading, spacing: 1.5) {
                                             Text(repo.name)
-                                                .font(.system(size: 13, weight: .semibold))
+                                                .font(.system(size: 13.5, weight: .semibold))
                                                 .foregroundStyle(.primary)
                                             Text(repo.abbreviatedPath)
-                                                .font(.system(size: 10.5))
+                                                .font(.system(size: 11))
                                                 .foregroundStyle(.tertiary)
                                                 .lineLimit(1)
                                         }
@@ -98,25 +102,23 @@ struct QuickSwitcherOverlay: View {
                                         }
                                     }
                                     .padding(.horizontal, 12)
-                                    .padding(.vertical, 7)
-                                    .contentShape(RoundedRectangle(cornerRadius: 10))
+                                    .padding(.vertical, 8)
                                 }
-                                .buttonStyle(.plain)
                             }
                         }
                     }
                     .padding(10)
                 }
-                .frame(maxHeight: 360)
+                .frame(maxHeight: 420)
             }
-            .frame(width: 540)
+            .frame(width: 580)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 20, style: .continuous)
                     .strokeBorder(GitXTheme.cardBorder(scheme: scheme), lineWidth: 1)
             }
             .shadow(color: Color.black.opacity(0.24), radius: 30, x: 0, y: 14)
-            .padding(.top, 90)
+            .padding(.top, 84)
             .frame(maxHeight: .infinity, alignment: .top)
         }
         .onAppear {
@@ -128,33 +130,53 @@ struct QuickSwitcherOverlay: View {
     }
 
     private func switcherActionRow(title: String, subtitle: String, icon: String, tint: Color) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 11) {
             ZStack {
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(tint.opacity(0.15))
-                    .frame(width: 26, height: 26)
+                    .frame(width: 28, height: 28)
                 Image(systemName: icon)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(tint)
             }
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 1.5) {
                 Text(title)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(.primary)
                 Text(subtitle)
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             }
             Spacer()
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .contentShape(RoundedRectangle(cornerRadius: 10))
+        .padding(.vertical, 7.5)
     }
 
     private func close() {
         withAnimation(.easeOut(duration: 0.16)) {
             session.showQuickSwitcher = false
         }
+    }
+}
+
+private struct QuickSwitcherHoverRow<Content: View>: View {
+    let action: () -> Void
+    @ViewBuilder let content: Content
+
+    @Environment(\.colorScheme) private var scheme
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            content
+                .background {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(isHovered ? GitXTheme.subtleFill(scheme: scheme) : Color.clear)
+                }
+                .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
     }
 }

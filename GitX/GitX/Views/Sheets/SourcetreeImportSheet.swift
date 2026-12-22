@@ -11,92 +11,109 @@ struct SourcetreeImportSheet: View {
     @State private var errorMessage: String?
     @State private var includeMissing = false
 
+    private var existingPaths: Set<String> {
+        Set(store.repositories.map { URL(fileURLWithPath: $0.path).standardizedFileURL.path })
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                RepoAvatarBadge(name: "S", accentIndex: 1, size: 32, cornerRadius: 9)
+        GlassSheetContainer(accentIndex: 5) {
+            HStack(spacing: 12) {
+                GlassSheetBadgeIcon(symbol: "square.and.arrow.down.on.square.fill", accentIndex: 5)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(lang.t("从 Sourcetree 一键导入", "Import from Sourcetree"))
-                        .font(.system(size: 16, weight: .bold))
+                        .font(.system(size: 16.5, weight: .bold, design: .rounded))
                     Text(lang.t("自动读取 Sourcetree 的仓库与文件夹分组配置，保留原目录结构", "Automatically imports repositories and folder groups from Sourcetree"))
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
             }
-
+        } content: {
             if let errorMessage {
-                Text(errorMessage)
-                    .font(.system(size: 12))
-                    .foregroundStyle(Color(hex: 0xEF4444))
-                    .frame(maxWidth: .infinity, minHeight: 160)
+                VStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 28))
+                        .foregroundStyle(Color(hex: 0xEF4444))
+                    Text(errorMessage)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Color(hex: 0xEF4444))
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .glassCard(cornerRadius: 16, padding: 20)
             } else if isLoading {
-                ProgressView(lang.t("正在解析 Sourcetree 配置...", "Reading Sourcetree bookmarks..."))
-                    .frame(maxWidth: .infinity, minHeight: 180)
-            } else if items.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "tray")
-                        .font(.system(size: 24))
-                        .foregroundStyle(.tertiary)
-                    Text(lang.t("未在 Sourcetree 配置中检测到仓库", "No repositories found in Sourcetree"))
+                VStack(spacing: 10) {
+                    ProgressView()
+                    Text(lang.t("正在解析 Sourcetree 配置...", "Reading Sourcetree bookmarks..."))
                         .font(.system(size: 12.5))
                         .foregroundStyle(.secondary)
                 }
-                .frame(maxWidth: .infinity, minHeight: 180)
-            } else {
-                HStack {
-                    Toggle(lang.t("显示并允许勾选已失效路径", "Show and allow missing paths"), isOn: $includeMissing)
-                        .toggleStyle(.checkbox)
-                        .font(.system(size: 11.5))
-                    Spacer()
-                    Text(lang.t("共发现 \(items.count) 个仓库", "Found \(items.count) repositories"))
-                        .font(.system(size: 11.5))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .glassCard(cornerRadius: 16, padding: 20)
+            } else if items.isEmpty {
+                VStack(spacing: 10) {
+                    Image(systemName: "tray")
+                        .font(.system(size: 28))
+                        .foregroundStyle(.tertiary)
+                    Text(lang.t("未在 Sourcetree 配置中检测到仓库", "No repositories found in Sourcetree"))
+                        .font(.system(size: 13))
                         .foregroundStyle(.secondary)
                 }
-
-                List(displayedItems) { item in
-                    let isSelected = selectedPaths.contains(item.path)
-                    let existing = store.repositories.contains {
-                        URL(fileURLWithPath: $0.path).standardizedFileURL.path == URL(fileURLWithPath: item.path).standardizedFileURL.path
-                    }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .glassCard(cornerRadius: 16, padding: 20)
+            } else {
+                let existing = existingPaths
+                VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 10) {
-                        Toggle("", isOn: Binding(
-                            get: { isSelected },
-                            set: { on in
-                                if on { selectedPaths.insert(item.path) } else { selectedPaths.remove(item.path) }
-                            }
-                        ))
-                        .toggleStyle(.checkbox)
-                        .disabled(existing)
+                        GlassFilterTogglePill(
+                            title: lang.t("显示并允许勾选已失效路径", "Show missing paths"),
+                            icon: "exclamationmark.triangle",
+                            isOn: $includeMissing,
+                            tint: Color(hex: 0xF59E0B)
+                        )
+                        Spacer()
+                        StatusBadgePill(
+                            text: lang.t("共发现 \(items.count) 个仓库", "Found \(items.count) repositories"),
+                            tint: Color(hex: 0x8A63F2)
+                        )
+                    }
 
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 6) {
-                                Text(item.name)
-                                    .font(.system(size: 12.5, weight: .semibold))
-                                if let groupName = item.groupName {
-                                    StatusBadgePill(text: groupName, icon: "folder", tint: Color(hex: 0x4A8EF7))
-                                }
-                                if !item.existsOnDisk {
-                                    StatusBadgePill(text: lang.t("路径失效", "Missing"), tint: Color(hex: 0xF59E0B), filled: true)
-                                }
-                                if existing {
-                                    StatusBadgePill(text: lang.t("已导入", "Imported"), tint: .secondary)
+                    ScrollView {
+                        LazyVStack(spacing: 4) {
+                            ForEach(displayedItems) { item in
+                                let standardized = URL(fileURLWithPath: item.path).standardizedFileURL.path
+                                let isExisting = existing.contains(standardized)
+                                let isSelected = selectedPaths.contains(item.path)
+
+                                ImportRepoSelectRow(
+                                    name: item.name,
+                                    path: item.path,
+                                    groupName: item.groupName,
+                                    isExisting: isExisting,
+                                    isMissing: !item.existsOnDisk,
+                                    isSelected: isSelected,
+                                    existingLabel: lang.t("已导入", "Imported"),
+                                    missingLabel: lang.t("路径失效", "Missing")
+                                ) {
+                                    guard !isExisting else { return }
+                                    if isSelected {
+                                        selectedPaths.remove(item.path)
+                                    } else {
+                                        selectedPaths.insert(item.path)
+                                    }
                                 }
                             }
-                            Text(item.path)
-                                .font(.system(size: 10.5, design: .monospaced))
-                                .foregroundStyle(.tertiary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
                         }
                     }
+                    .glassCard(cornerRadius: 16, padding: 8)
                 }
-                .frame(minHeight: 280)
             }
-
-            HStack {
+        } footer: {
+            HStack(spacing: 10) {
                 Spacer()
                 Button(lang.t("取消", "Cancel")) { dismiss() }
+                    .buttonStyle(GlassSecondaryButtonStyle(size: .regular))
+                    .keyboardShortcut(.cancelAction)
                 Button(lang.t("导入所选 (\(selectedPaths.count))", "Import Selected (\(selectedPaths.count))")) {
                     Task {
                         let chosen = items.filter { selectedPaths.contains($0.path) }
@@ -104,12 +121,11 @@ struct SourcetreeImportSheet: View {
                         dismiss()
                     }
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(GlassPrimaryButtonStyle(accentIndex: 5, size: .regular))
                 .disabled(selectedPaths.isEmpty)
             }
         }
-        .padding(20)
-        .frame(width: 600)
+        .frame(width: 620, height: 540)
         .task {
             isLoading = true
             defer { isLoading = false }

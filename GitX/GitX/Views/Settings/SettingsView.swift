@@ -93,7 +93,7 @@ struct SettingsView: View {
             }
             .ignoresSafeArea(edges: .top)
         }
-        .frame(width: 580, height: 456)
+        .frame(width: 620, height: 520)
         .background(SettingsWindowConfigurator(themeMode: store.settings.themeMode))
         .animation(.spring(response: 0.28, dampingFraction: 0.86), value: selectedTab)
         .task {
@@ -347,17 +347,10 @@ struct SettingsView: View {
                                     .font(.system(size: 10.5, weight: .bold))
                             }
                             Text(isTestingAI ? lang.t("测试中...", "Testing...") : lang.t("测试连接", "Test Connection"))
-                                .font(.system(size: 12, weight: .semibold))
                         }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 6.5)
-                        .background(GitXTheme.accentGradient(for: 5), in: Capsule(style: .continuous))
-                        .shadow(color: aiTint.opacity(0.28), radius: 6, x: 0, y: 2)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(GlassPrimaryButtonStyle(accentIndex: 5, size: .regular))
                     .disabled(isTestingAI)
-                    .opacity(isTestingAI ? 0.72 : 1)
 
                     if let testResultText {
                         StatusBadgePill(
@@ -386,24 +379,15 @@ struct SettingsView: View {
                         store.settings.aiConfig.systemPrompt = AIConfig.defaultSystemPrompt
                         store.saveSettings()
                     } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "arrow.counterclockwise")
-                                .font(.system(size: 10, weight: .semibold))
-                            Text(lang.t("恢复默认", "Reset Default"))
-                                .font(.system(size: 11, weight: .semibold))
-                        }
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(GitXTheme.subtleFill(scheme: scheme), in: Capsule(style: .continuous))
+                        Label(lang.t("恢复默认", "Reset Default"), systemImage: "arrow.counterclockwise")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(GlassSecondaryButtonStyle(size: .compact))
                 }
 
                 TextEditor(text: $bindableStore.settings.aiConfig.systemPrompt)
                     .font(.system(size: 11.5, design: .monospaced))
                     .scrollContentBackground(.hidden)
-                    .frame(height: 104)
+                    .frame(height: 132)
                     .padding(10)
                     .background(GitXTheme.subtleFill(scheme: scheme), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .overlay {

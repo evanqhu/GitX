@@ -13,57 +13,117 @@ struct CloneRepoSheet: View {
     @State private var errorMessage: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                RepoAvatarBadge(name: "C", accentIndex: 1, size: 32, cornerRadius: 9)
+        GlassSheetContainer(accentIndex: 1) {
+            HStack(spacing: 12) {
+                GlassSheetBadgeIcon(symbol: "arrow.down.circle.fill", accentIndex: 1)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(lang.t("从 URL 克隆仓库", "Clone Repository from URL"))
-                        .font(.system(size: 16, weight: .bold))
+                        .font(.system(size: 16.5, weight: .bold, design: .rounded))
                     Text(lang.t("支持 HTTPS 或 SSH 地址，克隆完成后自动加入列表", "Supports HTTPS or SSH URLs; automatically added after cloning"))
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
             }
+        } content: {
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 14) {
+                    GlassFieldRow(label: lang.t("仓库地址 (URL)", "Repository URL")) {
+                        TextField("https://github.com/user/repo.git", text: $urlText)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12.5, design: .monospaced))
+                            .glassInputField(minHeight: 36)
+                    }
 
-            Form {
-                TextField(lang.t("仓库地址 (URL)", "Repository URL"), text: $urlText, prompt: Text("https://github.com/user/repo.git"))
-                HStack {
-                    TextField(lang.t("目标父目录", "Destination Folder"), text: $destinationParent)
-                    Button(lang.t("选择...", "Choose...")) {
-                        let panel = NSOpenPanel()
-                        panel.canChooseDirectories = true
-                        panel.canChooseFiles = false
-                        panel.canCreateDirectories = true
-                        if panel.runModal() == .OK, let url = panel.url {
-                            destinationParent = url.path
+                    GlassHairlineDivider()
+
+                    GlassFieldRow(label: lang.t("目标父目录", "Destination Folder")) {
+                        HStack(spacing: 8) {
+                            TextField(destinationParent, text: $destinationParent)
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 12.5, design: .monospaced))
+                                .glassInputField(minHeight: 36)
+
+                            Button {
+                                let panel = NSOpenPanel()
+                                panel.canChooseDirectories = true
+                                panel.canChooseFiles = false
+                                panel.canCreateDirectories = true
+                                if panel.runModal() == .OK, let url = panel.url {
+                                    destinationParent = url.path
+                                }
+                            } label: {
+                                Label(lang.t("选择...", "Choose..."), systemImage: "folder")
+                            }
+                            .buttonStyle(GlassSecondaryButtonStyle(size: .regular))
                         }
                     }
+
+                    GlassHairlineDivider()
+
+                    GlassFieldRow(label: lang.t("文件夹名（可选）", "Folder Name (optional)")) {
+                        TextField(lang.t("默认自动从 URL 提取", "Auto-derived from URL"), text: $folderName)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12.5))
+                            .glassInputField(minHeight: 36)
+                    }
                 }
-                TextField(lang.t("文件夹名（可选）", "Folder Name (optional)"), text: $folderName, prompt: Text(lang.t("默认自动从 URL 提取", "Auto-derived from URL")))
-            }
-            .formStyle(.grouped)
+                .glassCard(cornerRadius: 16, padding: 16)
 
-            if let errorMessage {
-                Text(errorMessage)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(Color(hex: 0xEF4444))
+                if let errorMessage {
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color(hex: 0xEF4444))
+                        Text(errorMessage)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(Color(hex: 0xEF4444))
+                            .lineLimit(3)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(Color(hex: 0xEF4444).opacity(0.11), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(Color(hex: 0xEF4444).opacity(0.28), lineWidth: 1)
+                    }
+                }
             }
-
-            HStack {
+        } footer: {
+            HStack(spacing: 10) {
+                if isCloning {
+                    HStack(spacing: 7) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text(lang.t("正在克隆远程仓库...", "Cloning remote repository..."))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                    }
+                }
                 Spacer()
                 Button(lang.t("取消", "Cancel")) { dismiss() }
+                    .buttonStyle(GlassSecondaryButtonStyle(size: .regular))
                     .keyboardShortcut(.cancelAction)
-                Button(isCloning ? lang.t("正在克隆...", "Cloning...") : lang.t("开始克隆", "Clone")) {
+                Button {
                     Task { await startClone() }
+                } label: {
+                    HStack(spacing: 6) {
+                        if isCloning {
+                            ProgressView()
+                                .controlSize(.mini)
+                                .colorInvert()
+                                .brightness(1)
+                        }
+                        Text(isCloning ? lang.t("正在克隆...", "Cloning...") : lang.t("开始克隆", "Clone"))
+                    }
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(GlassPrimaryButtonStyle(accentIndex: 1, size: .regular))
                 .disabled(urlText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isCloning)
                 .keyboardShortcut(.defaultAction)
             }
         }
-        .padding(20)
-        .frame(width: 480)
+        .frame(width: 540)
     }
 
     private func startClone() async {
