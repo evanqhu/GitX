@@ -805,3 +805,267 @@ struct WorkspaceAutoRefreshTests {
         #expect(model.selectedCommit?.hash == olderCommit.hash)
     }
 }
+
+struct ChangeListTests {
+    private func makeChange(_ path: String, staged: Bool = false, unstaged: Bool = true, untracked: Bool = false) -> GitFileChange {
+        GitFileChange(
+            path: path,
+            oldPath: nil,
+            indexKind: staged ? .modified : nil,
+            workTreeKind: untracked ? .untracked : (unstaged ? .modified : nil),
+            isStaged: staged,
+            isUnstaged: unstaged,
+            isUntracked: untracked,
+            isConflicted: false
+        )
+    }
+
+    @Test func reconcilerNormalizesAssignsProtectsAndMovesFiles() {
+        let defaultId = UUID()
+        let featureId = UUID()
+        let protectedId = UUID()
+
+        // Intentionally messy state: no active flag, duplicate path between regular and protected,
+        // and a legacy untracked path ("new.swift") stuck inside the default list.
+        let messy = RepoChangeListState(lists: [
+            ChangeList(id: defaultId, name: "", isDefault: true, isActive: false, filePaths: ["shared.cfg", "stale.swift", "new.swift"]),
+            ChangeList(id: featureId, name: "Feature", isDefault: false, isActive: false, filePaths: ["a.swift", "clean.swift"]),
+            ChangeList(id: protectedId, name: "Do Not Commit", isDefault: false, isActive: false, isExcludedFromCommit: true, filePaths: ["shared.cfg", "local.env"])
+        ])
+
+        let currentChanges = [
+            makeChange("shared.cfg"),
+            makeChange("a.swift"),
+            makeChange("tracked_new.swift"),
+            makeChange("new.swift", untracked: true)
+        ]
+
+        let reconciled = ChangeListReconciler.reconcile(state: messy, currentChanges: currentChanges)
+
+        // Default becomes active when none was active.
+        let defaultList = reconciled.lists.first { $0.id == defaultId }!
+        let featureList = reconciled.lists.first { $0.id == featureId }!
+        let protectedList = reconciled.lists.first { $0.id == protectedId }!
+
+        #expect(defaultList.isActive)
+        // Protected list wins duplicate ownership and remembers clean paths ("local.env").
+        #expect(protectedList.filePaths == ["shared.cfg", "local.env"])
+        // Regular lists drop clean paths ("stale.swift", "clean.swift").
+        #expect(!defaultList.filePaths.contains("shared.cfg"))
+        #expect(!defaultList.filePaths.contains("stale.swift"))
+        // Tracked changes auto-land in active default list; untracked files stay in Unversioned Files.
+        #expect(defaultList.filePaths == ["tracked_new.swift"])
+        #expect(featureList.filePaths == ["a.swift"])
+        let unversioned = ChangeListReconciler.unversionedChanges(state: reconciled, currentChanges: currentChanges)
+        #expect(unversioned.map(\.path) == ["new.swift"])
+
+        // When local.env is modified again later (even as untracked), it stays in protectedList.
+        let laterChanges = currentChanges + [makeChange("local.env", untracked: true)]
+        let reconciledLater = ChangeListReconciler.reconcile(state: reconciled, currentChanges: laterChanges)
+        #expect(reconciledLater.lists.first { $0.id == protectedId }?.filePaths == ["shared.cfg", "local.env"])
+        #expect(reconciledLater.lists.first { $0.id == defaultId }?.filePaths == ["tracked_new.swift"])
+        let laterUnversioned = ChangeListReconciler.unversionedChanges(state: reconciledLater, currentChanges: laterChanges)
+        #expect(laterUnversioned.map(\.path) == ["new.swift"])
+
+        // Move untracked file from Unversioned into feature list, then unassign back to Unversioned.
+        let activeFeature = ChangeListReconciler.setActive(listId: featureId, in: reconciledLater)
+        #expect(activeFeature.lists.first { $0.id == featureId }?.isActive == true)
+
+        let moved = ChangeListReconciler.moveFiles(["new.swift"], to: featureId, in: activeFeature)
+        #expect(moved.lists.first { $0.id == featureId }?.filePaths.contains("new.swift") == true)
+        #expect(ChangeListReconciler.unversionedChanges(state: moved, currentChanges: laterChanges).isEmpty)
+
+        let unassigned = ChangeListReconciler.unassignFiles(["new.swift"], in: moved)
+        #expect(unassigned.lists.first { $0.id == featureId }?.filePaths.contains("new.swift") == false)
+        #expect(ChangeListReconciler.unversionedChanges(state: unassigned, currentChanges: laterChanges).map(\.path) == ["new.swift"])
+
+        let deleted = ChangeListReconciler.deleteList(listId: featureId, in: moved)
+        #expect(deleted.lists.count == 2)
+        let afterDefault = deleted.lists.first { $0.id == defaultId }!
+        #expect(afterDefault.isActive)
+        #expect(afterDefault.filePaths.contains("a.swift"))
+        #expect(afterDefault.filePaths.contains("new.swift"))
+        #expect(afterDefault.filePaths.contains("tracked_new.swift"))
+
+        // Deleting default list is a no-op.
+        let deleteDefaultAttempt = ChangeListReconciler.deleteList(listId: defaultId, in: deleted)
+        #expect(deleteDefaultAttempt.lists.count == 2)
+
+        // Pruning clean remembered paths removes only clean paths from protected list.
+        let pruned = ChangeListReconciler.pruneCleanRememberedPaths(
+            listId: protectedId,
+            currentPathSet: Set(currentChanges.map(\.path)),
+            in: deleted
+        )
+        #expect(pruned.lists.first { $0.id == protectedId }?.filePaths == ["shared.cfg"])
+    }
+
+    @Test func persistsChangeListStateAndBackwardCompatibleSettings() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("GitXChangeListPersist-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let persistence = RepoStorePersistence(baseDirectory: tempDir)
+        let repoId = UUID()
+
+        // Default when missing.
+        let initial = persistence.loadChangeListState(for: repoId)
+        #expect(initial.lists.count == 1)
+        #expect(initial.lists[0].isDefault)
+        #expect(initial.lists[0].isActive)
+
+        // Round-trip save/load/delete.
+        let protectedList = ChangeList(
+            name: "Local Config",
+            comment: "Never commit",
+            accentIndex: 2,
+            isDefault: false,
+            isActive: false,
+            isExcludedFromCommit: true,
+            filePaths: ["config/local.yml"],
+            isCollapsed: true
+        )
+        let state = RepoChangeListState(lists: [initial.lists[0], protectedList])
+        persistence.saveChangeListState(state, for: repoId)
+        let reloaded = persistence.loadChangeListState(for: repoId)
+        #expect(reloaded == ChangeListReconciler.normalize(state))
+
+        persistence.deleteChangeListState(for: repoId)
+        let afterDelete = persistence.loadChangeListState(for: repoId)
+        #expect(afterDelete.lists.count == 1)
+
+        // Legacy AppSettings JSON without changesViewMode or useChangesTreeView decodes to defaults.
+        let legacyJSON = #"{"themeMode":"dark","autoRefreshEnabled":true,"language":"en"}"#
+        let decodedLegacy = try JSONDecoder().decode(AppSettings.self, from: Data(legacyJSON.utf8))
+        #expect(decodedLegacy.themeMode == .dark)
+        #expect(decodedLegacy.language == .en)
+        #expect(decodedLegacy.changesViewMode == .changelists)
+        #expect(decodedLegacy.useChangesTreeView == false)
+
+        // Modern AppSettings round-trips .staging and useChangesTreeView = true.
+        var modern = decodedLegacy
+        modern.changesViewMode = .staging
+        modern.useChangesTreeView = true
+        let encodedModern = try JSONEncoder().encode(modern)
+        let decodedModern = try JSONDecoder().decode(AppSettings.self, from: encodedModern)
+        #expect(decodedModern.changesViewMode == .staging)
+        #expect(decodedModern.useChangesTreeView == true)
+    }
+
+    @Test func buildsCollapsibleFileTreeFromChangedFilesOnly() {
+        let changed = [
+            makeChange("hc-bootstrap/src/main/java/App.java"),
+            makeChange("hc-bootstrap/src/main/resources/application-dev.yml"),
+            makeChange("hc-bootstrap/src/main/resources/new-config.yml", untracked: true)
+        ]
+
+        let expanded = FlatFileTreeRow.flatten(
+            changes: changed,
+            staged: false,
+            collapsedDirectories: [],
+            scopeKey: "cl:main"
+        )
+        // Contains only changed/added files and their ancestor directories.
+        let dirRows = expanded.filter(\.isDirectory)
+        let fileRows = expanded.filter { !$0.isDirectory }
+        #expect(fileRows.count == 3)
+        #expect(dirRows.map(\.name) == ["hc-bootstrap", "src", "main", "java", "resources"])
+
+        let resourcesDir = dirRows.first { $0.name == "resources" }!
+        #expect(resourcesDir.descendantFilePaths.count == 2)
+        #expect(resourcesDir.collapseKey == "cl:main::hc-bootstrap/src/main/resources")
+
+        // Collapsing "resources" under scope "cl:main" hides its 2 child files.
+        let collapsed = FlatFileTreeRow.flatten(
+            changes: changed,
+            staged: false,
+            collapsedDirectories: [resourcesDir.collapseKey],
+            scopeKey: "cl:main"
+        )
+        #expect(collapsed.filter { !$0.isDirectory }.count == 1)
+        #expect(collapsed.first { $0.collapseKey == resourcesDir.collapseKey }?.isCollapsed == true)
+
+        // Same directory under a different scopeKey remains expanded.
+        let otherScope = FlatFileTreeRow.flatten(
+            changes: changed,
+            staged: false,
+            collapsedDirectories: [resourcesDir.collapseKey],
+            scopeKey: "cl:other"
+        )
+        #expect(otherScope.filter { !$0.isDirectory }.count == 3)
+    }
+
+    @Test func gitServiceCommitsAndStashesSelectedChangelistFilesOnly() async throws {
+        let tempBase = FileManager.default.temporaryDirectory
+            .appendingPathComponent("GitXChangeListGit-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempBase, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempBase) }
+
+        let repoPath = tempBase.path
+        _ = try await GitRunner.shared.run(args: ["init", "-b", "main"], in: repoPath)
+        _ = try await GitRunner.shared.run(args: ["config", "user.name", "Tester"], in: repoPath)
+        _ = try await GitRunner.shared.run(args: ["config", "user.email", "tester@example.com"], in: repoPath)
+
+        try "a-v1\n".write(to: tempBase.appendingPathComponent("a.txt"), atomically: true, encoding: .utf8)
+        try "b-v1\n".write(to: tempBase.appendingPathComponent("b.txt"), atomically: true, encoding: .utf8)
+        try "del-v1\n".write(to: tempBase.appendingPathComponent("del.txt"), atomically: true, encoding: .utf8)
+        try "staged-v1\n".write(to: tempBase.appendingPathComponent("staged.txt"), atomically: true, encoding: .utf8)
+        _ = try await GitRunner.shared.run(args: ["add", "."], in: repoPath)
+        _ = try await GitRunner.shared.run(args: ["commit", "-m", "initial"], in: repoPath)
+
+        // Modify a.txt, b.txt, delete del.txt, add new.txt, and stage staged.txt separately.
+        try "a-v2\n".write(to: tempBase.appendingPathComponent("a.txt"), atomically: true, encoding: .utf8)
+        try "b-v2\n".write(to: tempBase.appendingPathComponent("b.txt"), atomically: true, encoding: .utf8)
+        try FileManager.default.removeItem(at: tempBase.appendingPathComponent("del.txt"))
+        try "new-v1\n".write(to: tempBase.appendingPathComponent("new.txt"), atomically: true, encoding: .utf8)
+        try "staged-v2\n".write(to: tempBase.appendingPathComponent("staged.txt"), atomically: true, encoding: .utf8)
+        _ = try await GitRunner.shared.run(args: ["add", "staged.txt"], in: repoPath)
+
+        let statusBefore = try await GitService.workingChanges(at: repoPath)
+        let byPath = Dictionary(uniqueKeysWithValues: statusBefore.changes.map { ($0.path, $0) })
+
+        let selected = try [
+            #require(byPath["a.txt"]),
+            #require(byPath["del.txt"]),
+            #require(byPath["new.txt"])
+        ]
+
+        // diffAgainstHead & diffRawForFiles include both tracked and untracked files.
+        let headDiffA = try await GitService.diffAgainstHead(at: repoPath, file: #require(byPath["a.txt"]))
+        #expect(headDiffA.count == 1)
+        let rawSelected = try await GitService.diffRawForFiles(at: repoPath, files: selected)
+        #expect(rawSelected.contains("a.txt"))
+        #expect(rawSelected.contains("del.txt"))
+        #expect(rawSelected.contains("new.txt"))
+        #expect(!rawSelected.contains("b.txt"))
+
+        // Commit only the selected changelist files.
+        try await GitService.commitSelectedFiles(at: repoPath, files: selected, message: "feat: partial changelist commit")
+
+        let showRes = try await GitRunner.shared.run(args: ["show", "--name-status", "--format=", "HEAD"], in: repoPath)
+        let committedText = showRes.stdout
+        #expect(committedText.contains("a.txt"))
+        #expect(committedText.contains("del.txt"))
+        #expect(committedText.contains("new.txt"))
+        #expect(!committedText.contains("b.txt"))
+        #expect(!committedText.contains("staged.txt"))
+
+        // b.txt remains unstaged and staged.txt remains staged.
+        let statusAfterCommit = try await GitService.workingChanges(at: repoPath)
+        let afterMap = Dictionary(uniqueKeysWithValues: statusAfterCommit.changes.map { ($0.path, $0) })
+        #expect(afterMap["b.txt"]?.isUnstaged == true)
+        #expect(afterMap["staged.txt"]?.isStaged == true)
+
+        // Stash only b.txt; staged.txt must remain untouched.
+        try await GitService.stashFiles(at: repoPath, filePaths: ["b.txt"], message: "Feature B WIP", includeUntracked: true)
+        let statusAfterStash = try await GitService.workingChanges(at: repoPath)
+        let afterStashMap = Dictionary(uniqueKeysWithValues: statusAfterStash.changes.map { ($0.path, $0) })
+        #expect(afterStashMap["b.txt"] == nil)
+        #expect(afterStashMap["staged.txt"]?.isStaged == true)
+
+        let stashes = try await GitService.stashes(at: repoPath)
+        #expect(stashes.count == 1)
+        #expect(stashes[0].message.contains("Feature B WIP"))
+    }
+}
