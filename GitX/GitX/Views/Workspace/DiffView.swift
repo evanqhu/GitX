@@ -17,6 +17,7 @@ struct DiffView: View {
     var onDiscardHunk: ((DiffFile, DiffHunk) -> Void)? = nil
 
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.appLanguage) private var lang
 
     private var totalAdditions: Int {
         files.reduce(0) { $0 + $1.additionsCount }
@@ -55,14 +56,14 @@ struct DiffView: View {
             }
 
             if isLoading {
-                ProgressView("加载 Diff...")
+                ProgressView(lang.t("加载 Diff...", "Loading diff..."))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if files.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "doc.plaintext")
                         .font(.system(size: 26))
                         .foregroundStyle(.tertiary)
-                    Text("没有可显示的文本差异")
+                    Text(lang.t("没有可显示的文本差异", "No text diff to display"))
                         .font(.system(size: 12.5))
                         .foregroundStyle(.secondary)
                 }
@@ -72,6 +73,7 @@ struct DiffView: View {
                     files: files,
                     mode: mode,
                     isDark: scheme == .dark,
+                    language: lang,
                     onStageHunk: onStageHunk,
                     onUnstageHunk: onUnstageHunk,
                     onDiscardHunk: onDiscardHunk
@@ -122,9 +124,9 @@ private enum DiffRenderCache {
 
     static let gutterWidth: CGFloat = 104 // 40 old + 6 + 40 new + 8 + 10 padding
 
-    static func displayText(for content: String) -> String {
+    static func displayText(for content: String, language: AppLanguage = L10n.current) -> String {
         if content.count > maxDisplayLineLength {
-            return String(content.prefix(maxDisplayLineLength)) + " … [行过长已截断]"
+            return String(content.prefix(maxDisplayLineLength)) + language.t(" … [行过长已截断]", " … [line truncated]")
         }
         return content
     }
@@ -188,6 +190,7 @@ private struct NativeDiffTableView: NSViewRepresentable {
     let files: [DiffFile]
     let mode: DiffActionMode
     let isDark: Bool
+    let language: AppLanguage
     var onStageHunk: ((DiffFile, DiffHunk) -> Void)?
     var onUnstageHunk: ((DiffFile, DiffHunk) -> Void)?
     var onDiscardHunk: ((DiffFile, DiffHunk) -> Void)?
@@ -244,16 +247,17 @@ private struct NativeDiffTableView: NSViewRepresentable {
         coordinator.onUnstageHunk = onUnstageHunk
         coordinator.onDiscardHunk = onDiscardHunk
 
-        let identity = computeIdentity(files: files, mode: mode, isDark: isDark)
+        let identity = computeIdentity(files: files, mode: mode, isDark: isDark, language: language)
         if coordinator.lastIdentity != identity, let tableView = coordinator.tableView {
             updateCoordinatorData(coordinator, tableView: tableView)
         }
     }
 
-    private func computeIdentity(files: [DiffFile], mode: DiffActionMode, isDark: Bool) -> String {
+    private func computeIdentity(files: [DiffFile], mode: DiffActionMode, isDark: Bool, language: AppLanguage) -> String {
         var hasher = Hasher()
         hasher.combine(mode)
         hasher.combine(isDark)
+        hasher.combine(language.rawValue)
         hasher.combine(files.count)
         for file in files {
             hasher.combine(file.id)
@@ -305,8 +309,9 @@ private struct NativeDiffTableView: NSViewRepresentable {
         coordinator.rows = flattened
         coordinator.mode = mode
         coordinator.isDark = isDark
+        coordinator.language = language
         coordinator.contentWidth = DiffRenderCache.gutterWidth + 24 + CGFloat(maxChars) * DiffRenderCache.charAdvance + 36
-        coordinator.lastIdentity = computeIdentity(files: files, mode: mode, isDark: isDark)
+        coordinator.lastIdentity = computeIdentity(files: files, mode: mode, isDark: isDark, language: language)
         coordinator.syncColumnWidth()
         tableView.reloadData()
     }
@@ -317,6 +322,7 @@ private struct NativeDiffTableView: NSViewRepresentable {
         var rows: [DiffTableRow] = []
         var mode: DiffActionMode = .readOnly
         var isDark: Bool = false
+        var language: AppLanguage = .zhHans
         var contentWidth: CGFloat = 600
         var lastIdentity: String = ""
 
@@ -379,7 +385,7 @@ private struct NativeDiffTableView: NSViewRepresentable {
                     v.identifier = id
                     return v
                 }()
-                cell.configure(line: line, palette: palette)
+                cell.configure(line: line, palette: palette, language: language)
                 return cell
 
             case let .hunkHeader(file, hunk):
@@ -393,6 +399,7 @@ private struct NativeDiffTableView: NSViewRepresentable {
                     header: hunk.header,
                     mode: mode,
                     palette: palette,
+                    language: language,
                     onStage: onStageHunk.map { fn in { fn(file, hunk) } },
                     onUnstage: onUnstageHunk.map { fn in { fn(file, hunk) } },
                     onDiscard: onDiscardHunk.map { fn in { fn(file, hunk) } }
@@ -417,7 +424,7 @@ private struct NativeDiffTableView: NSViewRepresentable {
                     return v
                 }()
                 cell.configure(
-                    text: "文件差异过大，已自动截断预览以保证流畅滚动（完整补丁操作不受影响）",
+                    text: language.t("文件差异过大，已自动截断预览以保证流畅滚动（完整补丁操作不受影响）", "Diff preview truncated for smooth scrolling (full patch operations unaffected)"),
                     color: palette.warningText,
                     background: palette.warningText.withAlphaComponent(0.08),
                     monospaced: false
@@ -431,7 +438,7 @@ private struct NativeDiffTableView: NSViewRepresentable {
                     v.identifier = id
                     return v
                 }()
-                cell.configure(text: "二进制文件，暂不预览文本 Diff", color: palette.secondaryText, background: .clear, monospaced: false)
+                cell.configure(text: language.t("二进制文件，暂不预览文本 Diff", "Binary file — text diff preview unavailable"), color: palette.secondaryText, background: .clear, monospaced: false)
                 return cell
             }
         }
@@ -474,7 +481,7 @@ private final class DiffTableView: NSTableView {
         }
         guard !selectedRowIndexes.isEmpty else { return nil }
         let menu = NSMenu()
-        let copyItem = NSMenuItem(title: "复制选中行", action: #selector(copy(_:)), keyEquivalent: "c")
+        let copyItem = NSMenuItem(title: L10n.t("复制选中行", "Copy Selected Lines"), action: #selector(copy(_:)), keyEquivalent: "c")
         copyItem.target = self
         menu.addItem(copyItem)
         return menu
@@ -490,10 +497,10 @@ private final class DiffLineCellView: NSTableCellView {
 
     override var isFlipped: Bool { true }
 
-    func configure(line: DiffLine, palette: DiffPalette) {
+    func configure(line: DiffLine, palette: DiffPalette, language: AppLanguage) {
         self.line = line
         self.palette = palette
-        self.displayString = DiffRenderCache.displayText(for: line.content)
+        self.displayString = DiffRenderCache.displayText(for: line.content, language: language)
         needsDisplay = true
     }
 
@@ -599,9 +606,9 @@ private final class DiffLineCellView: NSTableCellView {
 
 private final class DiffHunkHeaderCellView: NSTableCellView {
     private let headerLabel = NSTextField(labelWithString: "")
-    private let discardButton = NSButton(title: "回滚区块", target: nil, action: nil)
-    private let stageButton = NSButton(title: "暂存区块", target: nil, action: nil)
-    private let unstageButton = NSButton(title: "取消暂存区块", target: nil, action: nil)
+    private let discardButton = NSButton(title: "", target: nil, action: nil)
+    private let stageButton = NSButton(title: "", target: nil, action: nil)
+    private let unstageButton = NSButton(title: "", target: nil, action: nil)
     private let separator = NSBox()
 
     private var onStage: (() -> Void)?
@@ -668,10 +675,21 @@ private final class DiffHunkHeaderCellView: NSTableCellView {
         btn.heightAnchor.constraint(equalToConstant: 20).isActive = true
     }
 
+    private func applyButtonTitle(_ btn: NSButton, title: String, tint: NSColor) {
+        btn.attributedTitle = NSAttributedString(
+            string: "  \(title)  ",
+            attributes: [
+                .font: NSFont.systemFont(ofSize: 10.5, weight: .semibold),
+                .foregroundColor: tint
+            ]
+        )
+    }
+
     func configure(
         header: String,
         mode: DiffActionMode,
         palette: DiffPalette,
+        language: AppLanguage,
         onStage: (() -> Void)?,
         onUnstage: (() -> Void)?,
         onDiscard: (() -> Void)?
@@ -679,6 +697,10 @@ private final class DiffHunkHeaderCellView: NSTableCellView {
         layer?.backgroundColor = palette.hunkHeaderBG.cgColor
         headerLabel.stringValue = header
         headerLabel.textColor = palette.secondaryText
+
+        applyButtonTitle(discardButton, title: language.t("回滚区块", "Discard Hunk"), tint: NSColor(srgbRed: 0xEF/255, green: 0x44/255, blue: 0x44/255, alpha: 1.0))
+        applyButtonTitle(stageButton, title: language.t("暂存区块", "Stage Hunk"), tint: NSColor(srgbRed: 0x05/255, green: 0x96/255, blue: 0x69/255, alpha: 1.0))
+        applyButtonTitle(unstageButton, title: language.t("取消暂存区块", "Unstage Hunk"), tint: NSColor(srgbRed: 0xD9/255, green: 0x77/255, blue: 0x06/255, alpha: 1.0))
 
         self.onStage = onStage
         self.onUnstage = onUnstage

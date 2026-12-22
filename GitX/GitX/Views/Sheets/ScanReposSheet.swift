@@ -4,6 +4,7 @@ import SwiftUI
 struct ScanReposSheet: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appLanguage) private var lang
 
     @State private var rootPath = (NSHomeDirectory() as NSString).appendingPathComponent("Code")
     @State private var discovered: [String] = []
@@ -16,9 +17,9 @@ struct ScanReposSheet: View {
             HStack {
                 RepoAvatarBadge(name: "S", accentIndex: 3, size: 32, cornerRadius: 9)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("扫描文件夹批量导入")
+                    Text(lang.t("扫描文件夹批量导入", "Scan Folder to Import"))
                         .font(.system(size: 16, weight: .bold))
-                    Text("递归查找目录下的 Git 仓库（最多 3 层深度）")
+                    Text(lang.t("递归查找目录下的 Git 仓库（最多 3 层深度）", "Recursively search for Git repositories (up to 3 levels deep)"))
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                 }
@@ -26,9 +27,9 @@ struct ScanReposSheet: View {
             }
 
             HStack(spacing: 8) {
-                TextField("目录路径", text: $rootPath)
+                TextField(lang.t("目录路径", "Folder path"), text: $rootPath)
                     .textFieldStyle(.roundedBorder)
-                Button("选择...") {
+                Button(lang.t("选择...", "Choose...")) {
                     let panel = NSOpenPanel()
                     panel.canChooseDirectories = true
                     panel.canChooseFiles = false
@@ -37,7 +38,7 @@ struct ScanReposSheet: View {
                         scan()
                     }
                 }
-                Button(isScanning ? "扫描中..." : "开始扫描") {
+                Button(isScanning ? lang.t("扫描中...", "Scanning...") : lang.t("开始扫描", "Scan")) {
                     scan()
                 }
                 .buttonStyle(.borderedProminent)
@@ -46,7 +47,7 @@ struct ScanReposSheet: View {
 
             if discovered.isEmpty {
                 VStack(spacing: 6) {
-                    Text(hasScanned ? "未发现新的 Git 仓库" : "点击“开始扫描”查找本地项目")
+                    Text(hasScanned ? lang.t("未发现新的 Git 仓库", "No Git repositories found") : lang.t("点击“开始扫描”查找本地项目", "Click \"Scan\" to search for local repositories"))
                         .font(.system(size: 12.5))
                         .foregroundStyle(.secondary)
                 }
@@ -73,7 +74,7 @@ struct ScanReposSheet: View {
                                 Text((path as NSString).lastPathComponent)
                                     .font(.system(size: 12.5, weight: .semibold))
                                 if existing {
-                                    StatusBadgePill(text: "已添加", tint: .secondary)
+                                    StatusBadgePill(text: lang.t("已添加", "Added"), tint: .secondary)
                                 }
                             }
                             Text(path)
@@ -89,7 +90,7 @@ struct ScanReposSheet: View {
 
             HStack {
                 if !discovered.isEmpty {
-                    Button("全选未添加") {
+                    Button(lang.t("全选未添加", "Select All New")) {
                         let existingSet = Set(store.repositories.map { URL(fileURLWithPath: $0.path).standardizedFileURL.path })
                         selectedPaths = Set(discovered.filter { !existingSet.contains(URL(fileURLWithPath: $0).standardizedFileURL.path) })
                     }
@@ -98,8 +99,8 @@ struct ScanReposSheet: View {
                     .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("取消") { dismiss() }
-                Button("导入所选 (\(selectedPaths.count))") {
+                Button(lang.t("取消", "Cancel")) { dismiss() }
+                Button(lang.t("导入所选 (\(selectedPaths.count))", "Import Selected (\(selectedPaths.count))")) {
                     Task {
                         let items = selectedPaths.sorted().map { path in
                             SourcetreeImportItem(

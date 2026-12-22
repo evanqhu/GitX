@@ -4,6 +4,7 @@ import SwiftUI
 struct CloneRepoSheet: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appLanguage) private var lang
 
     @State private var urlText = ""
     @State private var destinationParent = (NSHomeDirectory() as NSString).appendingPathComponent("Code")
@@ -16,9 +17,9 @@ struct CloneRepoSheet: View {
             HStack {
                 RepoAvatarBadge(name: "C", accentIndex: 1, size: 32, cornerRadius: 9)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("从 URL 克隆仓库")
+                    Text(lang.t("从 URL 克隆仓库", "Clone Repository from URL"))
                         .font(.system(size: 16, weight: .bold))
-                    Text("支持 HTTPS 或 SSH 地址，克隆完成后自动加入列表")
+                    Text(lang.t("支持 HTTPS 或 SSH 地址，克隆完成后自动加入列表", "Supports HTTPS or SSH URLs; automatically added after cloning"))
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                 }
@@ -26,10 +27,10 @@ struct CloneRepoSheet: View {
             }
 
             Form {
-                TextField("仓库地址 (URL)", text: $urlText, prompt: Text("https://github.com/user/repo.git"))
+                TextField(lang.t("仓库地址 (URL)", "Repository URL"), text: $urlText, prompt: Text("https://github.com/user/repo.git"))
                 HStack {
-                    TextField("目标父目录", text: $destinationParent)
-                    Button("选择...") {
+                    TextField(lang.t("目标父目录", "Destination Folder"), text: $destinationParent)
+                    Button(lang.t("选择...", "Choose...")) {
                         let panel = NSOpenPanel()
                         panel.canChooseDirectories = true
                         panel.canChooseFiles = false
@@ -39,7 +40,7 @@ struct CloneRepoSheet: View {
                         }
                     }
                 }
-                TextField("文件夹名（可选）", text: $folderName, prompt: Text("默认自动从 URL 提取"))
+                TextField(lang.t("文件夹名（可选）", "Folder Name (optional)"), text: $folderName, prompt: Text(lang.t("默认自动从 URL 提取", "Auto-derived from URL")))
             }
             .formStyle(.grouped)
 
@@ -51,9 +52,9 @@ struct CloneRepoSheet: View {
 
             HStack {
                 Spacer()
-                Button("取消") { dismiss() }
+                Button(lang.t("取消", "Cancel")) { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button(isCloning ? "正在克隆..." : "开始克隆") {
+                Button(isCloning ? lang.t("正在克隆...", "Cloning...") : lang.t("开始克隆", "Clone")) {
                     Task { await startClone() }
                 }
                 .buttonStyle(.borderedProminent)

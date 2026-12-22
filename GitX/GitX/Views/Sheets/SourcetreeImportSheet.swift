@@ -3,6 +3,7 @@ import SwiftUI
 struct SourcetreeImportSheet: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appLanguage) private var lang
 
     @State private var items: [SourcetreeImportItem] = []
     @State private var selectedPaths: Set<String> = []
@@ -15,9 +16,9 @@ struct SourcetreeImportSheet: View {
             HStack {
                 RepoAvatarBadge(name: "S", accentIndex: 1, size: 32, cornerRadius: 9)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("从 Sourcetree 一键导入")
+                    Text(lang.t("从 Sourcetree 一键导入", "Import from Sourcetree"))
                         .font(.system(size: 16, weight: .bold))
-                    Text("自动读取 Sourcetree 的仓库与文件夹分组配置，保留原目录结构")
+                    Text(lang.t("自动读取 Sourcetree 的仓库与文件夹分组配置，保留原目录结构", "Automatically imports repositories and folder groups from Sourcetree"))
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                 }
@@ -30,25 +31,25 @@ struct SourcetreeImportSheet: View {
                     .foregroundStyle(Color(hex: 0xEF4444))
                     .frame(maxWidth: .infinity, minHeight: 160)
             } else if isLoading {
-                ProgressView("正在解析 Sourcetree 配置...")
+                ProgressView(lang.t("正在解析 Sourcetree 配置...", "Reading Sourcetree bookmarks..."))
                     .frame(maxWidth: .infinity, minHeight: 180)
             } else if items.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "tray")
                         .font(.system(size: 24))
                         .foregroundStyle(.tertiary)
-                    Text("未在 Sourcetree 配置中检测到仓库")
+                    Text(lang.t("未在 Sourcetree 配置中检测到仓库", "No repositories found in Sourcetree"))
                         .font(.system(size: 12.5))
                         .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, minHeight: 180)
             } else {
                 HStack {
-                    Toggle("显示并允许勾选已失效路径", isOn: $includeMissing)
+                    Toggle(lang.t("显示并允许勾选已失效路径", "Show and allow missing paths"), isOn: $includeMissing)
                         .toggleStyle(.checkbox)
                         .font(.system(size: 11.5))
                     Spacer()
-                    Text("共发现 \(items.count) 个仓库")
+                    Text(lang.t("共发现 \(items.count) 个仓库", "Found \(items.count) repositories"))
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                 }
@@ -76,10 +77,10 @@ struct SourcetreeImportSheet: View {
                                     StatusBadgePill(text: groupName, icon: "folder", tint: Color(hex: 0x4A8EF7))
                                 }
                                 if !item.existsOnDisk {
-                                    StatusBadgePill(text: "路径失效", tint: Color(hex: 0xF59E0B), filled: true)
+                                    StatusBadgePill(text: lang.t("路径失效", "Missing"), tint: Color(hex: 0xF59E0B), filled: true)
                                 }
                                 if existing {
-                                    StatusBadgePill(text: "已导入", tint: .secondary)
+                                    StatusBadgePill(text: lang.t("已导入", "Imported"), tint: .secondary)
                                 }
                             }
                             Text(item.path)
@@ -95,8 +96,8 @@ struct SourcetreeImportSheet: View {
 
             HStack {
                 Spacer()
-                Button("取消") { dismiss() }
-                Button("导入所选 (\(selectedPaths.count))") {
+                Button(lang.t("取消", "Cancel")) { dismiss() }
+                Button(lang.t("导入所选 (\(selectedPaths.count))", "Import Selected (\(selectedPaths.count))")) {
                     Task {
                         let chosen = items.filter { selectedPaths.contains($0.path) }
                         await store.importRepositories(chosen)
@@ -118,7 +119,7 @@ struct SourcetreeImportSheet: View {
                 let existing = Set(store.repositories.map { URL(fileURLWithPath: $0.path).standardizedFileURL.path })
                 selectedPaths = Set(loaded.filter { $0.existsOnDisk && !existing.contains(URL(fileURLWithPath: $0.path).standardizedFileURL.path) }.map(\.path))
             } catch {
-                errorMessage = "读取 Sourcetree 配置失败：\(error.localizedDescription)"
+                errorMessage = lang.t("读取 Sourcetree 配置失败：\(error.localizedDescription)", "Failed to read Sourcetree configuration: \(error.localizedDescription)")
             }
         }
     }

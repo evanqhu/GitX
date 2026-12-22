@@ -3,6 +3,7 @@ import SwiftUI
 struct HistoryView: View {
     @Bindable var model: RepositoryWorkspaceModel
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.appLanguage) private var lang
     @State private var resetTarget: (hash: String, mode: String, label: String)?
 
     private let rowHeight: CGFloat = 30
@@ -12,6 +13,12 @@ struct HistoryView: View {
         case all = "所有分支"
         case current = "当前分支"
         var id: String { rawValue }
+        func title(in lang: AppLanguage) -> String {
+            switch self {
+            case .all: return lang.t("所有分支", "All Branches")
+            case .current: return lang.t("当前分支", "Current Branch")
+            }
+        }
     }
 
     var body: some View {
@@ -30,17 +37,17 @@ struct HistoryView: View {
                             }
                         }
                     ),
-                    label: { $0.rawValue }
+                    label: { $0.title(in: lang) }
                 )
 
-                Toggle("显示远程", isOn: $model.historyIncludeRemotes)
+                Toggle(lang.t("显示远程", "Show Remotes"), isOn: $model.historyIncludeRemotes)
                     .toggleStyle(.checkbox)
                     .font(.system(size: 11.5))
                     .onChange(of: model.historyIncludeRemotes) { _, _ in
                         Task { await model.loadHistory(reset: true) }
                     }
 
-                Toggle("拓扑排序", isOn: $model.historyTopoOrder)
+                Toggle(lang.t("拓扑排序", "Topo Order"), isOn: $model.historyTopoOrder)
                     .toggleStyle(.checkbox)
                     .font(.system(size: 11.5))
                     .onChange(of: model.historyTopoOrder) { _, _ in
@@ -53,7 +60,7 @@ struct HistoryView: View {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
-                    TextField("搜索提交信息...", text: $model.historySearchQuery)
+                    TextField(lang.t("搜索提交信息...", "Search commit messages..."), text: $model.historySearchQuery)
                         .textFieldStyle(.plain)
                         .font(.system(size: 12))
                         .frame(width: 210)
@@ -84,16 +91,16 @@ struct HistoryView: View {
                 VStack(spacing: 0) {
                     // Header row
                     HStack(spacing: 0) {
-                        Text("图表")
+                        Text(lang.t("图表", "Graph"))
                             .frame(width: graphColumnWidth, alignment: .leading)
                             .padding(.leading, 12)
-                        Text("描述与分支")
+                        Text(lang.t("描述与分支", "Description & Refs"))
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        Text("提交")
+                        Text(lang.t("提交", "Commit"))
                             .frame(width: 78, alignment: .leading)
-                        Text("作者")
+                        Text(lang.t("作者", "Author"))
                             .frame(width: 110, alignment: .leading)
-                        Text("时间")
+                        Text(lang.t("时间", "Date"))
                             .frame(width: 84, alignment: .trailing)
                             .padding(.trailing, 14)
                     }
@@ -105,10 +112,10 @@ struct HistoryView: View {
                     Divider()
 
                     if model.isLoadingHistory && model.graphRows.isEmpty {
-                        ProgressView("正在加载提交历史...")
+                        ProgressView(lang.t("正在加载提交历史...", "Loading commit history..."))
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else if model.graphRows.isEmpty {
-                        Text("没有找到匹配的提交记录")
+                        Text(lang.t("没有找到匹配的提交记录", "No matching commits found"))
                             .font(.system(size: 12.5))
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -132,7 +139,7 @@ struct HistoryView: View {
                                             if model.isLoadingHistory {
                                                 ProgressView().controlSize(.mini)
                                             }
-                                            Text("加载更多提交...")
+                                            Text(lang.t("加载更多提交...", "Load More Commits..."))
                                                 .font(.system(size: 12, weight: .semibold))
                                         }
                                         .padding(.vertical, 10)
@@ -158,22 +165,22 @@ struct HistoryView: View {
             }
         }
         .confirmationDialog(
-            "确认执行 \(resetTarget?.label ?? "")？",
+            lang.t("确认执行 \(resetTarget?.label ?? "")？", "Confirm \(resetTarget?.label ?? "")?"),
             isPresented: Binding(
                 get: { resetTarget != nil },
                 set: { if !$0 { resetTarget = nil } }
             ),
             titleVisibility: .visible
         ) {
-            Button("确认重置", role: resetTarget?.mode == "--hard" ? .destructive : .none) {
+            Button(lang.t("确认重置", "Confirm Reset"), role: resetTarget?.mode == "--hard" ? .destructive : .none) {
                 if let target = resetTarget {
                     Task { await model.resetToCommit(target.hash, mode: target.mode) }
                 }
                 resetTarget = nil
             }
-            Button("取消", role: .cancel) { resetTarget = nil }
+            Button(lang.t("取消", "Cancel"), role: .cancel) { resetTarget = nil }
         } message: {
-            Text(resetTarget?.mode == "--hard" ? "Hard Reset 会丢弃工作区与暂存区中的所有未提交改动！" : "将当前分支指针移动到目标提交。")
+            Text(resetTarget?.mode == "--hard" ? lang.t("Hard Reset 会丢弃工作区与暂存区中的所有未提交改动！", "Hard reset discards all uncommitted changes in the working tree and index!") : lang.t("将当前分支指针移动到目标提交。", "Move the current branch pointer to the target commit."))
         }
         .task {
             await model.loadHistoryIfNeeded()
@@ -289,40 +296,40 @@ struct HistoryView: View {
             model.selectCommit(row.commit)
         }
         .contextMenu {
-            Button("复制 Commit Hash") {
-                model.copyToClipboard(row.commit.hash, label: "已复制 \(row.commit.shortHash)")
+            Button(lang.t("复制 Commit Hash", "Copy Commit Hash")) {
+                model.copyToClipboard(row.commit.hash, label: lang.t("已复制 \(row.commit.shortHash)", "Copied \(row.commit.shortHash)"))
             }
-            Button("复制提交信息") {
-                model.copyToClipboard(row.commit.subject, label: "已复制提交说明")
+            Button(lang.t("复制提交信息", "Copy Commit Message")) {
+                model.copyToClipboard(row.commit.subject, label: lang.t("已复制提交说明", "Copied commit message"))
             }
             Divider()
-            Button("从此提交创建分支...") {
+            Button(lang.t("从此提交创建分支...", "Create Branch from Commit...")) {
                 model.branchStartPoint = row.commit.hash
                 model.showCreateBranchSheet = true
             }
-            Button("从此提交创建标签...") {
+            Button(lang.t("从此提交创建标签...", "Create Tag from Commit...")) {
                 model.tagTargetHash = row.commit.hash
                 model.showCreateTagSheet = true
             }
             Divider()
-            Button("检出此提交 (Detached HEAD)") {
+            Button(lang.t("检出此提交 (Detached HEAD)", "Checkout Commit (Detached HEAD)")) {
                 Task { await model.checkoutBranch(row.commit.hash) }
             }
-            Button("Cherry-pick 到当前分支") {
+            Button(lang.t("Cherry-pick 到当前分支", "Cherry-pick to Current Branch")) {
                 Task { await model.cherryPick(row.commit.hash) }
             }
-            Button("Revert 此提交") {
+            Button(lang.t("Revert 此提交", "Revert Commit")) {
                 Task { await model.revertCommit(row.commit.hash) }
             }
             Divider()
-            Menu("重置当前分支到此提交 (Reset)") {
-                Button("Soft (保留暂存区和工作区)") {
+            Menu(lang.t("重置当前分支到此提交 (Reset)", "Reset Current Branch to Commit")) {
+                Button(lang.t("Soft (保留暂存区和工作区)", "Soft (keep index and working tree)")) {
                     resetTarget = (row.commit.hash, "--soft", "Reset --soft")
                 }
-                Button("Mixed (保留工作区)") {
+                Button(lang.t("Mixed (保留工作区)", "Mixed (keep working tree)")) {
                     resetTarget = (row.commit.hash, "--mixed", "Reset --mixed")
                 }
-                Button("Hard (丢弃所有未提交改动)", role: .destructive) {
+                Button(lang.t("Hard (丢弃所有未提交改动)", "Hard (discard all uncommitted changes)"), role: .destructive) {
                     resetTarget = (row.commit.hash, "--hard", "Reset --hard")
                 }
             }
@@ -382,15 +389,15 @@ struct HistoryView: View {
             .padding(.leading, 12)
 
             HStack(spacing: 6) {
-                StatusBadgePill(text: "工作区", icon: "pencil.line", tint: Color(hex: 0xF06A4E), filled: true)
-                Text("未提交改动")
+                StatusBadgePill(text: lang.t("工作区", "Workspace"), icon: "pencil.line", tint: Color(hex: 0xF06A4E), filled: true)
+                Text(lang.t("未提交改动", "Uncommitted Changes"))
                     .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(.primary)
                 if stagedCount > 0 {
-                    StatusBadgePill(text: "已暂存 \(stagedCount)", tint: Color(hex: 0x10B981))
+                    StatusBadgePill(text: lang.t("已暂存 \(stagedCount)", "Staged \(stagedCount)"), tint: Color(hex: 0x10B981))
                 }
                 if unstagedCount > 0 {
-                    StatusBadgePill(text: "未暂存 \(unstagedCount)", tint: Color(hex: 0xF59E0B))
+                    StatusBadgePill(text: lang.t("未暂存 \(unstagedCount)", "Unstaged \(unstagedCount)"), tint: Color(hex: 0xF59E0B))
                 }
                 Spacer(minLength: 8)
             }
@@ -401,12 +408,12 @@ struct HistoryView: View {
                 .foregroundStyle(Color(hex: 0xF06A4E))
                 .frame(width: 78, alignment: .leading)
 
-            Text("当前本地")
+            Text(lang.t("当前本地", "Local"))
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
                 .frame(width: 110, alignment: .leading)
 
-            Text("实时")
+            Text(lang.t("实时", "Live"))
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(Color(hex: 0xF06A4E))
                 .frame(width: 84, alignment: .trailing)
@@ -440,7 +447,7 @@ struct HistoryView: View {
                             Text(commit.authorName)
                                 .font(.system(size: 11, weight: .medium))
                                 .foregroundStyle(.secondary)
-                            Text(DateDisplay.compactDateTimeString(from: commit.authorDate))
+                            Text(DateDisplay.compactDateTimeString(from: commit.authorDate, language: lang))
                                 .font(.system(size: 10.5))
                                 .foregroundStyle(.tertiary)
                         }
@@ -455,7 +462,7 @@ struct HistoryView: View {
 
                     Divider()
 
-                    Text("变更文件 (\(model.selectedCommitFiles.count))")
+                    Text(lang.t("变更文件 (\(model.selectedCommitFiles.count))", "Changed Files (\(model.selectedCommitFiles.count))"))
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.secondary)
 
@@ -495,7 +502,7 @@ struct HistoryView: View {
                         }
                     }
                 } else {
-                    Text("选择上方任意提交查看详情")
+                    Text(lang.t("选择上方任意提交查看详情", "Select a commit above to inspect details"))
                         .font(.system(size: 12.5))
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -538,18 +545,18 @@ struct HistoryView: View {
     private var inlineUncommittedPane: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("未提交改动 (\(model.changes.count))")
+                Text(lang.t("未提交改动 (\(model.changes.count))", "Uncommitted Changes (\(model.changes.count))"))
                     .font(.system(size: 12.5, weight: .bold))
                 Spacer()
                 if !model.unstagedFiles.isEmpty {
-                    Button("全部暂存") {
+                    Button(lang.t("全部暂存", "Stage All")) {
                         Task { await model.stageAll() }
                     }
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(Color(hex: 0xF06A4E))
                     .buttonStyle(.plain)
                 }
-                Button("完整视图") {
+                Button(lang.t("完整视图", "Full View")) {
                     model.selectedTab = .changes
                 }
                 .font(.system(size: 10.5, weight: .semibold))
@@ -574,7 +581,7 @@ struct HistoryView: View {
 
             // Quick single-line commit bar right inside History
             HStack(spacing: 6) {
-                TextField("快捷提交摘要...", text: $model.commitSummary)
+                TextField(lang.t("快捷提交摘要...", "Quick commit summary..."), text: $model.commitSummary)
                     .textFieldStyle(.plain)
                     .font(.system(size: 11.5))
                     .padding(.horizontal, 8)
@@ -586,7 +593,7 @@ struct HistoryView: View {
                         }
                     }
 
-                Button("提交") {
+                Button(lang.t("提交", "Commit")) {
                     Task { await model.submitCommit() }
                 }
                 .buttonStyle(.borderedProminent)
@@ -616,7 +623,7 @@ struct HistoryView: View {
                 .truncationMode(.middle)
             Spacer()
             if staged {
-                StatusBadgePill(text: "已暂存", tint: Color(hex: 0x10B981))
+                StatusBadgePill(text: lang.t("已暂存", "Staged"), tint: Color(hex: 0x10B981))
             }
         }
         .padding(.horizontal, 6)

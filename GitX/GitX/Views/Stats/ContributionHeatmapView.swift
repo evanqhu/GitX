@@ -6,6 +6,7 @@ struct ContributionHeatmapView: View {
     var onSelectDay: ((DailyContribution) -> Void)? = nil
 
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.appLanguage) private var lang
     @State private var hoveredDay: DailyContribution?
     @State private var selectedDayId: String?
 
@@ -13,7 +14,9 @@ struct ContributionHeatmapView: View {
     private var spacing: CGFloat { compact ? 3 : 3.5 }
     private var step: CGFloat { cellSize + spacing }
     private var cornerRadius: CGFloat { compact ? 2.5 : 3.2 }
-    private let weekdayLabels = ["日", "", "二", "", "四", "", "六"]
+    private var weekdayLabels: [String] {
+        lang.isEnglish ? ["Sun", "", "Tue", "", "Thu", "", "Sat"] : ["日", "", "二", "", "四", "", "六"]
+    }
 
     private var gridWidth: CGFloat {
         max(cellSize, CGFloat(weeks.count) * step - spacing)
@@ -33,8 +36,8 @@ struct ContributionHeatmapView: View {
                         ForEach(weeks) { week in
                             ZStack(alignment: .leading) {
                                 Color.clear.frame(width: cellSize, height: 14)
-                                if let label = week.monthLabel {
-                                    Text(label)
+                                if week.monthLabel != nil {
+                                    Text(DateDisplay.monthLabel(from: week.startDate, language: lang))
                                         .font(.system(size: 9.5, weight: .medium))
                                         .foregroundStyle(.secondary)
                                         .fixedSize()
@@ -103,9 +106,9 @@ struct ContributionHeatmapView: View {
             HStack(spacing: 12) {
                 if let hoveredDay {
                     HStack(spacing: 6) {
-                        Text(DateDisplay.fullDateString(from: hoveredDay.date))
+                        Text(DateDisplay.fullDateString(from: hoveredDay.date, language: lang))
                             .font(.system(size: 11, weight: .semibold))
-                        Text("· \(hoveredDay.count) 次提交")
+                        Text(lang.t("· \(hoveredDay.count) 次提交", "· \(hoveredDay.count) commits"))
                             .font(.system(size: 11, weight: .bold))
                             .foregroundStyle(hoveredDay.count > 0 ? Color(hex: 0x1E8E62) : .secondary)
                         if !hoveredDay.repoBreakdown.isEmpty {
@@ -121,7 +124,7 @@ struct ContributionHeatmapView: View {
                         }
                     }
                 } else {
-                    Text(compact ? "悬停格子查看当日各仓库提交分布" : "悬停查看详情，点击任意日期可查看当日仓库明细")
+                    Text(compact ? lang.t("悬停格子查看当日各仓库提交分布", "Hover cells to inspect repo commit breakdown") : lang.t("悬停查看详情，点击任意日期可查看当日仓库明细", "Hover for details, click any day for repo breakdown"))
                         .font(.system(size: 10.5))
                         .foregroundStyle(.tertiary)
                 }
@@ -129,7 +132,7 @@ struct ContributionHeatmapView: View {
                 Spacer()
 
                 HStack(spacing: 4) {
-                    Text("少")
+                    Text(lang.t("少", "Less"))
                         .font(.system(size: 9.5))
                         .foregroundStyle(.tertiary)
                     ForEach(0...4, id: \.self) { level in
@@ -137,7 +140,7 @@ struct ContributionHeatmapView: View {
                             .fill(GitXTheme.heatmapColor(level: level, scheme: scheme))
                             .frame(width: 10, height: 10)
                     }
-                    Text("多")
+                    Text(lang.t("多", "More"))
                         .font(.system(size: 9.5))
                         .foregroundStyle(.tertiary)
                 }

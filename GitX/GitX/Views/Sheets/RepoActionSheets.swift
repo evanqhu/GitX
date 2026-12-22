@@ -3,18 +3,19 @@ import SwiftUI
 struct NewGroupSheet: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appLanguage) private var lang
     @State private var name = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("新建仓库分组")
+            Text(lang.t("新建仓库分组", "New Repository Group"))
                 .font(.system(size: 16, weight: .bold))
-            TextField("分组名称（如 工作项目、个人工具）", text: $name)
+            TextField(lang.t("分组名称（如 工作项目、个人工具）", "Group name (e.g. Work, Personal)"), text: $name)
                 .textFieldStyle(.roundedBorder)
             HStack {
                 Spacer()
-                Button("取消") { dismiss() }
-                Button("创建") {
+                Button(lang.t("取消", "Cancel")) { dismiss() }
+                Button(lang.t("创建", "Create")) {
                     let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !trimmed.isEmpty {
                         store.ensureGroup(named: trimmed)
@@ -33,32 +34,33 @@ struct NewGroupSheet: View {
 struct CreateBranchSheet: View {
     @Bindable var model: RepositoryWorkspaceModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appLanguage) private var lang
 
     @State private var branchName = ""
     @State private var checkoutAfter = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("新建分支")
+            Text(lang.t("新建分支", "New Branch"))
                 .font(.system(size: 16, weight: .bold))
             if let start = model.branchStartPoint {
-                Text("基于提交：\(start.prefix(8))")
+                Text(lang.t("基于提交：\(start.prefix(8))", "From commit: \(start.prefix(8))"))
                     .font(.system(size: 11.5, design: .monospaced))
                     .foregroundStyle(.secondary)
             } else {
-                Text("基于当前分支：\(model.statusSummary.currentBranch)")
+                Text(lang.t("基于当前分支：\(model.statusSummary.currentBranch)", "From current branch: \(model.statusSummary.currentBranch)"))
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
             }
-            TextField("分支名称（如 feat/stats-panel）", text: $branchName)
+            TextField(lang.t("分支名称（如 feat/stats-panel）", "Branch name (e.g. feat/stats-panel)"), text: $branchName)
                 .textFieldStyle(.roundedBorder)
-            Toggle("创建后立即切换到该分支", isOn: $checkoutAfter)
+            Toggle(lang.t("创建后立即切换到该分支", "Checkout branch after creating"), isOn: $checkoutAfter)
                 .toggleStyle(.checkbox)
 
             HStack {
                 Spacer()
-                Button("取消") { dismiss() }
-                Button("创建分支") {
+                Button(lang.t("取消", "Cancel")) { dismiss() }
+                Button(lang.t("创建分支", "Create Branch")) {
                     let name = branchName.trimmingCharacters(in: .whitespacesAndNewlines)
                     Task {
                         await model.createBranch(name: name, startPoint: model.branchStartPoint, checkout: checkoutAfter)
@@ -77,23 +79,24 @@ struct CreateBranchSheet: View {
 struct SaveStashSheet: View {
     @Bindable var model: RepositoryWorkspaceModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appLanguage) private var lang
 
     @State private var message = ""
     @State private var includeUntracked = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("保存贮藏 (Stash)")
+            Text(lang.t("保存贮藏 (Stash)", "Save Stash"))
                 .font(.system(size: 16, weight: .bold))
-            TextField("贮藏说明（可选）", text: $message)
+            TextField(lang.t("贮藏说明（可选）", "Stash message (optional)"), text: $message)
                 .textFieldStyle(.roundedBorder)
-            Toggle("同时包含未跟踪的文件 (-u)", isOn: $includeUntracked)
+            Toggle(lang.t("同时包含未跟踪的文件 (-u)", "Include untracked files (-u)"), isOn: $includeUntracked)
                 .toggleStyle(.checkbox)
 
             HStack {
                 Spacer()
-                Button("取消") { dismiss() }
-                Button("保存贮藏") {
+                Button(lang.t("取消", "Cancel")) { dismiss() }
+                Button(lang.t("保存贮藏", "Save Stash")) {
                     Task {
                         await model.saveStash(message: message, includeUntracked: includeUntracked)
                         dismiss()
@@ -110,28 +113,29 @@ struct SaveStashSheet: View {
 struct CreateTagSheet: View {
     @Bindable var model: RepositoryWorkspaceModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appLanguage) private var lang
 
     @State private var tagName = ""
     @State private var message = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("新建标签 (Tag)")
+            Text(lang.t("新建标签 (Tag)", "New Tag"))
                 .font(.system(size: 16, weight: .bold))
             if let target = model.tagTargetHash {
-                Text("目标提交：\(target.prefix(8))")
+                Text(lang.t("目标提交：\(target.prefix(8))", "Target commit: \(target.prefix(8))"))
                     .font(.system(size: 11.5, design: .monospaced))
                     .foregroundStyle(.secondary)
             }
-            TextField("标签名称（如 v1.0.0）", text: $tagName)
+            TextField(lang.t("标签名称（如 v1.0.0）", "Tag name (e.g. v1.0.0)"), text: $tagName)
                 .textFieldStyle(.roundedBorder)
-            TextField("附注信息（可选，留空为轻量标签）", text: $message)
+            TextField(lang.t("附注信息（可选，留空为轻量标签）", "Annotation message (optional)"), text: $message)
                 .textFieldStyle(.roundedBorder)
 
             HStack {
                 Spacer()
-                Button("取消") { dismiss() }
-                Button("创建标签") {
+                Button(lang.t("取消", "Cancel")) { dismiss() }
+                Button(lang.t("创建标签", "Create Tag")) {
                     let name = tagName.trimmingCharacters(in: .whitespacesAndNewlines)
                     Task {
                         await model.createTag(name: name, target: model.tagTargetHash, message: message)
@@ -151,6 +155,7 @@ struct RepoSettingsSheet: View {
     @Bindable var model: RepositoryWorkspaceModel
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appLanguage) private var lang
 
     @State private var userName = ""
     @State private var userEmail = ""
@@ -166,23 +171,23 @@ struct RepoSettingsSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 RepoAvatarBadge(name: model.repository.name, accentIndex: model.repository.accentIndex, size: 30, cornerRadius: 8)
-                Text("\(model.repository.name) 仓库设置")
+                Text(lang.t("\(model.repository.name) 仓库设置", "\(model.repository.name) Settings"))
                     .font(.system(size: 16, weight: .bold))
                 Spacer()
             }
 
             Picker("", selection: $selectedSection) {
-                Text("身份与远端").tag(0)
+                Text(lang.t("身份与远端", "Identity & Remote")).tag(0)
                 Text(".gitignore").tag(1)
             }
             .pickerStyle(.segmented)
 
             if selectedSection == 0 {
                 Form {
-                    TextField("局部用户名 (user.name)", text: $userName, prompt: Text("留空则继承全局配置"))
-                    TextField("局部邮箱 (user.email)", text: $userEmail, prompt: Text("留空则继承全局配置"))
+                    TextField(lang.t("局部用户名 (user.name)", "Local user.name"), text: $userName, prompt: Text(lang.t("留空则继承全局配置", "Leave empty to inherit global")))
+                    TextField(lang.t("局部邮箱 (user.email)", "Local user.email"), text: $userEmail, prompt: Text(lang.t("留空则继承全局配置", "Leave empty to inherit global")))
                     if model.remotes.contains(where: { $0.name == "origin" }) {
-                        TextField("Origin 远端地址", text: $remoteURL)
+                        TextField(lang.t("Origin 远端地址", "Origin Remote URL"), text: $remoteURL)
                     }
                 }
                 .formStyle(.grouped)
@@ -199,8 +204,8 @@ struct RepoSettingsSheet: View {
 
             HStack {
                 Spacer()
-                Button("取消") { dismiss() }
-                Button("保存") {
+                Button(lang.t("取消", "Cancel")) { dismiss() }
+                Button(lang.t("保存", "Save")) {
                     Task { await save() }
                 }
                 .buttonStyle(.borderedProminent)
@@ -233,10 +238,10 @@ struct RepoSettingsSheet: View {
                 try gitignoreText.write(to: gitignoreURL, atomically: true, encoding: .utf8)
                 await model.refreshStatusAndChanges()
             }
-            store.showToast("已保存仓库设置")
+            store.showToast(lang.t("已保存仓库设置", "Saved repository settings"))
             dismiss()
         } catch {
-            store.showToast("保存失败：\(error.localizedDescription)", isError: true)
+            store.showToast(lang.t("保存失败：\(error.localizedDescription)", "Save failed: \(error.localizedDescription)"), isError: true)
         }
     }
 }

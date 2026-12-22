@@ -4,6 +4,7 @@ struct QuickSwitcherOverlay: View {
     @Environment(AppStore.self) private var store
     @Environment(WindowSession.self) private var session
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.appLanguage) private var lang
     @State private var query = ""
     @FocusState private var searchFocused: Bool
 
@@ -24,7 +25,7 @@ struct QuickSwitcherOverlay: View {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(.secondary)
-                    TextField("快速跳转到仓库...", text: $query)
+                    TextField(lang.t("快速跳转到仓库...", "Jump to repository..."), text: $query)
                         .textFieldStyle(.plain)
                         .font(.system(size: 15))
                         .focused($searchFocused)
@@ -57,7 +58,7 @@ struct QuickSwitcherOverlay: View {
                             session.selectedDestination = .dashboard
                             close()
                         } label: {
-                            switcherActionRow(title: "全局总览", subtitle: "所有仓库状态与批量操作", icon: "square.grid.2x2.fill", tint: Color(hex: 0x4A8EF7))
+                            switcherActionRow(title: lang.t("全局总览", "Overview"), subtitle: lang.t("所有仓库状态与批量操作", "All repository statuses and batch actions"), icon: "square.grid.2x2.fill", tint: Color(hex: 0x4A8EF7))
                         }
                         .buttonStyle(.plain)
 
@@ -65,7 +66,7 @@ struct QuickSwitcherOverlay: View {
                             session.selectedDestination = .globalStats
                             close()
                         } label: {
-                            switcherActionRow(title: "数据统计", subtitle: "跨仓库年度热力图与趋势", icon: "chart.bar.xaxis", tint: Color(hex: 0x39B87A))
+                            switcherActionRow(title: lang.t("数据统计", "Statistics"), subtitle: lang.t("跨仓库年度热力图与趋势", "Cross-repo yearly heatmap and trends"), icon: "chart.bar.xaxis", tint: Color(hex: 0x39B87A))
                         }
                         .buttonStyle(.plain)
 

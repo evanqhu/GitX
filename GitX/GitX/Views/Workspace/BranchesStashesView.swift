@@ -4,6 +4,7 @@ struct BranchesStashesView: View {
     @Bindable var model: RepositoryWorkspaceModel
     @Environment(AppStore.self) private var store
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.appLanguage) private var lang
 
     var body: some View {
         VStack(spacing: 12) {
@@ -13,10 +14,10 @@ struct BranchesStashesView: View {
                     selection: $model.branchesSubTab,
                     label: { tab in
                         switch tab {
-                        case .branches: return "分支 (\(model.branches.count))"
-                        case .stashes: return "贮藏 (\(model.stashes.count))"
-                        case .tags: return "标签 (\(model.tags.count))"
-                        case .remotes: return "远端 (\(model.remotes.count))"
+                        case .branches: return "\(tab.title(in: lang)) (\(model.branches.count))"
+                        case .stashes: return "\(tab.title(in: lang)) (\(model.stashes.count))"
+                        case .tags: return "\(tab.title(in: lang)) (\(model.tags.count))"
+                        case .remotes: return "\(tab.title(in: lang)) (\(model.remotes.count))"
                         }
                     }
                 )
@@ -27,7 +28,7 @@ struct BranchesStashesView: View {
                     Button {
                         Task { await model.cleanMergedBranches() }
                     } label: {
-                        Label("清理已合并分支", systemImage: "sparkles")
+                        Label(lang.t("清理已合并分支", "Clean Merged"), systemImage: "sparkles")
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
@@ -36,7 +37,7 @@ struct BranchesStashesView: View {
                         model.branchStartPoint = nil
                         model.showCreateBranchSheet = true
                     } label: {
-                        Label("新建分支", systemImage: "plus")
+                        Label(lang.t("新建分支", "New Branch"), systemImage: "plus")
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
@@ -45,7 +46,7 @@ struct BranchesStashesView: View {
                     Button {
                         model.showSaveStashSheet = true
                     } label: {
-                        Label("新建贮藏", systemImage: "archivebox.fill")
+                        Label(lang.t("新建贮藏", "New Stash"), systemImage: "archivebox.fill")
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
@@ -55,7 +56,7 @@ struct BranchesStashesView: View {
                         model.tagTargetHash = nil
                         model.showCreateTagSheet = true
                     } label: {
-                        Label("新建标签", systemImage: "tag.fill")
+                        Label(lang.t("新建标签", "New Tag"), systemImage: "tag.fill")
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
@@ -64,7 +65,7 @@ struct BranchesStashesView: View {
                     Button {
                         model.showRepoSettingsSheet = true
                     } label: {
-                        Label("管理远端与设置", systemImage: "gearshape")
+                        Label(lang.t("管理远端与设置", "Manage Remotes & Settings"), systemImage: "gearshape")
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
@@ -96,7 +97,7 @@ struct BranchesStashesView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("本地分支 (\(model.localBranches.count))")
+                    Text(lang.t("本地分支 (\(model.localBranches.count))", "Local Branches (\(model.localBranches.count))"))
                         .font(.system(size: 13, weight: .semibold))
                     ForEach(model.localBranches) { branch in
                         branchRow(branch)
@@ -106,7 +107,7 @@ struct BranchesStashesView: View {
 
                 if !model.remoteBranches.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("远程分支 (\(model.remoteBranches.count))")
+                        Text(lang.t("远程分支 (\(model.remoteBranches.count))", "Remote Branches (\(model.remoteBranches.count))"))
                             .font(.system(size: 13, weight: .semibold))
                         ForEach(model.remoteBranches) { branch in
                             branchRow(branch)
@@ -130,7 +131,7 @@ struct BranchesStashesView: View {
                     Text(branch.name)
                         .font(.system(size: 12.5, weight: branch.isCurrent ? .bold : .medium))
                     if branch.isCurrent {
-                        StatusBadgePill(text: "当前", tint: Color(hex: 0x10B981), filled: true)
+                        StatusBadgePill(text: lang.t("当前", "Current"), tint: Color(hex: 0x10B981), filled: true)
                     }
                     if branch.ahead > 0 {
                         StatusBadgePill(text: "↑\(branch.ahead)", tint: Color(hex: 0x3B82F6))
@@ -147,18 +148,18 @@ struct BranchesStashesView: View {
 
             Spacer()
 
-            Text(DateDisplay.relativeString(from: branch.lastCommitDate))
+            Text(DateDisplay.relativeString(from: branch.lastCommitDate, language: lang))
                 .font(.system(size: 10.5))
                 .foregroundStyle(.tertiary)
 
             if !branch.isCurrent {
-                Button("切换") {
+                Button(lang.t("切换", "Checkout")) {
                     Task { await model.checkoutBranch(branch.name) }
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.mini)
 
-                Button("合并到当前") {
+                Button(lang.t("合并到当前", "Merge")) {
                     Task { await model.mergeBranch(branch.name) }
                 }
                 .buttonStyle(.bordered)
@@ -173,7 +174,7 @@ struct BranchesStashesView: View {
                             .foregroundStyle(Color(hex: 0xEF4444))
                     }
                     .buttonStyle(.plain)
-                    .help("删除本地分支")
+                    .help(lang.t("删除本地分支", "Delete Local Branch"))
                 }
             }
         }
@@ -186,7 +187,7 @@ struct BranchesStashesView: View {
         HSplitView {
             VStack(alignment: .leading, spacing: 8) {
                 if model.stashes.isEmpty {
-                    Text("当前没有保存的贮藏")
+                    Text(lang.t("当前没有保存的贮藏", "No stashes saved"))
                         .font(.system(size: 12.5))
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -201,7 +202,7 @@ struct BranchesStashesView: View {
                                             .font(.system(size: 10.5, weight: .bold, design: .monospaced))
                                             .foregroundStyle(Color(hex: 0x8B5CF6))
                                         Spacer()
-                                        Text(DateDisplay.relativeString(from: stash.date))
+                                        Text(DateDisplay.relativeString(from: stash.date, language: lang))
                                             .font(.system(size: 10))
                                             .foregroundStyle(.tertiary)
                                     }
@@ -209,9 +210,9 @@ struct BranchesStashesView: View {
                                         .font(.system(size: 12, weight: .medium))
                                         .lineLimit(2)
                                     HStack(spacing: 6) {
-                                        Button("应用") { Task { await model.applyStash(stash) } }
+                                        Button(lang.t("应用", "Apply")) { Task { await model.applyStash(stash) } }
                                             .buttonStyle(.bordered).controlSize(.mini)
-                                        Button("弹出") { Task { await model.popStash(stash) } }
+                                        Button(lang.t("弹出", "Pop")) { Task { await model.popStash(stash) } }
                                             .buttonStyle(.borderedProminent).controlSize(.mini)
                                         Spacer()
                                         Button(role: .destructive) {
@@ -254,7 +255,7 @@ struct BranchesStashesView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
                 if model.tags.isEmpty {
-                    Text("暂无标签")
+                    Text(lang.t("暂无标签", "No tags yet"))
                         .font(.system(size: 12.5))
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, minHeight: 120)
@@ -279,10 +280,10 @@ struct BranchesStashesView: View {
                                 }
                             }
                             Spacer()
-                            Text(DateDisplay.relativeString(from: tag.date))
+                            Text(DateDisplay.relativeString(from: tag.date, language: lang))
                                 .font(.system(size: 10.5))
                                 .foregroundStyle(.tertiary)
-                            Button("推送") {
+                            Button(lang.t("推送", "Push")) {
                                 Task { await model.pushTag(tag.name) }
                             }
                             .buttonStyle(.bordered)
@@ -310,7 +311,7 @@ struct BranchesStashesView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
                 if model.remotes.isEmpty {
-                    Text("尚未配置远程仓库")
+                    Text(lang.t("尚未配置远程仓库", "No remotes configured"))
                         .font(.system(size: 12.5))
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, minHeight: 120)
@@ -329,16 +330,16 @@ struct BranchesStashesView: View {
                                     .textSelection(.enabled)
                             }
                             Spacer()
-                            Button("复制地址") {
-                                model.copyToClipboard(remote.fetchURL, label: "已复制远端地址")
+                            Button(lang.t("复制地址", "Copy URL")) {
+                                model.copyToClipboard(remote.fetchURL, label: lang.t("已复制远端地址", "Copied remote URL"))
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
-                            Button("在浏览器打开") {
+                            Button(lang.t("在浏览器打开", "Open in Browser")) {
                                 if let url = GitService.convertRemoteToWebURL(remote.fetchURL) {
                                     NSWorkspace.shared.open(url)
                                 } else {
-                                    store.showToast("无法转换为网页地址", isError: true)
+                                    store.showToast(lang.t("无法转换为网页地址", "Cannot convert to web URL"), isError: true)
                                 }
                             }
                             .buttonStyle(.borderedProminent)

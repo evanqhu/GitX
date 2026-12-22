@@ -4,6 +4,7 @@ struct RepositoryWorkspaceView: View {
     @Bindable var model: RepositoryWorkspaceModel
     @Environment(AppStore.self) private var store
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.appLanguage) private var lang
     @State private var confirmForcePush = false
 
     private var repository: SavedRepository { model.repository }
@@ -43,12 +44,12 @@ struct RepositoryWorkspaceView: View {
                     Image(systemName: "folder.badge.questionmark")
                         .font(.system(size: 38))
                         .foregroundStyle(Color(hex: 0xF59E0B))
-                    Text("仓库已被移动或已删除")
+                    Text(lang.t("仓库已被移动或已删除", "Repository moved or deleted"))
                         .font(.system(size: 17, weight: .bold))
                     Text(repository.path)
                         .font(.system(size: 12, design: .monospaced))
                         .foregroundStyle(.secondary)
-                    Button("从列表移除记录", role: .destructive) {
+                    Button(lang.t("从列表移除记录", "Remove from List"), role: .destructive) {
                         store.removeRepository(repository.id)
                     }
                     .buttonStyle(.borderedProminent)
@@ -109,16 +110,16 @@ struct RepositoryWorkspaceView: View {
             RepoSettingsSheet(model: model)
         }
         .confirmationDialog(
-            "确认使用 --force-with-lease 强制推送？",
+            lang.t("确认使用 --force-with-lease 强制推送？", "Confirm force push with --force-with-lease?"),
             isPresented: $confirmForcePush,
             titleVisibility: .visible
         ) {
-            Button("确认强制推送", role: .destructive) {
+            Button(lang.t("确认强制推送", "Force Push"), role: .destructive) {
                 Task { await model.push(forceWithLease: true) }
             }
-            Button("取消", role: .cancel) {}
+            Button(lang.t("取消", "Cancel"), role: .cancel) {}
         } message: {
-            Text("强制推送可能会覆盖远端分支上的提交历史，请确保你了解风险。")
+            Text(lang.t("强制推送可能会覆盖远端分支上的提交历史，请确保你了解风险。", "Force pushing may overwrite remote branch history. Make sure you understand the risk."))
         }
         .task {
             await model.loadInitialIfNeeded()
@@ -141,7 +142,7 @@ struct RepositoryWorkspaceView: View {
 
                             // Branch quick switcher menu
                             Menu {
-                                Section("本地分支") {
+                                Section(lang.t("本地分支", "Local Branches")) {
                                     ForEach(model.localBranches) { branch in
                                         Button {
                                             if !branch.isCurrent {
@@ -162,7 +163,7 @@ struct RepositoryWorkspaceView: View {
                                     model.branchStartPoint = nil
                                     model.showCreateBranchSheet = true
                                 } label: {
-                                    Label("新建分支...", systemImage: "plus")
+                                    Label(lang.t("新建分支...", "New Branch..."), systemImage: "plus")
                                 }
                             } label: {
                                 HStack(spacing: 4) {
@@ -197,7 +198,7 @@ struct RepositoryWorkspaceView: View {
                     // Primary Git Action Group
                     HStack(spacing: 2) {
                         WorkspaceSplitActionButton(
-                            title: "拉取",
+                            title: lang.t("拉取", "Pull"),
                             icon: "arrow.down.circle",
                             badge: model.statusSummary.behindCount,
                             badgeTint: Color(hex: 0x8B5CF6),
@@ -205,12 +206,12 @@ struct RepositoryWorkspaceView: View {
                             disabled: model.isBusy,
                             primaryAction: { Task { await model.pull(rebase: false) } }
                         ) {
-                            Button("Pull (默认合并)") { Task { await model.pull(rebase: false) } }
+                            Button(lang.t("Pull (默认合并)", "Pull (Merge)")) { Task { await model.pull(rebase: false) } }
                             Button("Pull --rebase") { Task { await model.pull(rebase: true) } }
                         }
 
                         WorkspaceSplitActionButton(
-                            title: "推送",
+                            title: lang.t("推送", "Push"),
                             icon: "arrow.up.circle",
                             badge: model.statusSummary.aheadCount,
                             badgeTint: Color(hex: 0x3B82F6),
@@ -219,9 +220,9 @@ struct RepositoryWorkspaceView: View {
                             primaryAction: { Task { await model.push() } }
                         ) {
                             Button("Push") { Task { await model.push() } }
-                            Button("Push 并推送标签 (--tags)") { Task { await model.push(tags: true) } }
+                            Button(lang.t("Push 并推送标签 (--tags)", "Push with Tags (--tags)")) { Task { await model.push(tags: true) } }
                             Divider()
-                            Button("强制推送 (--force-with-lease)", role: .destructive) {
+                            Button(lang.t("强制推送 (--force-with-lease)", "Force Push (--force-with-lease)"), role: .destructive) {
                                 confirmForcePush = true
                             }
                         }
@@ -231,7 +232,7 @@ struct RepositoryWorkspaceView: View {
                             .padding(.horizontal, 4)
 
                         WorkspaceToolbarPillButton(
-                            title: "抓取",
+                            title: lang.t("抓取", "Fetch"),
                             icon: "arrow.triangle.2.circlepath",
                             disabled: model.isBusy
                         ) {
@@ -239,7 +240,7 @@ struct RepositoryWorkspaceView: View {
                         }
 
                         WorkspaceToolbarPillButton(
-                            title: "贮藏",
+                            title: lang.t("贮藏", "Stash"),
                             icon: "archivebox",
                             disabled: model.isBusy
                         ) {
@@ -247,7 +248,7 @@ struct RepositoryWorkspaceView: View {
                         }
 
                         WorkspaceToolbarPillButton(
-                            title: "分支",
+                            title: lang.t("分支", "Branch"),
                             icon: "plus.circle",
                             disabled: model.isBusy
                         ) {
@@ -260,19 +261,19 @@ struct RepositoryWorkspaceView: View {
 
                     // Secondary Utility Icons Group
                     HStack(spacing: 1) {
-                        WorkspaceIconPillButton(symbol: "folder", help: "在 Finder 中显示") {
+                        WorkspaceIconPillButton(symbol: "folder", help: lang.t("在 Finder 中显示", "Reveal in Finder")) {
                             store.openInFinder(repository)
                         }
-                        WorkspaceIconPillButton(symbol: "terminal", help: "在终端中打开") {
+                        WorkspaceIconPillButton(symbol: "terminal", help: lang.t("在终端中打开", "Open in Terminal")) {
                             store.openInTerminal(repository)
                         }
-                        WorkspaceIconPillButton(symbol: "globe", help: "在浏览器打开远端") {
+                        WorkspaceIconPillButton(symbol: "globe", help: lang.t("在浏览器打开远端", "Open Remote in Browser")) {
                             store.openRemoteInBrowser(repository)
                         }
-                        WorkspaceIconPillButton(symbol: "gearshape", help: "仓库设置") {
+                        WorkspaceIconPillButton(symbol: "gearshape", help: lang.t("仓库设置", "Repository Settings")) {
                             model.showRepoSettingsSheet = true
                         }
-                        WorkspaceIconPillButton(symbol: "arrow.clockwise", help: "刷新") {
+                        WorkspaceIconPillButton(symbol: "arrow.clockwise", help: lang.t("刷新", "Refresh")) {
                             Task { await model.refreshAll() }
                         }
                     }
@@ -290,9 +291,9 @@ struct RepositoryWorkspaceView: View {
                     selection: $model.selectedTab,
                     label: { tab in
                         if tab == .changes && model.statusSummary.totalDirtyCount > 0 {
-                            return "\(tab.rawValue) (\(model.statusSummary.totalDirtyCount))"
+                            return "\(tab.title(in: lang)) (\(model.statusSummary.totalDirtyCount))"
                         }
-                        return tab.rawValue
+                        return tab.title(in: lang)
                     },
                     icon: { $0.icon }
                 )
@@ -306,7 +307,7 @@ struct RepositoryWorkspaceView: View {
                         HStack(spacing: 4) {
                             Image(systemName: "sidebar.squares.leading")
                                 .font(.system(size: 11, weight: .semibold))
-                            Text("分支栏")
+                            Text(lang.t("分支栏", "Refs"))
                                 .font(.system(size: 11, weight: .semibold))
                         }
                         .foregroundStyle(store.showRepoRefDrawer ? Color(hex: 0x2563EB) : Color.secondary)
@@ -320,7 +321,7 @@ struct RepositoryWorkspaceView: View {
                         )
                     }
                     .buttonStyle(.plain)
-                    .help("显示/隐藏分支与贮藏侧栏 (⌥⌘B)")
+                    .help(lang.t("显示/隐藏分支与贮藏侧栏 (⌥⌘B)", "Show/Hide Branches & Stashes Drawer (⌥⌘B)"))
                 }
 
                 Spacer()
@@ -338,17 +339,17 @@ struct RepositoryWorkspaceView: View {
                 } else {
                     HStack(spacing: 6) {
                         if model.statusSummary.aheadCount > 0 {
-                            StatusBadgePill(text: "待推送 \(model.statusSummary.aheadCount)", icon: "arrow.up", tint: Color(hex: 0x3B82F6))
+                            StatusBadgePill(text: lang.t("待推送 \(model.statusSummary.aheadCount)", "Ahead \(model.statusSummary.aheadCount)"), icon: "arrow.up", tint: Color(hex: 0x3B82F6))
                         }
                         if model.statusSummary.behindCount > 0 {
-                            StatusBadgePill(text: "待拉取 \(model.statusSummary.behindCount)", icon: "arrow.down", tint: Color(hex: 0x8B5CF6))
+                            StatusBadgePill(text: lang.t("待拉取 \(model.statusSummary.behindCount)", "Behind \(model.statusSummary.behindCount)"), icon: "arrow.down", tint: Color(hex: 0x8B5CF6))
                         }
                         if model.statusSummary.conflictedCount > 0 {
-                            StatusBadgePill(text: "冲突 \(model.statusSummary.conflictedCount)", icon: "exclamationmark.triangle.fill", tint: Color(hex: 0xEF4444), filled: true)
+                            StatusBadgePill(text: lang.t("冲突 \(model.statusSummary.conflictedCount)", "\(model.statusSummary.conflictedCount) conflicts"), icon: "exclamationmark.triangle.fill", tint: Color(hex: 0xEF4444), filled: true)
                         } else if model.statusSummary.totalDirtyCount > 0 {
-                            StatusBadgePill(text: "\(model.statusSummary.totalDirtyCount) 处未提交改动", icon: "circle.fill", tint: Color(hex: 0xF06A4E))
+                            StatusBadgePill(text: lang.t("\(model.statusSummary.totalDirtyCount) 处未提交改动", "\(model.statusSummary.totalDirtyCount) uncommitted changes"), icon: "circle.fill", tint: Color(hex: 0xF06A4E))
                         } else {
-                            StatusBadgePill(text: "工作区干净", icon: "checkmark.circle.fill", tint: Color(hex: 0x10B981))
+                            StatusBadgePill(text: lang.t("工作区干净", "Clean"), icon: "checkmark.circle.fill", tint: Color(hex: 0x10B981))
                         }
                     }
                 }

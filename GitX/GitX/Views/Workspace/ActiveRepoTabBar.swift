@@ -32,6 +32,7 @@ struct ActiveRepoTabBar: View {
     @Environment(WindowSession.self) private var session
     @Environment(\.colorScheme) private var scheme
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.appLanguage) private var lang
 
     @State private var dropTargetTabId: UUID?
     @State private var isDropTargetedEnd = false
@@ -186,7 +187,7 @@ struct ActiveRepoTabBar: View {
                     .background(GitXTheme.subtleFill(scheme: scheme), in: Capsule())
                 }
                 .buttonStyle(.plain)
-                .help("在最近两个项目间快速切换 (⌃Tab)")
+                .help(lang.t("在最近两个项目间快速切换 (⌃Tab)", "Switch between the two most recent repositories (⌃Tab)"))
                 .fixedSize(horizontal: true, vertical: false)
             }
         }
@@ -219,6 +220,7 @@ private struct ActiveRepoTabChip: View {
     @Environment(WindowSession.self) private var session
     @Environment(\.colorScheme) private var scheme
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.appLanguage) private var lang
     @State private var isHovered = false
 
     private var accent: Color {
@@ -304,7 +306,7 @@ private struct ActiveRepoTabChip: View {
                 .padding(.trailing, 7)
                 .opacity(showCloseButton ? 1 : 0)
                 .allowsHitTesting(showCloseButton)
-                .help("关闭标签 (⌘⇧W)")
+                .help(lang.t("关闭标签 (⌘⇧W)", "Close Tab (⌘⇧W)"))
             }
         }
         .background {
@@ -352,7 +354,7 @@ private struct ActiveRepoTabChip: View {
             }
         }
         .contextMenu {
-            Button("在新窗口中打开") {
+            Button(lang.t("在新窗口中打开", "Open in New Window")) {
                 if let newId = store.detachTabToNewWindow(repo.id, from: session.id) {
                     openWindow(id: "workspace-window", value: newId)
                 } else {
@@ -363,9 +365,9 @@ private struct ActiveRepoTabChip: View {
 
             let others = store.otherWindowSessions(excluding: session.id)
             if !others.isEmpty {
-                Menu("移动到窗口") {
+                Menu(lang.t("移动到窗口", "Move to Window")) {
                     ForEach(others) { target in
-                        Button(target.isPrimary ? "主窗口 (\(target.displayTitle(in: store.repositories)))" : "窗口：\(target.displayTitle(in: store.repositories))") {
+                        Button(target.isPrimary ? lang.t("主窗口 (\(target.displayTitle(in: store.repositories)))", "Main Window (\(target.displayTitle(in: store.repositories)))") : lang.t("窗口：\(target.displayTitle(in: store.repositories))", "Window: \(target.displayTitle(in: store.repositories))")) {
                             store.transferTab(repo.id, from: session.id, to: target.id, before: nil)
                         }
                     }
@@ -374,17 +376,17 @@ private struct ActiveRepoTabChip: View {
 
             Divider()
 
-            Button(isPinned ? "取消固定标签" : "固定标签") {
+            Button(isPinned ? lang.t("取消固定标签", "Unpin Tab") : lang.t("固定标签", "Pin Tab")) {
                 store.togglePinTab(repo.id, in: session)
             }
             Divider()
-            Button("关闭标签") {
+            Button(lang.t("关闭标签", "Close Tab")) {
                 store.closeTab(repo.id, in: session)
             }
-            Button("关闭其他标签") {
+            Button(lang.t("关闭其他标签", "Close Other Tabs")) {
                 store.closeOtherTabs(keeping: repo.id, in: session)
             }
-            Button("关闭全部未固定标签") {
+            Button(lang.t("关闭全部未固定标签", "Close Unpinned Tabs")) {
                 store.closeAllUnpinnedTabs(in: session)
             }
         }
@@ -870,7 +872,7 @@ private final class TabDragSourceNSView: NSView {
                 hoveredInsertBeforeRepoId: insertBefore,
                 willTearOffToNewWindow: false
             )
-            return (.transferToWindow(targetSessionId: hitSessionId, before: insertBefore), state, "松手移入窗口", Color(hex: 0x3B82F6))
+            return (.transferToWindow(targetSessionId: hitSessionId, before: insertBefore), state, L10n.t("松手移入窗口", "Drop to move"), Color(hex: 0x3B82F6))
         }
 
         if hitSessionId == sessionId, let sourceFrame = store.windowFrame(for: sessionId) {
@@ -896,7 +898,7 @@ private final class TabDragSourceNSView: NSView {
                     hoveredInsertBeforeRepoId: nil,
                     willTearOffToNewWindow: true
                 )
-                return (.tearOff, state, "松手新建窗口", Color(hex: 0xF06A4E))
+                return (.tearOff, state, L10n.t("松手新建窗口", "Drop for new window"), Color(hex: 0xF06A4E))
             } else {
                 let state = ActiveTabDragState(
                     repoId: repoId,
@@ -918,7 +920,7 @@ private final class TabDragSourceNSView: NSView {
                 hoveredInsertBeforeRepoId: nil,
                 willTearOffToNewWindow: true
             )
-            return (.tearOff, state, "松手新建窗口", Color(hex: 0xF06A4E))
+            return (.tearOff, state, L10n.t("松手新建窗口", "Drop for new window"), Color(hex: 0xF06A4E))
         } else {
             let state = ActiveTabDragState(
                 repoId: repoId,
@@ -927,7 +929,7 @@ private final class TabDragSourceNSView: NSView {
                 hoveredInsertBeforeRepoId: nil,
                 willTearOffToNewWindow: false
             )
-            return (.moveSoleWindow, state, "松手移动窗口", Color(hex: 0x3B82F6))
+            return (.moveSoleWindow, state, L10n.t("松手移动窗口", "Drop to move window"), Color(hex: 0x3B82F6))
         }
     }
 }

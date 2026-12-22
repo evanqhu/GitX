@@ -3,6 +3,7 @@ import SwiftUI
 struct ChangesView: View {
     @Bindable var model: RepositoryWorkspaceModel
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.appLanguage) private var lang
     @State private var filePendingDiscard: GitFileChange?
 
     var body: some View {
@@ -14,7 +15,7 @@ struct ChangesView: View {
                         Image(systemName: "magnifyingglass")
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
-                        TextField("过滤文件...", text: $model.fileFilterText)
+                        TextField(lang.t("过滤文件...", "Filter files..."), text: $model.fileFilterText)
                             .textFieldStyle(.plain)
                             .font(.system(size: 11.5))
                     }
@@ -32,29 +33,29 @@ struct ChangesView: View {
                             .background(GitXTheme.subtleFill(scheme: scheme), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                     }
                     .buttonStyle(.plain)
-                    .help(model.useTreeView ? "切换为平铺列表" : "切换为目录树视图")
+                    .help(model.useTreeView ? lang.t("切换为平铺列表", "Switch to Flat List") : lang.t("切换为目录树视图", "Switch to Tree View"))
                 }
 
                 // Staged & Unstaged sections (virtualized LazyVStack)
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 12) {
                         fileSection(
-                            title: "已暂存 (Staged)",
+                            title: lang.t("已暂存 (Staged)", "Staged"),
                             files: model.stagedFiles,
                             treeRows: model.stagedTreeRows,
                             staged: true,
                             accent: Color(hex: 0x10B981),
-                            bulkTitle: "全部取消",
+                            bulkTitle: lang.t("全部取消", "Unstage All"),
                             bulkAction: { Task { await model.unstageAll() } }
                         )
 
                         fileSection(
-                            title: "未暂存 / 未跟踪",
+                            title: lang.t("未暂存 / 未跟踪", "Unstaged / Untracked"),
                             files: model.unstagedFiles,
                             treeRows: model.unstagedTreeRows,
                             staged: false,
                             accent: Color(hex: 0xF06A4E),
-                            bulkTitle: "全部暂存",
+                            bulkTitle: lang.t("全部暂存", "Stage All"),
                             bulkAction: { Task { await model.stageAll() } }
                         )
                     }
@@ -93,9 +94,9 @@ struct ChangesView: View {
                         Image(systemName: "checkmark.seal.fill")
                             .font(.system(size: 36))
                             .foregroundStyle(Color(hex: 0x10B981).opacity(0.7))
-                        Text(model.changes.isEmpty ? "工作区非常干净" : "在左侧选择文件查看 Diff")
+                        Text(model.changes.isEmpty ? lang.t("工作区非常干净", "Working Tree Is Clean") : lang.t("在左侧选择文件查看 Diff", "Select a file on the left to view diff"))
                             .font(.system(size: 14, weight: .semibold))
-                        Text(model.changes.isEmpty ? "当前没有未提交的本地修改" : "支持按代码块（Hunk）直接暂存、取消暂存或回滚")
+                        Text(model.changes.isEmpty ? lang.t("当前没有未提交的本地修改", "No uncommitted local changes") : lang.t("支持按代码块（Hunk）直接暂存、取消暂存或回滚", "Stage, unstage, or discard individual hunks"))
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                     }
@@ -109,22 +110,22 @@ struct ChangesView: View {
             .frame(minWidth: 420)
         }
         .confirmationDialog(
-            "确认丢弃「\(filePendingDiscard?.fileName ?? "")」的改动？",
+            lang.t("确认丢弃「\(filePendingDiscard?.fileName ?? "")」的改动？", "Discard changes in \"\(filePendingDiscard?.fileName ?? "")\"?"),
             isPresented: Binding(
                 get: { filePendingDiscard != nil },
                 set: { if !$0 { filePendingDiscard = nil } }
             ),
             titleVisibility: .visible
         ) {
-            Button(filePendingDiscard?.isUntracked == true ? "移到废纸篓" : "确认丢弃改动", role: .destructive) {
+            Button(filePendingDiscard?.isUntracked == true ? lang.t("移到废纸篓", "Move to Trash") : lang.t("确认丢弃改动", "Discard Changes"), role: .destructive) {
                 if let file = filePendingDiscard {
                     Task { await model.discardFile(file) }
                 }
                 filePendingDiscard = nil
             }
-            Button("取消", role: .cancel) { filePendingDiscard = nil }
+            Button(lang.t("取消", "Cancel"), role: .cancel) { filePendingDiscard = nil }
         } message: {
-            Text(filePendingDiscard?.isUntracked == true ? "未跟踪的文件将被移动到系统废纸篓。" : "此操作将还原工作区中未暂存的修改，且无法撤销。")
+            Text(filePendingDiscard?.isUntracked == true ? lang.t("未跟踪的文件将被移动到系统废纸篓。", "Untracked file will be moved to Trash.") : lang.t("此操作将还原工作区中未暂存的修改，且无法撤销。", "This will revert unstaged changes in the working tree and cannot be undone."))
         }
     }
 
@@ -161,7 +162,7 @@ struct ChangesView: View {
             .padding(.horizontal, 4)
 
             if files.isEmpty {
-                Text(staged ? "暂无已暂存文件" : "没有未暂存改动")
+                Text(staged ? lang.t("暂无已暂存文件", "No staged files") : lang.t("没有未暂存改动", "No unstaged changes"))
                     .font(.system(size: 11))
                     .foregroundStyle(.tertiary)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -217,7 +218,7 @@ struct ChangesView: View {
                     .foregroundStyle(staged ? Color(hex: 0x10B981) : .secondary)
             }
             .buttonStyle(.plain)
-            .help(staged ? "取消暂存" : "暂存文件")
+            .help(staged ? lang.t("取消暂存", "Unstage") : lang.t("暂存文件", "Stage File"))
 
             Text(kind.label)
                 .font(.system(size: 9.5, weight: .bold, design: .monospaced))
@@ -250,7 +251,7 @@ struct ChangesView: View {
                         .padding(4)
                 }
                 .buttonStyle(.plain)
-                .help(file.isUntracked ? "移到废纸篓" : "丢弃改动")
+                .help(file.isUntracked ? lang.t("移到废纸篓", "Move to Trash") : lang.t("丢弃改动", "Discard Changes"))
             }
         }
         .padding(.leading, indent + 6)
@@ -267,19 +268,19 @@ struct ChangesView: View {
             model.selectFile(file, staged: staged)
         }
         .contextMenu {
-            Button(staged ? "取消暂存" : "暂存文件") {
+            Button(staged ? lang.t("取消暂存", "Unstage") : lang.t("暂存文件", "Stage File")) {
                 Task {
                     if staged { await model.unstageFile(file) } else { await model.stageFile(file) }
                 }
             }
             if !staged {
-                Button(file.isUntracked ? "移到废纸篓" : "丢弃改动", role: .destructive) {
+                Button(file.isUntracked ? lang.t("移到废纸篓", "Move to Trash") : lang.t("丢弃改动", "Discard Changes"), role: .destructive) {
                     filePendingDiscard = file
                 }
             }
             Divider()
-            Button("复制相对路径") {
-                model.copyToClipboard(file.path, label: "已复制路径")
+            Button(lang.t("复制相对路径", "Copy Relative Path")) {
+                model.copyToClipboard(file.path, label: lang.t("已复制路径", "Copied path"))
             }
         }
     }
@@ -300,11 +301,12 @@ private struct CommitComposerView: View {
     @Bindable var model: RepositoryWorkspaceModel
     @Environment(AppStore.self) private var store
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.appLanguage) private var lang
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("提交说明")
+                Text(lang.t("提交说明", "Commit Message"))
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -318,7 +320,7 @@ private struct CommitComposerView: View {
                             Image(systemName: "sparkles")
                                 .font(.system(size: 10.5, weight: .semibold))
                         }
-                        Text(model.isGeneratingAI ? "生成中..." : "AI 生成")
+                        Text(model.isGeneratingAI ? lang.t("生成中...", "Generating...") : lang.t("AI 生成", "AI Generate"))
                             .font(.system(size: 10.5, weight: .semibold))
                     }
                     .foregroundStyle(Color(hex: 0x8A63F2))
@@ -328,10 +330,10 @@ private struct CommitComposerView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(model.isGeneratingAI)
-                .help(store.settings.aiConfig.isEnabled ? "根据已暂存 Diff 生成提交信息" : "请先在设置中启用 AI 助手")
+                .help(store.settings.aiConfig.isEnabled ? lang.t("根据已暂存 Diff 生成提交信息", "Generate commit message from staged diff") : lang.t("请先在设置中启用 AI 助手", "Enable AI Assistant in Settings first"))
             }
 
-            TextField("摘要（如 feat(ui): 优化仓库卡片状态）", text: $model.commitSummary)
+            TextField(lang.t("摘要（如 feat(ui): 优化仓库卡片状态）", "Summary (e.g. feat(ui): refine repo card status)"), text: $model.commitSummary)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12.5, weight: .medium))
                 .padding(.horizontal, 10)
@@ -358,7 +360,7 @@ private struct CommitComposerView: View {
                 .toggleStyle(.checkbox)
                 .font(.system(size: 11))
 
-                Toggle("提交后推送", isOn: $model.pushAfterCommit)
+                Toggle(lang.t("提交后推送", "Push after commit"), isOn: $model.pushAfterCommit)
                     .toggleStyle(.checkbox)
                     .font(.system(size: 11))
 
@@ -367,7 +369,7 @@ private struct CommitComposerView: View {
                 Button {
                     Task { await model.submitCommit() }
                 } label: {
-                    Text(model.isAmend ? "修补提交" : (model.pushAfterCommit ? "提交并推送" : "提交"))
+                    Text(model.isAmend ? lang.t("修补提交", "Amend") : (model.pushAfterCommit ? lang.t("提交并推送", "Commit & Push") : lang.t("提交", "Commit")))
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 14)

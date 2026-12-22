@@ -15,6 +15,7 @@ struct StatsDashboardView: View {
     @Environment(AppStore.self) private var store
     @Environment(WindowSession.self) private var session
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.appLanguage) private var lang
     @State private var selectedDay: DailyContribution?
 
     private var stats: StatsSnapshot? {
@@ -40,15 +41,15 @@ struct StatsDashboardView: View {
 
     private var titleText: String {
         switch mode {
-        case .global: return "全局提交统计"
-        case let .singleRepo(repo): return "\(repo.name) 仓库洞察"
+        case .global: return lang.t("全局提交统计", "Global Commit Statistics")
+        case let .singleRepo(repo): return lang.t("\(repo.name) 仓库洞察", "\(repo.name) Insights")
         }
     }
 
     private var subtitleText: String {
         switch mode {
-        case .global: return "汇总全部本地仓库近一年的提交活动、连续天数与项目投入分布"
-        case .singleRepo: return "分析本仓库近一年的提交热力图、周频次趋势、贡献者与热点文件"
+        case .global: return lang.t("汇总全部本地仓库近一年的提交活动、连续天数与项目投入分布", "Commit activity, streaks, and repository breakdown across the past year")
+        case .singleRepo: return lang.t("分析本仓库近一年的提交热力图、周频次趋势、贡献者与热点文件", "Yearly commit heatmap, weekly trend, contributors, and hot files")
         }
     }
 
@@ -78,7 +79,7 @@ struct StatsDashboardView: View {
                             HStack(spacing: 5) {
                                 Image(systemName: "arrow.clockwise")
                                     .font(.system(size: 11.5, weight: .semibold))
-                                Text(isLoading ? "统计中..." : "刷新数据")
+                                Text(isLoading ? lang.t("统计中...", "Calculating...") : lang.t("刷新数据", "Refresh"))
                                     .font(.system(size: 12, weight: .semibold))
                             }
                             .foregroundStyle(.white)
@@ -92,24 +93,24 @@ struct StatsDashboardView: View {
                 } content: {
                     HStack(spacing: 12) {
                         HeroKPITile(
-                            title: "近一年总提交",
+                            title: lang.t("近一年总提交", "Commits (Past Year)"),
                             value: "\(stats?.totalCommits ?? 0)",
-                            subtitle: "活跃 \(stats?.activeDays ?? 0) 天"
+                            subtitle: lang.t("活跃 \(stats?.activeDays ?? 0) 天", "\(stats?.activeDays ?? 0) active days")
                         )
                         HeroKPITile(
-                            title: "当前连续提交",
+                            title: lang.t("当前连续提交", "Current Streak"),
                             value: "\(stats?.currentStreak ?? 0)",
-                            subtitle: "天"
+                            subtitle: lang.t("天", "days")
                         )
                         HeroKPITile(
-                            title: "最长连续提交",
+                            title: lang.t("最长连续提交", "Longest Streak"),
                             value: "\(stats?.longestStreak ?? 0)",
-                            subtitle: "天"
+                            subtitle: lang.t("天", "days")
                         )
                         HeroKPITile(
-                            title: "近 7 天 / 今日",
+                            title: lang.t("近 7 天 / 今日", "Last 7 Days / Today"),
                             value: "\(stats?.weekCommits ?? 0)",
-                            subtitle: "今日 +\(stats?.todayCommits ?? 0)"
+                            subtitle: lang.t("今日 +\(stats?.todayCommits ?? 0)", "Today +\(stats?.todayCommits ?? 0)")
                         )
                     }
                 }
@@ -117,7 +118,7 @@ struct StatsDashboardView: View {
                 // Full-width Heatmap Card
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
-                        Label("年度提交热力图（52 周）", systemImage: "square.grid.3x3.fill")
+                        Label(lang.t("年度提交热力图（52 周）", "Yearly Commit Heatmap (52 Weeks)"), systemImage: "square.grid.3x3.fill")
                             .font(.system(size: 14.5, weight: .semibold))
                         Spacer()
                         if isLoading {
@@ -130,12 +131,12 @@ struct StatsDashboardView: View {
                             selectedDay = day
                         }
                     } else if !isLoading {
-                        Text("暂无提交记录可展示")
+                        Text(lang.t("暂无提交记录可展示", "No commits to display"))
                             .font(.system(size: 13))
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, minHeight: 110)
                     } else {
-                        ProgressView("正在分析 Git 提交日志...")
+                        ProgressView(lang.t("正在分析 Git 提交日志...", "Analyzing Git commit history..."))
                             .frame(maxWidth: .infinity, minHeight: 110)
                     }
 
@@ -143,9 +144,9 @@ struct StatsDashboardView: View {
                         Divider().padding(.vertical, 4)
                         HStack(alignment: .center, spacing: 12) {
                             VStack(alignment: .leading, spacing: 3) {
-                                Text(DateDisplay.fullDateString(from: day.date))
+                                Text(DateDisplay.fullDateString(from: day.date, language: lang))
                                     .font(.system(size: 12.5, weight: .bold))
-                                Text(day.count == 0 ? "当天没有提交记录" : "共 \(day.count) 次提交")
+                                Text(day.count == 0 ? lang.t("当天没有提交记录", "No commits on this day") : lang.t("共 \(day.count) 次提交", "\(day.count) commits"))
                                     .font(.system(size: 11.5))
                                     .foregroundStyle(.secondary)
                             }
@@ -168,12 +169,12 @@ struct StatsDashboardView: View {
                     HStack(alignment: .top, spacing: 16) {
                         // Weekly Trend Chart (Swift Charts)
                         VStack(alignment: .leading, spacing: 12) {
-                            Label("近 12 周提交趋势", systemImage: "chart.bar.fill")
+                            Label(lang.t("近 12 周提交趋势", "12-Week Commit Trend"), systemImage: "chart.bar.fill")
                                 .font(.system(size: 14, weight: .semibold))
                             Chart(stats.weeklyTrend) { point in
                                 BarMark(
-                                    x: .value("周", point.label),
-                                    y: .value("提交数", point.count)
+                                    x: .value(lang.t("周", "Week"), point.label),
+                                    y: .value(lang.t("提交数", "Commits"), point.count)
                                 )
                                 .foregroundStyle(GitXTheme.accentGradient(for: accentIndex))
                                 .cornerRadius(6)
@@ -190,10 +191,10 @@ struct StatsDashboardView: View {
                         switch mode {
                         case .global:
                             VStack(alignment: .leading, spacing: 12) {
-                                Label("项目提交占比排行", systemImage: "square.stack.3d.up.fill")
+                                Label(lang.t("项目提交占比排行", "Repository Breakdown"), systemImage: "square.stack.3d.up.fill")
                                     .font(.system(size: 14, weight: .semibold))
                                 if stats.repoActivity.isEmpty {
-                                    Text("暂无活跃仓库数据")
+                                    Text(lang.t("暂无活跃仓库数据", "No active repository data"))
                                         .font(.system(size: 12.5))
                                         .foregroundStyle(.secondary)
                                         .frame(maxWidth: .infinity, minHeight: 160)
@@ -208,7 +209,7 @@ struct StatsDashboardView: View {
                                                             .font(.system(size: 12, weight: .semibold))
                                                             .lineLimit(1)
                                                         Spacer()
-                                                        Text("\(item.commitCount) 次 (\(Int(item.share * 100))%)")
+                                                        Text(lang.t("\(item.commitCount) 次 (\(Int(item.share * 100))%)", "\(item.commitCount) (\(Int(item.share * 100))%)"))
                                                             .font(.system(size: 11, weight: .medium, design: .rounded))
                                                             .foregroundStyle(.secondary)
                                                     }
@@ -237,10 +238,10 @@ struct StatsDashboardView: View {
 
                         case .singleRepo:
                             VStack(alignment: .leading, spacing: 12) {
-                                Label("贡献者分布", systemImage: "person.2.fill")
+                                Label(lang.t("贡献者分布", "Contributors"), systemImage: "person.2.fill")
                                     .font(.system(size: 14, weight: .semibold))
                                 if stats.authors.isEmpty {
-                                    Text("暂无贡献者数据")
+                                    Text(lang.t("暂无贡献者数据", "No contributor data"))
                                         .font(.system(size: 12.5))
                                         .foregroundStyle(.secondary)
                                         .frame(maxWidth: .infinity, minHeight: 160)
@@ -253,7 +254,7 @@ struct StatsDashboardView: View {
                                                         .font(.system(size: 12, weight: .semibold))
                                                         .lineLimit(1)
                                                     Spacer()
-                                                    Text("\(author.commitCount) 次 (\(Int(author.share * 100))%)")
+                                                    Text(lang.t("\(author.commitCount) 次 (\(Int(author.share * 100))%)", "\(author.commitCount) (\(Int(author.share * 100))%)"))
                                                         .font(.system(size: 11, design: .rounded))
                                                         .foregroundStyle(.secondary)
                                                 }
@@ -279,7 +280,7 @@ struct StatsDashboardView: View {
                     // Hot files card for single-repo view
                     if case .singleRepo = mode, !stats.hotFiles.isEmpty {
                         VStack(alignment: .leading, spacing: 10) {
-                            Label("高频修改文件（热点排行）", systemImage: "flame")
+                            Label(lang.t("高频修改文件（热点排行）", "Frequently Changed Files (Hotspots)"), systemImage: "flame")
                                 .font(.system(size: 14, weight: .semibold))
                             let maxCount = max(1, stats.hotFiles.first?.changeCount ?? 1)
                             LazyVGrid(columns: [GridItem(.adaptive(minimum: 280), spacing: 10)], spacing: 8) {

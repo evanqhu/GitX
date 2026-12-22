@@ -3,6 +3,7 @@ import SwiftUI
 struct RepoRefDrawerView: View {
     @Bindable var model: RepositoryWorkspaceModel
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.appLanguage) private var lang
 
     @State private var localExpanded = true
     @State private var remoteExpanded = false
@@ -14,12 +15,12 @@ struct RepoRefDrawerView: View {
             VStack(alignment: .leading, spacing: 10) {
                 // Local Branches
                 drawerSection(
-                    title: "本地分支",
+                    title: lang.t("本地分支", "Local Branches"),
                     icon: "arrow.triangle.branch",
                     count: model.localBranches.count,
                     tint: Color(hex: 0x10B981),
                     isExpanded: $localExpanded,
-                    addHelp: "新建分支"
+                    addHelp: lang.t("新建分支", "New Branch")
                 ) {
                     model.branchStartPoint = nil
                     model.showCreateBranchSheet = true
@@ -31,17 +32,17 @@ struct RepoRefDrawerView: View {
 
                 // Stashes
                 drawerSection(
-                    title: "已贮藏",
+                    title: lang.t("已贮藏", "Stashes"),
                     icon: "archivebox",
                     count: model.stashes.count,
                     tint: Color(hex: 0x8B5CF6),
                     isExpanded: $stashesExpanded,
-                    addHelp: "保存贮藏"
+                    addHelp: lang.t("保存贮藏", "Save Stash")
                 ) {
                     model.showSaveStashSheet = true
                 } content: {
                     if model.stashes.isEmpty {
-                        Text("暂无贮藏")
+                        Text(lang.t("暂无贮藏", "No stashes"))
                             .font(.system(size: 10.5))
                             .foregroundStyle(.tertiary)
                             .padding(.horizontal, 8)
@@ -56,7 +57,7 @@ struct RepoRefDrawerView: View {
                 // Remote Branches
                 if !model.remoteBranches.isEmpty {
                     drawerSection(
-                        title: "远程分支",
+                        title: lang.t("远程分支", "Remote Branches"),
                         icon: "cloud",
                         count: model.remoteBranches.count,
                         tint: Color(hex: 0x3B82F6),
@@ -70,18 +71,18 @@ struct RepoRefDrawerView: View {
 
                 // Tags
                 drawerSection(
-                    title: "标签",
+                    title: lang.t("标签", "Tags"),
                     icon: "tag",
                     count: model.tags.count,
                     tint: Color(hex: 0xF59E0B),
                     isExpanded: $tagsExpanded,
-                    addHelp: "新建标签"
+                    addHelp: lang.t("新建标签", "New Tag")
                 ) {
                     model.tagTargetHash = nil
                     model.showCreateTagSheet = true
                 } content: {
                     if model.tags.isEmpty {
-                        Text("暂无标签")
+                        Text(lang.t("暂无标签", "No tags"))
                             .font(.system(size: 10.5))
                             .foregroundStyle(.tertiary)
                             .padding(.horizontal, 8)
@@ -145,7 +146,7 @@ struct RepoRefDrawerView: View {
                             .background(GitXTheme.subtleFill(scheme: scheme), in: Circle())
                     }
                     .buttonStyle(.plain)
-                    .help(addHelp ?? "新建")
+                    .help(addHelp ?? lang.t("新建", "New"))
                 }
             }
             .padding(.horizontal, 4)
@@ -196,27 +197,27 @@ struct RepoRefDrawerView: View {
         }
         .contextMenu {
             if !branch.isCurrent {
-                Button("切换到此分支") {
+                Button(lang.t("切换到此分支", "Checkout Branch")) {
                     Task { await model.checkoutBranch(branch.name) }
                 }
-                Button("合并到当前分支") {
+                Button(lang.t("合并到当前分支", "Merge into Current Branch")) {
                     Task { await model.mergeBranch(branch.name) }
                 }
                 if !branch.isRemote {
                     Divider()
-                    Button("删除分支", role: .destructive) {
+                    Button(lang.t("删除分支", "Delete Branch"), role: .destructive) {
                         Task { await model.deleteBranch(branch.name) }
                     }
                 }
             } else {
-                Button("基于当前新建分支...") {
+                Button(lang.t("基于当前新建分支...", "New Branch from Here...")) {
                     model.branchStartPoint = nil
                     model.showCreateBranchSheet = true
                 }
             }
             Divider()
-            Button("复制分支名") {
-                model.copyToClipboard(branch.name, label: "已复制分支名")
+            Button(lang.t("复制分支名", "Copy Branch Name")) {
+                model.copyToClipboard(branch.name, label: lang.t("已复制分支名", "Copied branch name"))
             }
         }
     }
@@ -242,10 +243,10 @@ struct RepoRefDrawerView: View {
             Task { await model.selectStash(stash) }
         }
         .contextMenu {
-            Button("应用贮藏 (Apply)") { Task { await model.applyStash(stash) } }
-            Button("弹出贮藏 (Pop)") { Task { await model.popStash(stash) } }
+            Button(lang.t("应用贮藏 (Apply)", "Apply Stash")) { Task { await model.applyStash(stash) } }
+            Button(lang.t("弹出贮藏 (Pop)", "Pop Stash")) { Task { await model.popStash(stash) } }
             Divider()
-            Button("删除贮藏 (Drop)", role: .destructive) { Task { await model.dropStash(stash) } }
+            Button(lang.t("删除贮藏 (Drop)", "Drop Stash"), role: .destructive) { Task { await model.dropStash(stash) } }
         }
     }
 
@@ -265,10 +266,10 @@ struct RepoRefDrawerView: View {
         .padding(.vertical, 4)
         .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
         .contextMenu {
-            Button("推送标签") { Task { await model.pushTag(tag.name) } }
-            Button("复制标签名") { model.copyToClipboard(tag.name, label: "已复制标签名") }
+            Button(lang.t("推送标签", "Push Tag")) { Task { await model.pushTag(tag.name) } }
+            Button(lang.t("复制标签名", "Copy Tag Name")) { model.copyToClipboard(tag.name, label: lang.t("已复制标签名", "Copied tag name")) }
             Divider()
-            Button("删除标签", role: .destructive) { Task { await model.deleteTag(tag.name) } }
+            Button(lang.t("删除标签", "Delete Tag"), role: .destructive) { Task { await model.deleteTag(tag.name) } }
         }
     }
 }

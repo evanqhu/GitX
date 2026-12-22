@@ -4,6 +4,7 @@ struct GlobalDashboardView: View {
     @Environment(AppStore.self) private var store
     @Environment(WindowSession.self) private var session
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.appLanguage) private var lang
 
     private let columns = [
         GridItem(.adaptive(minimum: 270, maximum: 400), spacing: 14)
@@ -19,17 +20,17 @@ struct GlobalDashboardView: View {
                     HStack(alignment: .center, spacing: 12) {
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(spacing: 8) {
-                                Text("今天")
+                                Text(lang.t("今天", "Today"))
                                     .font(.system(size: 26, weight: .bold, design: .rounded))
                                     .foregroundStyle(.white)
-                                Text(DateDisplay.fullDateString(from: Date()))
+                                Text(DateDisplay.fullDateString(from: Date(), language: lang))
                                     .font(.system(size: 11.5, weight: .semibold))
                                     .foregroundStyle(.white.opacity(0.92))
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 4)
                                     .background(Color.white.opacity(0.2), in: Capsule())
                             }
-                            Text(store.isBatchFetching ? store.batchProgressText : "统一掌控全部本地仓库状态、批量同步与年度提交脉络")
+                            Text(store.isBatchFetching ? store.batchProgressText : lang.t("统一掌控全部本地仓库状态、批量同步与年度提交脉络", "Track all local repositories, batch sync, and yearly commit activity"))
                                 .font(.system(size: 12.5, weight: .medium))
                                 .foregroundStyle(.white.opacity(0.84))
                         }
@@ -39,7 +40,7 @@ struct GlobalDashboardView: View {
                         // Hero Quick Action Pills
                         HStack(spacing: 8) {
                             heroActionButton(
-                                title: store.isBatchFetching ? "抓取中..." : "全部 Fetch",
+                                title: store.isBatchFetching ? lang.t("抓取中...", "Fetching...") : lang.t("全部 Fetch", "Fetch All"),
                                 icon: "arrow.triangle.2.circlepath",
                                 highlighted: true,
                                 disabled: store.isBatchFetching
@@ -49,7 +50,7 @@ struct GlobalDashboardView: View {
 
                             if store.missingCount > 0 {
                                 heroActionButton(
-                                    title: "清理失效 (\(store.missingCount))",
+                                    title: lang.t("清理失效 (\(store.missingCount))", "Clean Missing (\(store.missingCount))"),
                                     icon: "trash",
                                     highlighted: false
                                 ) {
@@ -59,7 +60,7 @@ struct GlobalDashboardView: View {
 
                             if SourcetreeImporter.canImport() {
                                 heroActionButton(
-                                    title: "导入 Sourcetree",
+                                    title: lang.t("导入 Sourcetree", "Import Sourcetree"),
                                     icon: "square.and.arrow.down.on.square",
                                     highlighted: false
                                 ) {
@@ -68,7 +69,7 @@ struct GlobalDashboardView: View {
                             }
 
                             heroActionButton(
-                                title: "扫描目录",
+                                title: lang.t("扫描目录", "Scan Folder"),
                                 icon: "doc.text.magnifyingglass",
                                 highlighted: false
                             ) {
@@ -79,24 +80,24 @@ struct GlobalDashboardView: View {
                 } content: {
                     HStack(spacing: 12) {
                         HeroKPITile(
-                            title: "全部仓库",
+                            title: lang.t("全部仓库", "All Repositories"),
                             value: "\(store.repositories.count)",
-                            subtitle: store.missingCount > 0 ? "\(store.missingCount) 个失效" : "全部正常"
+                            subtitle: store.missingCount > 0 ? lang.t("\(store.missingCount) 个失效", "\(store.missingCount) missing") : lang.t("全部正常", "All healthy")
                         )
                         HeroKPITile(
-                            title: "有未提交改动",
+                            title: lang.t("有未提交改动", "Uncommitted Changes"),
                             value: "\(store.dirtyCount)",
-                            subtitle: store.dirtyCount > 0 ? "待整理提交" : "工作区干净"
+                            subtitle: store.dirtyCount > 0 ? lang.t("待整理提交", "Pending commit") : lang.t("工作区干净", "Clean working tree")
                         )
                         HeroKPITile(
-                            title: "待推送提交",
+                            title: lang.t("待推送提交", "Unpushed Commits"),
                             value: "\(store.unpushedCount)",
-                            subtitle: store.unpushedCount > 0 ? "领先远端" : "已同步"
+                            subtitle: store.unpushedCount > 0 ? lang.t("领先远端", "Ahead of remote") : lang.t("已同步", "Synced")
                         )
                         HeroKPITile(
-                            title: "今日提交",
+                            title: lang.t("今日提交", "Commits Today"),
                             value: "\(store.globalStats?.todayCommits ?? 0)",
-                            subtitle: "连续 \(store.globalStats?.currentStreak ?? 0) 天"
+                            subtitle: lang.t("连续 \(store.globalStats?.currentStreak ?? 0) 天", "\(store.globalStats?.currentStreak ?? 0)d streak")
                         )
                     }
                 }
@@ -108,10 +109,10 @@ struct GlobalDashboardView: View {
                             Image(systemName: "flame.fill")
                                 .font(.system(size: 13))
                                 .foregroundStyle(Color(hex: 0x39B87A))
-                            Text("跨仓库提交热力图")
+                            Text(lang.t("跨仓库提交热力图", "Cross-Repo Commit Heatmap"))
                                 .font(.system(size: 14, weight: .semibold))
                             if let stats = store.globalStats {
-                                Text("近一年共 \(stats.totalCommits) 次提交 · 活跃 \(stats.activeDays) 天")
+                                Text(lang.t("近一年共 \(stats.totalCommits) 次提交 · 活跃 \(stats.activeDays) 天", "\(stats.totalCommits) commits · \(stats.activeDays) active days in past year"))
                                     .font(.system(size: 11.5))
                                     .foregroundStyle(.secondary)
                             }
@@ -123,7 +124,7 @@ struct GlobalDashboardView: View {
                             }
                         } label: {
                             HStack(spacing: 4) {
-                                Text("查看完整统计")
+                                Text(lang.t("查看完整统计", "Full Stats"))
                                     .font(.system(size: 11.5, weight: .semibold))
                                 Image(systemName: "arrow.right")
                                     .font(.system(size: 10, weight: .bold))
@@ -139,7 +140,7 @@ struct GlobalDashboardView: View {
                     if store.isLoadingGlobalStats && store.globalStats == nil {
                         HStack(spacing: 8) {
                             ProgressView().controlSize(.small)
-                            Text("正在汇总跨仓库提交记录...")
+                            Text(lang.t("正在汇总跨仓库提交记录...", "Aggregating commits across repositories..."))
                                 .font(.system(size: 12))
                                 .foregroundStyle(.secondary)
                         }
@@ -147,7 +148,7 @@ struct GlobalDashboardView: View {
                     } else if let stats = store.globalStats, !stats.weeks.isEmpty {
                         ContributionHeatmapView(weeks: stats.weeks, compact: true)
                     } else {
-                        Text("添加仓库后将自动生成跨仓库年度提交热力图")
+                        Text(lang.t("添加仓库后将自动生成跨仓库年度提交热力图", "Add repositories to generate a cross-repo yearly commit heatmap"))
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, minHeight: 72)
@@ -160,7 +161,7 @@ struct GlobalDashboardView: View {
                     GlassPillSegmentedControl(
                         options: RepoFilter.allCases,
                         selection: $bindableStore.activeFilter,
-                        label: { "\($0.rawValue) (\(store.count(for: $0)))" }
+                        label: { "\($0.title(in: lang)) (\(store.count(for: $0)))" }
                     )
 
                     Spacer()
@@ -169,7 +170,7 @@ struct GlobalDashboardView: View {
                         Image(systemName: "magnifyingglass")
                             .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
-                        TextField("搜索仓库名称或路径...", text: $bindableStore.searchText)
+                        TextField(lang.t("搜索仓库名称或路径...", "Search repository name or path..."), text: $bindableStore.searchText)
                             .textFieldStyle(.plain)
                             .font(.system(size: 12))
                             .frame(width: 190)
@@ -209,14 +210,14 @@ struct GlobalDashboardView: View {
                             }
                     }
                     .buttonStyle(.plain)
-                    .help(store.settings.showCompactDashboard ? "切换为卡片网格" : "切换为紧凑列表")
+                    .help(store.settings.showCompactDashboard ? lang.t("切换为卡片网格", "Switch to Card Grid") : lang.t("切换为紧凑列表", "Switch to Compact List"))
                 }
 
                 // Repository Cards or Compact List
                 if store.repositories.isEmpty {
                     emptyOnboardingCard
                 } else if store.filteredRepositories.isEmpty {
-                    Text("当前筛选条件下没有匹配的仓库")
+                    Text(lang.t("当前筛选条件下没有匹配的仓库", "No repositories match the current filter"))
                         .font(.system(size: 13))
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, minHeight: 120)
@@ -252,9 +253,9 @@ struct GlobalDashboardView: View {
                     .font(.system(size: 26, weight: .bold))
                     .foregroundStyle(.white)
             }
-            Text("欢迎使用 GitX")
+            Text(lang.t("欢迎使用 GitX", "Welcome to GitX"))
                 .font(.system(size: 19, weight: .bold, design: .rounded))
-            Text("你可以一键导入 Sourcetree 里现有的项目分组，也可以扫描代码目录或手动添加本地仓库。")
+            Text(lang.t("你可以一键导入 Sourcetree 里现有的项目分组，也可以扫描代码目录或手动添加本地仓库。", "Import your existing Sourcetree groups in one click, scan a code folder, or add local repositories manually."))
                 .font(.system(size: 13))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -265,7 +266,7 @@ struct GlobalDashboardView: View {
                     Button {
                         store.showSourcetreeImportSheet = true
                     } label: {
-                        Label("一键导入 Sourcetree 仓库", systemImage: "square.and.arrow.down.on.square")
+                        Label(lang.t("一键导入 Sourcetree 仓库", "Import Sourcetree Repos"), systemImage: "square.and.arrow.down.on.square")
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
@@ -273,14 +274,14 @@ struct GlobalDashboardView: View {
                 Button {
                     store.showScanSheet = true
                 } label: {
-                    Label("扫描文件夹", systemImage: "doc.text.magnifyingglass")
+                    Label(lang.t("扫描文件夹", "Scan Folder"), systemImage: "doc.text.magnifyingglass")
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.large)
                 Button {
                     store.addLocalRepositoryPanel()
                 } label: {
-                    Label("添加本地仓库", systemImage: "folder.badge.plus")
+                    Label(lang.t("添加本地仓库", "Add Local Repo"), systemImage: "folder.badge.plus")
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.large)
@@ -339,19 +340,19 @@ struct GlobalDashboardView: View {
                     .lineLimit(1)
                 Spacer()
                 if summary.totalDirtyCount > 0 {
-                    StatusBadgePill(text: "改动 \(summary.totalDirtyCount)", tint: Color(hex: 0xF06A4E))
+                    StatusBadgePill(text: lang.t("改动 \(summary.totalDirtyCount)", "\(summary.totalDirtyCount) dirty"), tint: Color(hex: 0xF06A4E))
                 }
                 if summary.aheadCount > 0 {
                     StatusBadgePill(text: "↑\(summary.aheadCount)", tint: Color(hex: 0x3B82F6))
                 }
-                Text(DateDisplay.relativeString(from: summary.lastCommitDate))
+                Text(DateDisplay.relativeString(from: summary.lastCommitDate, language: lang))
                     .font(.system(size: 11))
                     .foregroundStyle(.tertiary)
                     .frame(width: 68, alignment: .trailing)
             } else {
-                StatusBadgePill(text: "已失效", tint: Color(hex: 0xF59E0B), filled: true)
+                StatusBadgePill(text: lang.t("已失效", "Missing"), tint: Color(hex: 0xF59E0B), filled: true)
                 Spacer()
-                Button("移除") { store.removeRepository(repo.id) }
+                Button(lang.t("移除", "Remove")) { store.removeRepository(repo.id) }
                     .buttonStyle(.bordered)
                     .controlSize(.mini)
             }
@@ -383,6 +384,7 @@ private struct DashboardRepoCardView: View {
     let summary: RepositoryStatusSummary?
     @Environment(AppStore.self) private var store
     @Environment(WindowSession.self) private var session
+    @Environment(\.appLanguage) private var lang
     @State private var isHovered = false
 
     var body: some View {
@@ -412,26 +414,26 @@ private struct DashboardRepoCardView: View {
                 Spacer(minLength: 4)
 
                 if summary?.isMissing == true {
-                    StatusBadgePill(text: "已失效", icon: "exclamationmark.triangle.fill", tint: Color(hex: 0xF59E0B), filled: true)
+                    StatusBadgePill(text: lang.t("已失效", "Missing"), icon: "exclamationmark.triangle.fill", tint: Color(hex: 0xF59E0B), filled: true)
                 } else if let summary {
                     StatusBadgePill(text: summary.currentBranch, icon: "arrow.triangle.branch", tint: GitXTheme.accentColor(for: repo.accentIndex))
                 }
             }
 
             if let summary, !summary.isMissing {
-                Text(summary.lastCommitSubject ?? "暂无提交记录")
+                Text(summary.lastCommitSubject ?? lang.t("暂无提交记录", "No commits yet"))
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
 
                 HStack(spacing: 6) {
                     if summary.conflictedCount > 0 {
-                        StatusBadgePill(text: "冲突 \(summary.conflictedCount)", tint: Color(hex: 0xEF4444), filled: true)
+                        StatusBadgePill(text: lang.t("冲突 \(summary.conflictedCount)", "\(summary.conflictedCount) conflicts"), tint: Color(hex: 0xEF4444), filled: true)
                     }
                     if summary.totalDirtyCount > 0 {
-                        StatusBadgePill(text: "改动 \(summary.totalDirtyCount)", tint: Color(hex: 0xF06A4E))
+                        StatusBadgePill(text: lang.t("改动 \(summary.totalDirtyCount)", "\(summary.totalDirtyCount) dirty"), tint: Color(hex: 0xF06A4E))
                     } else {
-                        StatusBadgePill(text: "工作区干净", icon: "checkmark", tint: Color(hex: 0x10B981))
+                        StatusBadgePill(text: lang.t("工作区干净", "Clean"), icon: "checkmark", tint: Color(hex: 0x10B981))
                     }
                     if summary.aheadCount > 0 {
                         StatusBadgePill(text: "↑\(summary.aheadCount)", tint: Color(hex: 0x3B82F6))
@@ -440,17 +442,17 @@ private struct DashboardRepoCardView: View {
                         StatusBadgePill(text: "↓\(summary.behindCount)", tint: Color(hex: 0x8B5CF6))
                     }
                     Spacer()
-                    Text(DateDisplay.relativeString(from: summary.lastCommitDate))
+                    Text(DateDisplay.relativeString(from: summary.lastCommitDate, language: lang))
                         .font(.system(size: 10.5))
                         .foregroundStyle(.tertiary)
                 }
             } else {
                 HStack {
-                    Text("本地目录已移动或被删除")
+                    Text(lang.t("本地目录已移动或被删除", "Directory moved or deleted"))
                         .font(.system(size: 12))
                         .foregroundStyle(Color(hex: 0xD97706))
                     Spacer()
-                    Button("移除记录") {
+                    Button(lang.t("移除记录", "Remove")) {
                         store.removeRepository(repo.id)
                     }
                     .buttonStyle(.bordered)
@@ -474,7 +476,7 @@ private struct DashboardRepoCardView: View {
                     quickIcon("folder", help: "Finder") {
                         store.openInFinder(repo)
                     }
-                    quickIcon("terminal", help: "终端") {
+                    quickIcon("terminal", help: lang.t("终端", "Terminal")) {
                         store.openInTerminal(repo)
                     }
                 }
