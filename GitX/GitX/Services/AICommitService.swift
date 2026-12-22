@@ -77,8 +77,28 @@ enum AICommitService {
             throw AICommitError.apiError(L10n.t("接口返回错误 \(http.statusCode)：\(text.prefix(200))", "API error \(http.statusCode): \(text.prefix(200))"))
         }
 
-        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let choices = json["choices"] as? [[String: Any]],
+        return try parseContent(from: data)
+    }
+
+    /// 解析 /chat/completions 响应内容。
+    /// 标准 OpenAI 格式直接取顶层 choices；部分代理网关会把完整响应包在
+    /// `{ "body": {...}, "headers": {...}, "status_code": 200 }` 外壳里，这里做兼容解包。
+    static func parseContent(from data: Data) throws -> String {
+        guard let raw = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw AICommitError.apiError(L10n.t("无法解析模型返回内容", "Failed to parse model response"))
+        }
+
+        var json = raw
+        if json["choices"] == nil, let body = json["body"] as? [String: Any] {
+            if let statusCode = json["status_code"] as? Int, !(200...299).contains(statusCode) {
+                let text = (try? JSONSerialization.data(withJSONObject: body))
+                    .flatMap { String(data: $0, encoding: .utf8) } ?? ""
+                throw AICommitError.apiError(L10n.t("接口返回错误 \(statusCode)：\(text.prefix(200))", "API error \(statusCode): \(text.prefix(200))"))
+            }
+            json = body
+        }
+
+        guard let choices = json["choices"] as? [[String: Any]],
               let first = choices.first,
               let message = first["message"] as? [String: Any],
               let content = message["content"] as? String else {
