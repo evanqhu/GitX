@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import Observation
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct ToastItem: Identifiable, Equatable {
     let id = UUID()
@@ -823,6 +824,9 @@ final class AppStore {
             showToast(L10n.t("没有检测到失效仓库", "No missing repositories detected"))
             return
         }
+        for repo in repositories where missingIds.contains(repo.id) {
+            persistence.deleteRepoIcon(fileName: repo.iconFileName)
+        }
         repositories.removeAll { missingIds.contains($0.id) }
         for id in missingIds {
             statusSummaries.removeValue(forKey: id)
@@ -961,6 +965,9 @@ final class AppStore {
     }
 
     func removeRepository(_ repoId: UUID) {
+        if let existing = repositories.first(where: { $0.id == repoId }) {
+            persistence.deleteRepoIcon(fileName: existing.iconFileName)
+        }
         repositories.removeAll { $0.id == repoId }
         statusSummaries.removeValue(forKey: repoId)
         workspaceCache.removeValue(forKey: repoId)?.stopWatching()
@@ -981,6 +988,59 @@ final class AppStore {
             repositories[idx].isPinned.toggle()
             saveCatalog()
         }
+    }
+
+    // MARK: - Custom Repository Icons
+
+    func iconPath(for repo: SavedRepository) -> String? {
+        persistence.iconPath(for: repo.iconFileName)
+    }
+
+    func iconPath(forRepoId repoId: UUID) -> String? {
+        guard let repo = repositories.first(where: { $0.id == repoId }) else { return nil }
+        return iconPath(for: repo)
+    }
+
+    func setRepositoryIcon(for repoId: UUID, from sourceURL: URL) {
+        guard let idx = repositories.firstIndex(where: { $0.id == repoId }) else { return }
+        let repo = repositories[idx]
+        do {
+            let newFileName = try persistence.saveRepoIcon(
+                from: sourceURL,
+                for: repoId,
+                replacing: repo.iconFileName
+            )
+            repositories[idx].iconFileName = newFileName
+            workspaceCache[repoId]?.repository = repositories[idx]
+            saveCatalog()
+            showToast(L10n.t("已更新「\(repo.name)」的项目图标", "Updated icon for \"\(repo.name)\""))
+        } catch {
+            showToast(L10n.t("设置图标失败：\(error.localizedDescription)", "Failed to set icon: \(error.localizedDescription)"), isError: true)
+        }
+    }
+
+    func resetRepositoryIcon(for repoId: UUID) {
+        guard let idx = repositories.firstIndex(where: { $0.id == repoId }) else { return }
+        let repo = repositories[idx]
+        guard repo.iconFileName != nil else { return }
+        persistence.deleteRepoIcon(fileName: repo.iconFileName)
+        repositories[idx].iconFileName = nil
+        workspaceCache[repoId]?.repository = repositories[idx]
+        saveCatalog()
+        showToast(L10n.t("已恢复「\(repo.name)」的默认图标", "Reset icon for \"\(repo.name)\""))
+    }
+
+    func chooseRepositoryIconPanel(for repoId: UUID) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.image, .icns]
+        panel.prompt = L10n.t("设为图标", "Set Icon")
+        panel.message = L10n.t("请选择一张图片作为项目图标（建议正方形）", "Choose an image to use as the project icon (square recommended)")
+
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        setRepositoryIcon(for: repoId, from: url)
     }
 
     func renameGroup(_ groupId: UUID, to newName: String) {

@@ -22,6 +22,7 @@ struct SavedRepository: Identifiable, Codable, Hashable, Sendable {
     var accentIndex: Int
     var addedAt: Date
     var isPinned: Bool
+    var iconFileName: String?
 
     init(
         id: UUID = UUID(),
@@ -30,7 +31,8 @@ struct SavedRepository: Identifiable, Codable, Hashable, Sendable {
         groupId: UUID? = nil,
         accentIndex: Int? = nil,
         addedAt: Date = Date(),
-        isPinned: Bool = false
+        isPinned: Bool = false,
+        iconFileName: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -39,6 +41,7 @@ struct SavedRepository: Identifiable, Codable, Hashable, Sendable {
         self.accentIndex = accentIndex ?? Self.stableAccentIndex(for: name)
         self.addedAt = addedAt
         self.isPinned = isPinned
+        self.iconFileName = iconFileName
     }
 
     static func stableAccentIndex(for seed: String) -> Int {

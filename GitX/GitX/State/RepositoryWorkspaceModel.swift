@@ -81,7 +81,7 @@ struct FlatFileTreeRow: Identifiable, Hashable, Sendable {
 @Observable
 @MainActor
 final class RepositoryWorkspaceModel {
-    let repository: SavedRepository
+    var repository: SavedRepository
 
     var selectedTab: WorkspaceTab = .history
     var branchesSubTab: BranchesSubTab = .branches

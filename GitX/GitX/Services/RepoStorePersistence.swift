@@ -13,6 +13,7 @@ final class RepoStorePersistence: Sendable {
     let baseDirectory: URL
     private var catalogURL: URL { baseDirectory.appendingPathComponent("repositories.json") }
     private var settingsURL: URL { baseDirectory.appendingPathComponent("settings.json") }
+    private var iconsDirectory: URL { baseDirectory.appendingPathComponent("repo-icons", isDirectory: true) }
 
     init(baseDirectory: URL? = nil) {
         if let baseDirectory {
@@ -73,6 +74,37 @@ final class RepoStorePersistence: Sendable {
             )
         } catch {
             NSLog("GitX RepoStorePersistence saveSettings error: \(error.localizedDescription)")
+        }
+    }
+
+    // MARK: - Custom Repository Icons
+
+    func iconPath(for fileName: String?) -> String? {
+        guard let fileName, !fileName.isEmpty else { return nil }
+        return iconsDirectory.appendingPathComponent(fileName).path
+    }
+
+    func saveRepoIcon(from sourceURL: URL, for repoId: UUID, replacing oldFileName: String?) throws -> String {
+        if !FileManager.default.fileExists(atPath: iconsDirectory.path) {
+            try FileManager.default.createDirectory(at: iconsDirectory, withIntermediateDirectories: true)
+        }
+        let (pngData, image) = try RepoIconProcessor.makeNormalizedPNGData(from: sourceURL)
+        let newFileName = "\(repoId.uuidString)-\(UUID().uuidString.prefix(8)).png"
+        let destinationURL = iconsDirectory.appendingPathComponent(newFileName)
+        try pngData.write(to: destinationURL, options: .atomic)
+        RepoIconCache.shared.store(image, for: destinationURL.path)
+
+        if let oldFileName, oldFileName != newFileName {
+            deleteRepoIcon(fileName: oldFileName)
+        }
+        return newFileName
+    }
+
+    func deleteRepoIcon(fileName: String?) {
+        guard let path = iconPath(for: fileName) else { return }
+        RepoIconCache.shared.remove(for: path)
+        if FileManager.default.fileExists(atPath: path) {
+            try? FileManager.default.removeItem(atPath: path)
         }
     }
 }
