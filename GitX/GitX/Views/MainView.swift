@@ -101,7 +101,7 @@ struct MainView: View {
                                     .buttonStyle(.plain)
                                     .help("展开侧边栏 (⌘\\)")
                                     .padding(.leading, 78)
-                                    .padding(.top, session.openTabRepoIds.isEmpty ? 10 : -34)
+                                    .padding(.top, session.openTabRepoIds.isEmpty ? 10 : -36)
                                     Spacer()
                                 }
                                 Spacer()
@@ -125,6 +125,32 @@ struct MainView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .ignoresSafeArea(edges: .top)
+
+            if let drag = store.activeTabDrag,
+               drag.hoveredTargetSessionId == session.id,
+               drag.sourceSessionId != session.id {
+                let draggedName = store.repositories.first(where: { $0.id == drag.repoId })?.name ?? "仓库"
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Color(hex: 0x3B82F6), lineWidth: 2.5)
+                    .padding(3)
+                    .overlay(alignment: .top) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "arrow.down.to.line.compact")
+                                .font(.system(size: 11, weight: .bold))
+                            Text("松手将「\(draggedName)」移入此窗口")
+                                .font(.system(size: 12, weight: .semibold))
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .background(Color(hex: 0x3B82F6), in: Capsule(style: .continuous))
+                        .shadow(color: Color(hex: 0x3B82F6).opacity(0.35), radius: 10, x: 0, y: 4)
+                        .padding(.top, 52)
+                    }
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+                    .zIndex(25)
+            }
 
             if session.showQuickSwitcher {
                 QuickSwitcherOverlay()
@@ -180,12 +206,26 @@ struct MainView: View {
     }
 }
 
+private final class WindowAccessorNSView: NSView {
+    var onWindowAttached: ((NSWindow) -> Void)?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let window {
+            onWindowAttached?(window)
+        }
+    }
+}
+
 private struct WindowAccessor: NSViewRepresentable {
     let sessionId: UUID
     let store: AppStore
 
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView()
+    func makeNSView(context: Context) -> WindowAccessorNSView {
+        let view = WindowAccessorNSView()
+        view.onWindowAttached = { window in
+            store.registerWindow(window, for: sessionId)
+        }
         DispatchQueue.main.async {
             if let window = view.window {
                 store.registerWindow(window, for: sessionId)
@@ -194,7 +234,10 @@ private struct WindowAccessor: NSViewRepresentable {
         return view
     }
 
-    func updateNSView(_ nsView: NSView, context: Context) {
+    func updateNSView(_ nsView: WindowAccessorNSView, context: Context) {
+        nsView.onWindowAttached = { window in
+            store.registerWindow(window, for: sessionId)
+        }
         DispatchQueue.main.async {
             if let window = nsView.window {
                 store.registerWindow(window, for: sessionId)
