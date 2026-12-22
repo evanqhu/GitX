@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-22
+
 ### Added
 - **IDEA-Style Changelists & Collapsible File Tree**:
   - Added file-level changelist model, reconciliation, and persistence (`ChangeList`), supporting custom color-coded groups, active changelist assignment, dedicated **New / Unversioned** grouping, and **Do Not Commit** protection with remembered path auto-grouping.
