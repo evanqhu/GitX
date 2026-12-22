@@ -474,6 +474,65 @@ enum GitService {
         return combined
     }
 
+    static func generatePatch(at path: String, files: [GitFileChange]) async throws -> String {
+        guard !files.isEmpty else { return "" }
+        let trackedPaths = files.filter { !$0.isUntracked }.map(\.path)
+        let untrackedFiles = files.filter(\.isUntracked)
+
+        var chunks: [String] = []
+        if !trackedPaths.isEmpty {
+            let hasHead = await hasHeadCommit(at: path)
+            var args = ["diff"]
+            args.append(hasHead ? "HEAD" : "--cached")
+            args.append(contentsOf: ["--no-color", "--binary", "--"])
+            args.append(contentsOf: trackedPaths)
+            let result = try await GitRunner.shared.run(args: args, in: path, allowFailure: true)
+            let text = result.stdout.trimmingCharacters(in: .newlines)
+            if !text.isEmpty {
+                chunks.append(text)
+            }
+        }
+
+        if !untrackedFiles.isEmpty {
+            let maxFileBytes = 5 * 1024 * 1024
+            let untrackedText = await Task.detached(priority: .userInitiated) { () -> String in
+                var sections: [String] = []
+                for file in untrackedFiles {
+                    let fullURL = URL(fileURLWithPath: path).appendingPathComponent(file.path)
+                    guard let handle = try? FileHandle(forReadingFrom: fullURL) else { continue }
+                    defer { try? handle.close() }
+                    guard let data = try? handle.read(upToCount: maxFileBytes) else { continue }
+                    if data.prefix(4096).contains(0) { continue }
+                    let content = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
+                    var lines = content.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+                    let hadTrailingNewline = content.hasSuffix("\n")
+                    if hadTrailingNewline && lines.last == "" {
+                        lines.removeLast()
+                    }
+                    if lines.isEmpty {
+                        sections.append(
+                            "diff --git a/\(file.path) b/\(file.path)\nnew file mode 100644\n--- /dev/null\n+++ b/\(file.path)"
+                        )
+                    } else {
+                        var addedLines = lines.map { "+\($0)" }.joined(separator: "\n")
+                        if !hadTrailingNewline {
+                            addedLines += "\n\\ No newline at end of file"
+                        }
+                        let header = "diff --git a/\(file.path) b/\(file.path)\nnew file mode 100644\n--- /dev/null\n+++ b/\(file.path)\n@@ -0,0 +1,\(lines.count) @@\n"
+                        sections.append(header + addedLines)
+                    }
+                }
+                return sections.joined(separator: "\n")
+            }.value
+            if !untrackedText.isEmpty {
+                chunks.append(untrackedText)
+            }
+        }
+
+        let combined = chunks.joined(separator: "\n")
+        return combined.isEmpty ? "" : combined + "\n"
+    }
+
     static func stageFile(at path: String, filePath: String) async throws {
         try await GitRunner.shared.run(args: ["add", "--", filePath], in: path)
     }
