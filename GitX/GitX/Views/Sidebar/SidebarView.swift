@@ -51,19 +51,16 @@ struct SidebarView: View {
 
                 Spacer()
 
-                Button {
+                GlassCircleIconButton(
+                    symbol: "sidebar.left",
+                    size: 28,
+                    iconSize: 12,
+                    help: lang.t("收起侧边栏 (⌘\\)", "Hide Sidebar (⌘\\)")
+                ) {
                     withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
                         session.isSidebarVisible = false
                     }
-                } label: {
-                    Image(systemName: "sidebar.left")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 26, height: 26)
-                        .background(GitXTheme.subtleFill(scheme: scheme), in: Circle())
                 }
-                .buttonStyle(.plain)
-                .help(lang.t("收起侧边栏 (⌘\\)", "Hide Sidebar (⌘\\)"))
             }
             .padding(.leading, 74)
             .padding(.trailing, 12)
@@ -328,8 +325,7 @@ struct SidebarView: View {
                                 Button(lang.t("一键导入 Sourcetree", "Import from Sourcetree")) {
                                     store.showSourcetreeImportSheet = true
                                 }
-                                .buttonStyle(.borderedProminent)
-                                .controlSize(.small)
+                                .buttonStyle(GlassPrimaryButtonStyle(accentIndex: 5, size: .regular))
                             }
                         }
                         .frame(maxWidth: .infinity)
@@ -351,14 +347,14 @@ struct SidebarView: View {
                 } label: {
                     HStack(spacing: 4.5) {
                         Image(systemName: "plus")
-                            .font(.system(size: 10.5, weight: .bold))
+                            .font(.system(size: 11, weight: .bold))
                         Text(lang.t("添加", "Add"))
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .font(.system(size: 12, weight: .semibold))
                             .lineLimit(1)
                     }
                     .foregroundStyle(scheme == .dark ? Color(hex: 0x93C5FD) : Color(hex: 0x1D4ED8))
-                    .padding(.horizontal, 9)
-                    .frame(height: 26)
+                    .padding(.horizontal, 10)
+                    .frame(height: 28)
                     .background {
                         Capsule(style: .continuous)
                             .fill(scheme == .dark ? Color(hex: 0x2563EB).opacity(0.22) : Color(hex: 0xE8F1FF))
@@ -384,9 +380,9 @@ struct SidebarView: View {
                     Task { await store.refreshAllStatuses() }
                 } label: {
                     Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(.secondary)
-                        .frame(width: 26, height: 26)
+                        .frame(width: 28, height: 28)
                         .background(GitXTheme.subtleFill(scheme: scheme), in: Circle())
                         .rotationEffect(.degrees(store.isRefreshingStatuses ? 360 : 0))
                         .animation(store.isRefreshingStatuses ? .linear(duration: 0.8).repeatForever(autoreverses: false) : .default, value: store.isRefreshingStatuses)
@@ -394,18 +390,15 @@ struct SidebarView: View {
                 .buttonStyle(.plain)
                 .help(lang.t("刷新所有仓库状态 (⌘R)", "Refresh All Repositories (⌘R)"))
 
-                Button {
+                GlassCircleIconButton(
+                    symbol: "gearshape",
+                    size: 28,
+                    iconSize: 12,
+                    help: lang.t("设置 (⌘,)", "Settings (⌘,)")
+                ) {
                     openWindow(id: "settings-window")
                     NSApp.activate(ignoringOtherApps: true)
-                } label: {
-                    Image(systemName: "gearshape")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 26, height: 26)
-                        .background(GitXTheme.subtleFill(scheme: scheme), in: Circle())
                 }
-                .buttonStyle(.plain)
-                .help(lang.t("设置 (⌘,)", "Settings (⌘,)"))
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
@@ -527,22 +520,22 @@ struct SidebarView: View {
         let accent = GitXTheme.accentColor(for: repo.accentIndex)
 
         return SidebarHoverableRow(isSelected: isSelected, accentColor: accent) {
-            HStack(spacing: 8) {
-                RepoAvatarBadge(name: repo.name, accentIndex: repo.accentIndex, size: 22, cornerRadius: 6, imagePath: store.iconPath(for: repo))
+            HStack(spacing: 9) {
+                RepoAvatarBadge(name: repo.name, accentIndex: repo.accentIndex, size: 26, cornerRadius: 7, imagePath: store.iconPath(for: repo))
 
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: 1.5) {
                     Text(repo.name)
-                        .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
+                        .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
                         .foregroundStyle(summary?.isMissing == true ? .secondary : .primary)
                         .lineLimit(1)
                     if let summary, !summary.isMissing {
                         Text(summary.currentBranch)
-                            .font(.system(size: 10, weight: .medium))
+                            .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(.tertiary)
                             .lineLimit(1)
                     } else if summary?.isMissing == true {
                         Text(lang.t("路径失效", "Missing Path"))
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.system(size: 10.5, weight: .semibold))
                             .foregroundStyle(Color(hex: 0xF59E0B))
                     }
                 }
@@ -565,7 +558,7 @@ struct SidebarView: View {
                                 Text("\(summary.totalDirtyCount)")
                                     .font(.system(size: 9.5, weight: .bold, design: .rounded))
                                     .foregroundStyle(.white)
-                                    .padding(.horizontal, 5)
+                                    .padding(.horizontal, 5.5)
                                     .padding(.vertical, 1.5)
                                     .background(Color(hex: 0xF06A4E), in: Capsule())
                             }
@@ -575,7 +568,7 @@ struct SidebarView: View {
             }
             .padding(.leading, 8 + indent)
             .padding(.trailing, 8)
-            .padding(.vertical, 5.5)
+            .padding(.vertical, 6.5)
         }
         .overlay(alignment: .top) {
             if isInsertTarget {
@@ -691,9 +684,9 @@ private struct SidebarThemeSwitcher: View {
                     }
                 } label: {
                     Image(systemName: option.icon)
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(isSelected ? activeIconColor(for: option.mode) : Color.secondary)
-                        .frame(width: 22, height: 22)
+                        .frame(width: 24, height: 24)
                         .background {
                             if isSelected {
                                 Capsule(style: .continuous)
@@ -778,7 +771,7 @@ private struct AddRepoPopoverContent: View {
             }
         }
         .padding(8)
-        .frame(width: 248)
+        .frame(width: 268)
     }
 
     private func popoverRow(
@@ -805,25 +798,25 @@ private struct AddPopoverItemRow: View {
         Button(action: action) {
             HStack(spacing: 10) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    RoundedRectangle(cornerRadius: 8.5, style: .continuous)
                         .fill(tint.opacity(scheme == .dark ? 0.22 : 0.14))
-                        .frame(width: 28, height: 28)
+                        .frame(width: 30, height: 30)
                     Image(systemName: icon)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(tint)
                 }
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: 1.5) {
                     Text(title)
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(.primary)
                     Text(subtitle)
-                        .font(.system(size: 10))
+                        .font(.system(size: 10.5))
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 7.5)
             .background(isHovered ? GitXTheme.subtleFill(scheme: scheme) : Color.clear, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
         }

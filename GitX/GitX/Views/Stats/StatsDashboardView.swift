@@ -17,6 +17,7 @@ struct StatsDashboardView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.appLanguage) private var lang
     @State private var selectedDay: DailyContribution?
+    @State private var isRefreshHovered = false
 
     private var stats: StatsSnapshot? {
         switch mode {
@@ -76,19 +77,29 @@ struct StatsDashboardView: View {
                                 }
                             }
                         } label: {
-                            HStack(spacing: 5) {
+                            HStack(spacing: 5.5) {
                                 Image(systemName: "arrow.clockwise")
                                     .font(.system(size: 11.5, weight: .semibold))
                                 Text(isLoading ? lang.t("统计中...", "Calculating...") : lang.t("刷新数据", "Refresh"))
-                                    .font(.system(size: 12, weight: .semibold))
+                                    .font(.system(size: 12.5, weight: .semibold))
                             }
                             .foregroundStyle(.white)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .background(Color.white.opacity(0.2), in: Capsule())
+                            .padding(.horizontal, 13.5)
+                            .frame(height: 32)
+                            .background {
+                                Capsule(style: .continuous)
+                                    .fill(Color.white.opacity(isRefreshHovered ? 0.28 : 0.18))
+                                    .overlay {
+                                        Capsule(style: .continuous)
+                                            .strokeBorder(Color.white.opacity(isRefreshHovered ? 0.48 : 0.30), lineWidth: 1)
+                                    }
+                            }
+                            .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
                         .disabled(isLoading)
+                        .opacity(isLoading ? 0.65 : 1)
+                        .onHover { isRefreshHovered = $0 }
                     }
                 } content: {
                     HStack(spacing: 12) {

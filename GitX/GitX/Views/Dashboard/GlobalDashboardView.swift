@@ -166,27 +166,27 @@ struct GlobalDashboardView: View {
 
                     Spacer()
 
-                    HStack(spacing: 6) {
+                    HStack(spacing: 7) {
                         Image(systemName: "magnifyingglass")
-                            .font(.system(size: 11.5))
+                            .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                         TextField(lang.t("搜索仓库名称或路径...", "Search repository name or path..."), text: $bindableStore.searchText)
                             .textFieldStyle(.plain)
-                            .font(.system(size: 12))
-                            .frame(width: 190)
+                            .font(.system(size: 12.5))
+                            .frame(width: 220)
                         if !store.searchText.isEmpty {
                             Button {
                                 store.searchText = ""
                             } label: {
                                 Image(systemName: "xmark.circle.fill")
-                                    .font(.system(size: 11))
+                                    .font(.system(size: 11.5))
                                     .foregroundStyle(.tertiary)
                             }
                             .buttonStyle(.plain)
                         }
                     }
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 6.5)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7.5)
                     .background {
                         Capsule(style: .continuous)
                             .fill(GitXTheme.cardSurface(scheme: scheme))
@@ -196,21 +196,16 @@ struct GlobalDashboardView: View {
                             }
                     }
 
-                    Button {
+                    GlassCircleIconButton(
+                        symbol: store.settings.showCompactDashboard ? "square.grid.2x2" : "list.bullet",
+                        size: 34,
+                        iconSize: 13,
+                        useCardSurface: true,
+                        help: store.settings.showCompactDashboard ? lang.t("切换为卡片网格", "Switch to Card Grid") : lang.t("切换为紧凑列表", "Switch to Compact List")
+                    ) {
                         store.settings.showCompactDashboard.toggle()
                         store.saveSettings()
-                    } label: {
-                        Image(systemName: store.settings.showCompactDashboard ? "square.grid.2x2" : "list.bullet")
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 30, height: 30)
-                            .background(GitXTheme.cardSurface(scheme: scheme), in: Circle())
-                            .overlay {
-                                Circle().strokeBorder(GitXTheme.cardBorder(scheme: scheme), lineWidth: 1)
-                            }
                     }
-                    .buttonStyle(.plain)
-                    .help(store.settings.showCompactDashboard ? lang.t("切换为卡片网格", "Switch to Card Grid") : lang.t("切换为紧凑列表", "Switch to Compact List"))
                 }
 
                 // Repository Cards or Compact List
@@ -261,30 +256,27 @@ struct GlobalDashboardView: View {
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 420)
 
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 if SourcetreeImporter.canImport() {
                     Button {
                         store.showSourcetreeImportSheet = true
                     } label: {
                         Label(lang.t("一键导入 Sourcetree 仓库", "Import Sourcetree Repos"), systemImage: "square.and.arrow.down.on.square")
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
+                    .buttonStyle(GlassPrimaryButtonStyle(accentIndex: 1, size: .large))
                 }
                 Button {
                     store.showScanSheet = true
                 } label: {
                     Label(lang.t("扫描文件夹", "Scan Folder"), systemImage: "doc.text.magnifyingglass")
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
+                .buttonStyle(GlassSecondaryButtonStyle(size: .large))
                 Button {
                     store.addLocalRepositoryPanel()
                 } label: {
                     Label(lang.t("添加本地仓库", "Add Local Repo"), systemImage: "folder.badge.plus")
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
+                .buttonStyle(GlassSecondaryButtonStyle(size: .large))
             }
         }
         .frame(maxWidth: .infinity)
@@ -299,97 +291,17 @@ struct GlobalDashboardView: View {
         disabled: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Image(systemName: icon)
-                    .font(.system(size: 11.5, weight: .semibold))
-                Text(title)
-                    .font(.system(size: 12, weight: .semibold))
-                    .lineLimit(1)
-            }
-            .foregroundStyle(highlighted ? Color(hex: 0xC2410C) : Color.white)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .background {
-                Capsule(style: .continuous)
-                    .fill(highlighted ? Color.white : Color.white.opacity(0.18))
-                    .overlay {
-                        Capsule(style: .continuous)
-                            .strokeBorder(Color.white.opacity(highlighted ? 0 : 0.3), lineWidth: 1)
-                    }
-            }
-        }
-        .buttonStyle(.plain)
-        .disabled(disabled)
-        .opacity(disabled ? 0.65 : 1)
+        HeroActionPillButton(
+            title: title,
+            icon: icon,
+            highlighted: highlighted,
+            disabled: disabled,
+            action: action
+        )
     }
 
     private func compactRepoRow(_ repo: SavedRepository) -> some View {
-        let summary = store.statusSummaries[repo.id]
-        return HStack(spacing: 12) {
-            RepoAvatarBadge(name: repo.name, accentIndex: repo.accentIndex, size: 28, cornerRadius: 8, imagePath: store.iconPath(for: repo))
-            Text(repo.name)
-                .font(.system(size: 13, weight: .semibold))
-                .frame(width: 160, alignment: .leading)
-                .lineLimit(1)
-            if let summary, !summary.isMissing {
-                StatusBadgePill(text: summary.currentBranch, icon: "arrow.triangle.branch", tint: GitXTheme.accentColor(for: repo.accentIndex))
-                Text(summary.lastCommitSubject ?? "")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                Spacer()
-                if summary.totalDirtyCount > 0 {
-                    StatusBadgePill(text: lang.t("改动 \(summary.totalDirtyCount)", "\(summary.totalDirtyCount) dirty"), tint: Color(hex: 0xF06A4E))
-                }
-                if summary.aheadCount > 0 {
-                    StatusBadgePill(text: "↑\(summary.aheadCount)", tint: Color(hex: 0x3B82F6))
-                }
-                Text(DateDisplay.relativeString(from: summary.lastCommitDate, language: lang))
-                    .font(.system(size: 11))
-                    .foregroundStyle(.tertiary)
-                    .frame(width: 68, alignment: .trailing)
-            } else {
-                StatusBadgePill(text: lang.t("已失效", "Missing"), tint: Color(hex: 0xF59E0B), filled: true)
-                Spacer()
-                Button(lang.t("移除", "Remove")) { store.removeRepository(repo.id) }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(GitXTheme.subtleFill(scheme: scheme).opacity(0.6), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .contentShape(Rectangle())
-        .onTapGesture {
-            session.selectedDestination = .repository(repo.id)
-        }
-        .contextMenu {
-            Button(lang.t("设置项目图标...", "Set Project Icon...")) {
-                store.chooseRepositoryIconPanel(for: repo.id)
-            }
-            if repo.iconFileName != nil {
-                Button(lang.t("恢复默认图标", "Reset to Default Icon")) {
-                    store.resetRepositoryIcon(for: repo.id)
-                }
-            }
-            Divider()
-            Button(lang.t("从列表移除", "Remove from List"), role: .destructive) {
-                store.removeRepository(repo.id)
-            }
-        }
-    }
-
-    private func quickIcon(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.primary)
-                .frame(width: 24, height: 24)
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .help(help)
+        DashboardCompactRepoRow(repo: repo, summary: store.statusSummaries[repo.id])
     }
 }
 
@@ -404,7 +316,7 @@ private struct DashboardRepoCardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 11) {
-                RepoAvatarBadge(name: repo.name, accentIndex: repo.accentIndex, size: 38, cornerRadius: 11, imagePath: store.iconPath(for: repo))
+                RepoAvatarBadge(name: repo.name, accentIndex: repo.accentIndex, size: 42, cornerRadius: 11.5, imagePath: store.iconPath(for: repo))
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
@@ -469,12 +381,11 @@ private struct DashboardRepoCardView: View {
                     Button(lang.t("移除记录", "Remove")) {
                         store.removeRepository(repo.id)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
+                    .buttonStyle(GlassDestructiveButtonStyle(size: .compact))
                 }
             }
         }
-        .glassCard(cornerRadius: 18, padding: 15)
+        .glassCard(cornerRadius: 18, padding: 16)
         .scaleEffect(isHovered ? 1.012 : 1.0)
         .animation(.spring(response: 0.24, dampingFraction: 0.8), value: isHovered)
         .onHover { isHovered = $0 }
@@ -533,5 +444,122 @@ private struct DashboardRepoCardView: View {
         }
         .buttonStyle(.plain)
         .help(help)
+    }
+}
+
+private struct HeroActionPillButton: View {
+    let title: String
+    let icon: String
+    let highlighted: Bool
+    var disabled: Bool = false
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5.5) {
+                Image(systemName: icon)
+                    .font(.system(size: 11.5, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(highlighted ? Color(hex: 0xC2410C) : Color.white)
+            .padding(.horizontal, 13.5)
+            .frame(height: 32)
+            .background {
+                Capsule(style: .continuous)
+                    .fill(
+                        highlighted
+                            ? Color.white.opacity(isHovered ? 0.94 : 1.0)
+                            : Color.white.opacity(isHovered ? 0.28 : 0.18)
+                    )
+                    .overlay {
+                        Capsule(style: .continuous)
+                            .strokeBorder(Color.white.opacity(highlighted ? 0 : (isHovered ? 0.48 : 0.30)), lineWidth: 1)
+                    }
+                    .shadow(color: highlighted ? Color.black.opacity(isHovered ? 0.14 : 0.08) : .clear, radius: 6, x: 0, y: 2)
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .opacity(disabled ? 0.65 : 1)
+        .onHover { isHovered = $0 }
+    }
+}
+
+private struct DashboardCompactRepoRow: View {
+    let repo: SavedRepository
+    let summary: RepositoryStatusSummary?
+    @Environment(AppStore.self) private var store
+    @Environment(WindowSession.self) private var session
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.appLanguage) private var lang
+    @State private var isHovered = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            RepoAvatarBadge(name: repo.name, accentIndex: repo.accentIndex, size: 32, cornerRadius: 8.5, imagePath: store.iconPath(for: repo))
+            Text(repo.name)
+                .font(.system(size: 13.5, weight: .semibold))
+                .frame(width: 170, alignment: .leading)
+                .lineLimit(1)
+            if let summary, !summary.isMissing {
+                StatusBadgePill(text: summary.currentBranch, icon: "arrow.triangle.branch", tint: GitXTheme.accentColor(for: repo.accentIndex))
+                Text(summary.lastCommitSubject ?? "")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer()
+                if summary.totalDirtyCount > 0 {
+                    StatusBadgePill(text: lang.t("改动 \(summary.totalDirtyCount)", "\(summary.totalDirtyCount) dirty"), tint: Color(hex: 0xF06A4E))
+                }
+                if summary.aheadCount > 0 {
+                    StatusBadgePill(text: "↑\(summary.aheadCount)", tint: Color(hex: 0x3B82F6))
+                }
+                Text(DateDisplay.relativeString(from: summary.lastCommitDate, language: lang))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
+                    .frame(width: 72, alignment: .trailing)
+            } else {
+                StatusBadgePill(text: lang.t("已失效", "Missing"), tint: Color(hex: 0xF59E0B), filled: true)
+                Spacer()
+                Button(lang.t("移除", "Remove")) { store.removeRepository(repo.id) }
+                    .buttonStyle(GlassDestructiveButtonStyle(size: .compact))
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9.5)
+        .background(
+            isHovered ? GitXTheme.subtleFill(scheme: scheme) : GitXTheme.subtleFill(scheme: scheme).opacity(0.45),
+            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+        )
+        .overlay {
+            if isHovered {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(GitXTheme.cardBorder(scheme: scheme), lineWidth: 1)
+            }
+        }
+        .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
+        .onTapGesture {
+            session.selectedDestination = .repository(repo.id)
+        }
+        .contextMenu {
+            Button(lang.t("设置项目图标...", "Set Project Icon...")) {
+                store.chooseRepositoryIconPanel(for: repo.id)
+            }
+            if repo.iconFileName != nil {
+                Button(lang.t("恢复默认图标", "Reset to Default Icon")) {
+                    store.resetRepositoryIcon(for: repo.id)
+                }
+            }
+            Divider()
+            Button(lang.t("从列表移除", "Remove from List"), role: .destructive) {
+                store.removeRepository(repo.id)
+            }
+        }
     }
 }

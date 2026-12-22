@@ -98,7 +98,7 @@ struct ActiveRepoTabBar: View {
                     .padding(.vertical, 2)
                     .background(TabBarHoverLockOverlay())
                 }
-                .frame(height: 32)
+                .frame(height: 36)
                 .contentShape(Rectangle())
                 .onScrollPhaseChange { _, newPhase in
                     let scrolling = (newPhase != .idle)
@@ -165,35 +165,17 @@ struct ActiveRepoTabBar: View {
             }
 
             if repos.count >= 2 {
-                Button {
-                    store.switchToPreviousRepository(in: session)
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "arrow.left.arrow.right")
-                            .font(.system(size: 10, weight: .semibold))
-                        if let prevName = session.previousRepositoryName(in: store.repositories) {
-                            Text(prevName)
-                                .font(.system(size: 10.5, weight: .medium))
-                                .lineLimit(1)
-                                .frame(maxWidth: 90, alignment: .leading)
-                        }
-                        Text("⌃Tab")
-                            .font(.system(size: 9, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(.tertiary)
+                PreviousRepoSwitchPill(
+                    previousRepo: previousRepository(in: store.repositories),
+                    onSwitch: {
+                        store.switchToPreviousRepository(in: session)
                     }
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(GitXTheme.subtleFill(scheme: scheme), in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .help(lang.t("在最近两个项目间快速切换 (⌃Tab)", "Switch between the two most recent repositories (⌃Tab)"))
-                .fixedSize(horizontal: true, vertical: false)
+                )
             }
         }
-        .padding(.leading, session.isSidebarVisible ? 16 : 114)
+        .padding(.leading, session.isSidebarVisible ? 16 : 156)
         .padding(.trailing, 16)
-        .frame(height: 44)
+        .frame(height: 48)
         .background {
             Rectangle()
                 .fill(GitXTheme.cardSurface(scheme: scheme).opacity(scheme == .dark ? 0.55 : 0.6))
@@ -204,6 +186,89 @@ struct ActiveRepoTabBar: View {
                         .frame(height: highlighted ? 2 : 1)
                 }
         }
+    }
+    private func previousRepository(in repositories: [SavedRepository]) -> SavedRepository? {
+        let validLookup = Dictionary(repositories.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let currentId: UUID?
+        if case let .repository(id) = session.selectedDestination {
+            currentId = id
+        } else {
+            currentId = nil
+        }
+        guard let prevId = session.recentRepoIds.first(where: { $0 != currentId && validLookup[$0] != nil }) else {
+            return nil
+        }
+        return validLookup[prevId]
+    }
+}
+
+private struct PreviousRepoSwitchPill: View {
+    let previousRepo: SavedRepository?
+    let onSwitch: () -> Void
+
+    @Environment(AppStore.self) private var store
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.appLanguage) private var lang
+    @State private var isHovered = false
+
+    var body: some View {
+        let accent = previousRepo.map { GitXTheme.accentColor(for: $0.accentIndex) } ?? Color(hex: 0x3B82F6)
+        Button(action: onSwitch) {
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.left.arrow.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(isHovered ? accent : .secondary)
+
+                if let previousRepo {
+                    RepoAvatarBadge(
+                        name: previousRepo.name,
+                        accentIndex: previousRepo.accentIndex,
+                        size: 16,
+                        cornerRadius: 4.5,
+                        showShadow: false,
+                        imagePath: store.iconPath(for: previousRepo)
+                    )
+                    Text(previousRepo.name)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(isHovered ? Color.primary : Color.primary.opacity(0.82))
+                        .lineLimit(1)
+                        .frame(maxWidth: 148, alignment: .leading)
+                }
+
+                Text("⌃Tab")
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(isHovered ? Color.primary.opacity(0.8) : Color.secondary)
+                    .padding(.horizontal, 5.5)
+                    .padding(.vertical, 2)
+                    .background(GitXTheme.subtleFill(scheme: scheme), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .strokeBorder(GitXTheme.cardBorder(scheme: scheme), lineWidth: 0.8)
+                    }
+            }
+            .padding(.leading, 9)
+            .padding(.trailing, 7)
+            .frame(height: 30)
+            .background {
+                Capsule(style: .continuous)
+                    .fill(isHovered ? (scheme == .dark ? Color.white.opacity(0.12) : Color.white) : GitXTheme.cardSurface(scheme: scheme))
+                    .shadow(
+                        color: Color.black.opacity(scheme == .dark ? (isHovered ? 0.28 : 0.16) : (isHovered ? 0.08 : 0.04)),
+                        radius: isHovered ? 6 : 3,
+                        x: 0,
+                        y: isHovered ? 2 : 1
+                    )
+            }
+            .overlay {
+                Capsule(style: .continuous)
+                    .strokeBorder(isHovered ? accent.opacity(0.45) : GitXTheme.cardBorder(scheme: scheme), lineWidth: 1)
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help(lang.t("在最近两个项目间快速切换 (⌃Tab)", "Switch between the two most recent repositories (⌃Tab)"))
+        .fixedSize(horizontal: true, vertical: false)
+        .onHover { isHovered = $0 }
     }
 }
 
@@ -249,32 +314,32 @@ private struct ActiveRepoTabChip: View {
                         .foregroundStyle(accent)
                 }
 
-                RepoAvatarBadge(name: repo.name, accentIndex: repo.accentIndex, size: 16, cornerRadius: 4.5, showShadow: false, imagePath: store.iconPath(for: repo))
+                RepoAvatarBadge(name: repo.name, accentIndex: repo.accentIndex, size: 18, cornerRadius: 5, showShadow: false, imagePath: store.iconPath(for: repo))
 
                 Text(repo.name)
-                    .font(.system(size: 11.5, weight: isActive ? .semibold : .medium))
+                    .font(.system(size: 12.5, weight: isActive ? .semibold : .medium))
                     .foregroundStyle(isActive ? .primary : .secondary)
                     .lineLimit(1)
 
                 if let summary, !summary.isMissing {
                     if summary.aheadCount > 0 {
                         Text("↑\(summary.aheadCount)")
-                            .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                            .font(.system(size: 10, weight: .bold, design: .rounded))
                             .foregroundStyle(Color(hex: 0x3B82F6))
                     }
                     if summary.totalDirtyCount > 0 {
                         Text("\(summary.totalDirtyCount)")
-                            .font(.system(size: 9, weight: .bold, design: .rounded))
+                            .font(.system(size: 9.5, weight: .bold, design: .rounded))
                             .foregroundStyle(.white)
-                            .padding(.horizontal, 4.5)
-                            .padding(.vertical, 1)
+                            .padding(.horizontal, 5.5)
+                            .padding(.vertical, 1.5)
                             .background(Color(hex: 0xF06A4E), in: Capsule())
                     }
                 }
             }
-            .padding(.leading, 9)
-            .padding(.trailing, isPinned ? 9 : 4)
-            .padding(.vertical, 5)
+            .padding(.leading, 10)
+            .padding(.trailing, isPinned ? 10 : 5)
+            .padding(.vertical, 6.5)
             .contentShape(Rectangle())
             .overlay {
                 TabDragSourceOverlay(
@@ -299,7 +364,7 @@ private struct ActiveRepoTabChip: View {
                     Image(systemName: "xmark")
                         .font(.system(size: 8.5, weight: .bold))
                         .foregroundStyle(.secondary)
-                        .frame(width: 14, height: 14)
+                        .frame(width: 16, height: 16)
                         .background(GitXTheme.subtleFill(scheme: scheme), in: Circle())
                 }
                 .buttonStyle(.plain)

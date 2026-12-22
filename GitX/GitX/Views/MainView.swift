@@ -7,7 +7,7 @@ struct MainView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.openWindow) private var openWindow
     @Environment(\.appLanguage) private var lang
-    @State private var sidebarWidth: CGFloat = 264
+    @State private var sidebarWidth: CGFloat = 272
     @State private var dragStartWidth: CGFloat?
 
     var body: some View {
@@ -47,7 +47,7 @@ struct MainView: View {
                                     if dragStartWidth == nil {
                                         dragStartWidth = sidebarWidth
                                     }
-                                    sidebarWidth = min(340, max(228, base + value.translation.width))
+                                    sidebarWidth = min(360, max(244, base + value.translation.width))
                                 }
                                 .onEnded { _ in
                                     dragStartWidth = nil
@@ -83,46 +83,32 @@ struct MainView: View {
 
                         if !session.isSidebarVisible {
                             VStack {
-                                HStack {
-                                    Button {
+                                HStack(spacing: 8) {
+                                    GlassCircleIconButton(
+                                        symbol: "sidebar.left",
+                                        size: 30,
+                                        iconSize: 12.5,
+                                        useCardSurface: true,
+                                        help: lang.t("展开侧边栏 (⌘\\)", "Show Sidebar (⌘\\)")
+                                    ) {
                                         withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
                                             session.isSidebarVisible = true
                                         }
-                                    } label: {
-                                        Image(systemName: "sidebar.left")
-                                            .font(.system(size: 12.5, weight: .semibold))
-                                            .foregroundStyle(.secondary)
-                                            .frame(width: 28, height: 28)
-                                            .background(GitXTheme.cardSurface(scheme: scheme), in: Circle())
-                                            .overlay {
-                                                Circle()
-                                                    .strokeBorder(GitXTheme.cardBorder(scheme: scheme), lineWidth: 1)
-                                            }
-                                            .shadow(color: Color.black.opacity(scheme == .dark ? 0.25 : 0.08), radius: 6, x: 0, y: 2)
                                     }
-                                    .buttonStyle(.plain)
-                                    .help(lang.t("展开侧边栏 (⌘\\)", "Show Sidebar (⌘\\)"))
                                     .padding(.leading, 78)
-                                    .padding(.top, session.openTabRepoIds.isEmpty ? 10 : -36)
+                                    .padding(.top, session.openTabRepoIds.isEmpty ? 9 : -39)
 
-                                    Button {
+                                    GlassCircleIconButton(
+                                        symbol: "gearshape",
+                                        size: 30,
+                                        iconSize: 12.5,
+                                        useCardSurface: true,
+                                        help: lang.t("设置 (⌘,)", "Settings (⌘,)")
+                                    ) {
                                         openWindow(id: "settings-window")
                                         NSApp.activate(ignoringOtherApps: true)
-                                    } label: {
-                                        Image(systemName: "gearshape")
-                                            .font(.system(size: 12.5, weight: .semibold))
-                                            .foregroundStyle(.secondary)
-                                            .frame(width: 28, height: 28)
-                                            .background(GitXTheme.cardSurface(scheme: scheme), in: Circle())
-                                            .overlay {
-                                                Circle()
-                                                    .strokeBorder(GitXTheme.cardBorder(scheme: scheme), lineWidth: 1)
-                                            }
-                                            .shadow(color: Color.black.opacity(scheme == .dark ? 0.25 : 0.08), radius: 6, x: 0, y: 2)
                                     }
-                                    .buttonStyle(.plain)
-                                    .help(lang.t("设置 (⌘,)", "Settings (⌘,)"))
-                                    .padding(.top, session.openTabRepoIds.isEmpty ? 10 : -36)
+                                    .padding(.top, session.openTabRepoIds.isEmpty ? 9 : -39)
 
                                     Spacer()
                                 }
