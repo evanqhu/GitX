@@ -68,6 +68,7 @@ final class AppStore {
     var showSourcetreeImportSheet: Bool = false
     var showNewGroupSheet: Bool = false
     var showSettingsWindowHint: Bool = false
+    let updater = AppUpdater()
 
     private let persistence: RepoStorePersistence
     private var toastTask: Task<Void, Never>?
@@ -777,6 +778,48 @@ final class AppStore {
         if !repositories.isEmpty && globalStats == nil {
             await loadGlobalStats()
         }
+        if settings.autoCheckUpdates,
+           NSApp != nil,
+           ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(2))
+                guard let self, self.settings.autoCheckUpdates else { return }
+                await self.checkForUpdates(manual: false, openSheet: false)
+            }
+        }
+    }
+
+    // MARK: - App Updates
+
+    func bringPrimaryWindowToFront() {
+        if let window = windowRegistry[primarySession.id]?.window {
+            if window.isMiniaturized {
+                window.deminiaturize(nil)
+            }
+            window.makeKeyAndOrderFront(nil)
+        }
+        NSApp?.activate(ignoringOtherApps: true)
+    }
+
+    func checkForUpdates(manual: Bool, openSheet: Bool = true) async {
+        if manual && openSheet {
+            updater.showUpdateSheet = true
+        }
+        await updater.checkForUpdates(
+            manual: manual,
+            skippedVersion: settings.skippedUpdateVersion
+        )
+    }
+
+    func skipUpdateVersion(_ version: String) {
+        settings.skippedUpdateVersion = version
+        saveSettings()
+        updater.clearBadgeAfterSkipping()
+    }
+
+    func setAutoCheckUpdates(_ enabled: Bool) {
+        settings.autoCheckUpdates = enabled
+        saveSettings()
     }
 
     func refreshAllStatuses() async {

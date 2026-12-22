@@ -20,6 +20,15 @@ struct GitXApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1320, height: 840)
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button(lang.t("检查更新...", "Check for Updates...")) {
+                    store.bringPrimaryWindowToFront()
+                    Task {
+                        await store.checkForUpdates(manual: true, openSheet: true)
+                    }
+                }
+            }
+
             CommandGroup(replacing: .appSettings) {
                 Button(lang.t("设置...", "Settings...")) {
                     openWindow(id: "settings-window")
