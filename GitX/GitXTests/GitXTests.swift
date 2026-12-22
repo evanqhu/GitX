@@ -1377,3 +1377,52 @@ struct WindowTitlebarZoomTests {
         #expect(clampedResult.targetFrame.height == 760)
     }
 }
+
+struct GlassContextMenuLayoutTests {
+    @Test func flipsNearScreenEdgesAndKeepsContentInsideVisibleFrame() {
+        let visible = NSRect(x: 0, y: 25, width: 1440, height: 875)
+        let size = NSSize(width: 260, height: 320)
+        let inset: CGFloat = 22
+
+        // Near bottom-right corner -> should flip left and upward inside visibleFrame
+        let cornerFrame = GlassContextMenuLayout.panelFrame(
+            anchorPoint: NSPoint(x: 1400, y: 120),
+            contentSize: size,
+            shadowInset: inset,
+            visibleFrame: visible
+        )
+        let cornerContent = cornerFrame.insetBy(dx: inset, dy: inset)
+        #expect(visible.contains(cornerContent))
+        #expect(cornerContent.maxX <= 1400)
+        #expect(cornerContent.minY >= 120)
+
+        // Anchored button near bottom -> flips above button
+        let buttonRect = NSRect(x: 340, y: 80, width: 22, height: 22)
+        let anchoredFrame = GlassContextMenuLayout.panelFrame(
+            anchorRect: buttonRect,
+            contentSize: size,
+            shadowInset: inset,
+            visibleFrame: visible,
+            alignTrailing: true
+        )
+        let anchoredContent = anchoredFrame.insetBy(dx: inset, dy: inset)
+        #expect(visible.contains(anchoredContent))
+        #expect(anchoredContent.minY >= buttonRect.maxY)
+
+        // Submenu expansion preserves top edge when space allows and clamps when near bottom
+        let initialFrame = GlassContextMenuLayout.panelFrame(
+            anchorPoint: NSPoint(x: 300, y: 650),
+            contentSize: NSSize(width: 260, height: 200),
+            shadowInset: inset,
+            visibleFrame: visible
+        )
+        let expandedFrame = GlassContextMenuLayout.resizedPanelFrame(
+            currentFrame: initialFrame,
+            newContentSize: NSSize(width: 260, height: 340),
+            shadowInset: inset,
+            visibleFrame: visible
+        )
+        #expect(expandedFrame.maxY == initialFrame.maxY)
+        #expect(visible.contains(expandedFrame.insetBy(dx: inset, dy: inset)))
+    }
+}
