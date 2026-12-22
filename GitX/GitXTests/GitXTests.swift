@@ -1220,3 +1220,53 @@ struct AppUpdateServiceTests {
         #expect(reloaded.skippedUpdateVersion == "0.1.9")
     }
 }
+
+@MainActor
+struct WindowTitlebarZoomTests {
+    @Test func maximizesRestoresClampsAndProvidesFallbackFrame() {
+        let visible = NSRect(x: 0, y: 25, width: 1728, height: 1055)
+        let normal = NSRect(x: 120, y: 90, width: 1320, height: 840)
+
+        // Normal -> maximize to visibleFrame and store previous frame
+        let maxResult = WindowTitlebarZoom.nextFrame(
+            currentFrame: normal,
+            visibleFrame: visible,
+            savedRestoreFrame: nil
+        )
+        #expect(maxResult.targetFrame == visible)
+        #expect(maxResult.newSavedRestoreFrame == normal)
+
+        // Maximized with saved frame -> restore saved frame and clear cache
+        let restoreResult = WindowTitlebarZoom.nextFrame(
+            currentFrame: visible,
+            visibleFrame: visible,
+            savedRestoreFrame: normal
+        )
+        #expect(restoreResult.targetFrame == normal)
+        #expect(restoreResult.newSavedRestoreFrame == nil)
+
+        // Maximized without saved frame -> centered fallback inside visibleFrame
+        let fallbackResult = WindowTitlebarZoom.nextFrame(
+            currentFrame: visible,
+            visibleFrame: visible,
+            savedRestoreFrame: nil
+        )
+        #expect(fallbackResult.newSavedRestoreFrame == nil)
+        #expect(visible.contains(fallbackResult.targetFrame))
+        #expect(fallbackResult.targetFrame.width < visible.width)
+        #expect(fallbackResult.targetFrame.height < visible.height)
+
+        // Saved frame larger/outside a smaller screen -> clamped inside smaller visibleFrame
+        let smallerVisible = NSRect(x: 0, y: 0, width: 1280, height: 760)
+        let oversizedSaved = NSRect(x: 500, y: 300, width: 1440, height: 900)
+        let clampedResult = WindowTitlebarZoom.nextFrame(
+            currentFrame: smallerVisible,
+            visibleFrame: smallerVisible,
+            savedRestoreFrame: oversizedSaved
+        )
+        #expect(clampedResult.newSavedRestoreFrame == nil)
+        #expect(smallerVisible.contains(clampedResult.targetFrame))
+        #expect(clampedResult.targetFrame.width == 1280)
+        #expect(clampedResult.targetFrame.height == 760)
+    }
+}
