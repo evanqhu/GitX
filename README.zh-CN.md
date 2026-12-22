@@ -48,19 +48,21 @@ Sourcetree 等传统 macOS Git 客户端普遍存在界面老旧、多仓库驻�
 
 ### 2. 更现代的 macOS 原生界面
 
-GitX 告别拥挤陈旧的传统多栏界面，采用全新的**毛玻璃设计系统（Frosted Glass）**、柔和环境光配色、浅色 / 深色 / 跟随系统三模式主题（`⇧⌘D`）、自定义仓库图标以及清晰的排版层次，天然融入现代 macOS 桌面审美。
+GitX 告别拥挤陈旧的传统多栏界面与灰旧系统弹窗，采用全新的**毛玻璃设计系统（Frosted Glass）**、柔和环境光配色、浅色 / 深色 / 跟随系统三模式主题（`⇧⌘D`）、自定义仓库图标、基于 `NSVisualEffectView` 的**毛玻璃悬浮右键菜单与确认弹窗**，以及清晰的排版层次，天然融入现代 macOS 桌面审美。
 
 ### 核心能力对比：GitX vs. Sourcetree
 
 | 对比维度 | GitX | Sourcetree |
 | :--- | :--- | :--- |
 | **内存占用** | **约 76–100+ MB**（实测 76 MB） | 同等场景下高达 **1.43 GB** |
-| **界面与主题** | 现代毛玻璃视觉、环境光背景、浅色/深色/系统主题、自定义仓库图标 | 传统桌面界面 |
-| **多窗口与标签** | 标签固定置顶、`⌃Tab` 秒切最近项目、拖拽撕离独立窗口与跨窗口移入 | 常规窗口标签页 |
+| **界面与主题** | 现代毛玻璃视觉、毛玻璃悬浮菜单与弹窗、浅色/深色/系统主题、自定义仓库图标 | 传统桌面界面 |
+| **变更列表与补丁** | IDEA 风格文件变更列表、防误提交保护、按组独占提交、可折叠目录树与 Unified Patch 导出 | 仅传统暂存区 |
+| **多窗口与标签** | 标签固定置顶、`⌃Tab` 秒切最近项目、拖拽撕离独立窗口、跨窗口移入与双击标题栏最大化/还原 | 常规窗口标签页 |
 | **Diff 渲染性能** | AppKit `NSTableView` 虚拟化大文件 Diff、行内词级高亮、大未跟踪文件快速截断预览 | 常规 Diff 视图 |
 | **数据统计洞察** | 内置全局与单仓库 53 周提交热力图、连续提交天数、周趋势、贡献者与热点文件排行 | 无内置统计看板 |
 | **AI 提交信息** | 内置支持 Ollama 本地模型、OpenAI、DeepSeek 及自定义兼容接口生成规范提交信息 | 无内置能力 |
 | **实时自动刷新** | 原生 `FSEvents` 分类监听（工作区 vs. `.git` 元数据），自动同步外部提交并保留选区 | 基础刷新机制 |
+| **应用内自动更新** | 内置 GitHub Releases 检查、SHA-256 校验与原子替换重启 | 依赖外部更新框架 |
 | **Sourcetree 迁移** | 一键读取 `browser.plist` 导入已有仓库及分组结构 | — |
 | **中英文双语** | 应用内实时切换简体中文 / English | 仅跟随系统 |
 
@@ -69,7 +71,13 @@ GitX 告别拥挤陈旧的传统多栏界面，采用全新的**毛玻璃设计�
 ## 核心特性
 
 - **一键迁移 Sourcetree 与高效仓库管理**：支持直接从 `~/Library/Application Support/SourceTree/browser.plist` 导入已有仓库与文件夹分组；提供批量目录扫描、URL 克隆、侧边栏拖拽分组、自定义项目图标以及 `⌘K` 全局快速切换。
-- **浏览器级多标签与多窗口工作流**：顶部活跃标签栏支持固定置顶、`⌃Tab` 秒切最近仓库、`⇧⌘[` / `⇧⌘]` 切换相邻标签，还支持将标签直接**拖拽撕离为新窗口**或**跨窗口拖拽移入**（带目标窗口高亮提示）。
+- **IDEA 风格变更列表（Changelists）与补丁工作流**：
+  - 支持在**变更列表**与传统**暂存区**模式间一键切换，按任务将未提交文件归类到带色标和备注的自定义分组，并独立展示**新增 / 未跟踪**文件分区。
+  - 内置**不提交保护（Do Not Commit）**：保护本地配置或临时调试文件不被误提交，自动记忆保护路径并在下次修改时自动归入保护组。
+  - 支持拖拽文件跨分组归类、平铺与**可折叠目录树视图**切换，以及覆盖分组标题、文件行、目录行与空白区的**毛玻璃悬浮右键菜单**。
+  - **按组独占提交与草稿联动**：右键分组选择「只提交此分组...」自动独占勾选该组、自动保存/恢复并预填各分组的提交说明草稿、同步聚焦输入框。
+  - 支持按组或按单文件**回滚改动**、**搁置 / 贮藏（Stash）**、**打开源文件 / 在 Finder 中显示**，以及生成完整 **Unified Patch**（导出 `.patch` 文件或一键复制到剪贴板，同时兼容已跟踪与未跟踪文件）。
+- **浏览器级多标签与多窗口工作流**：顶部活跃标签栏支持固定置顶、`⌃Tab` 秒切最近仓库、`⇧⌘[` / `⇧⌘]` 切换相邻标签，支持将标签直接**拖拽撕离为新窗口**或**跨窗口拖拽移入**（带目标窗口高亮提示），并支持**双击侧边栏顶部或标签栏空白区**在工作区最大化与原尺寸间平滑切换。
 - **可视化提交图谱与完整 Git 工作流**：
   - 拓扑多分支提交图谱，内置实时置顶的**工作区未提交改动（WIP）**行。
   - 可折叠的分支 / 贮藏 / 标签侧边栏（`⌥⌘B`）。
@@ -77,8 +85,9 @@ GitX 告别拥挤陈旧的传统多栏界面，采用全新的**毛玻璃设计�
   - 基于 AppKit `NSTableView` 虚拟化的 Diff 渲染器，大文件滚动流畅；超大未跟踪文件自动快速截断预览。
   - 支持 Amend、Cherry-pick、Revert、Reset、Merge、Pull（可选 Rebase）、Push（可选推送标签 / Force-with-lease）、Fetch（自动 prune）以及一键 **Fetch All**（`⇧⌘F`）。
 - **智能实时刷新（`FSEvents`）**：基于 macOS 原生 `FSEvents` 区分工作区文件变更与 `.git` 元数据变动，自动过滤 `.lock`、`objects/` 等瞬态噪声；在终端或 IDE 完成外部提交后自动同步并保留当前选中的提交记录。
+- **零依赖应用内自动更新**：直连 GitHub Releases 检查最新版本（支持启动自动检查、菜单栏/设置页手动检查与跳过指定版本），在毛玻璃更新弹窗中展示更新日志与下载进度，自动完成 **SHA-256 完整性校验**、隔离属性清理与原子替换重启（非可写安装路径时自动安全降级为打开 `.dmg`）。
 - **数据统计与提交热力图**：全局总览与单仓库统计看板，内置单 `Canvas` 绘制的 53 周贡献热力图、当前/最长连续提交天数、近 12 周提交趋势、贡献者分布及高频变更热点文件排行。
-- **内置 AI 提交信息助手**：可选接入 **Ollama（本地）**、**OpenAI**、**DeepSeek** 或任意兼容 OpenAI 格式的自定义接口，根据已暂存的 Diff 一键生成规范的 Conventional Commits 提交信息。
+- **内置 AI 提交信息助手**：可选接入 **Ollama（本地）**、**OpenAI**、**DeepSeek** 或任意兼容 OpenAI 格式的自定义接口，根据当前已勾选变更列表文件或已暂存 Diff 一键生成规范的 Conventional Commits 提交信息。
 - **100% 兼容系统原生 `git`**：采用非沙盒架构直接调用系统 `git` CLI，无缝沿用你本机的 SSH 密钥/代理、GPG 签名、`~/.gitconfig`、Git Hooks 与 Git LFS 配置。
 - **中英文双语实时切换**：在设置窗口（`⌘,`）中一键切换简体中文 / English，即切即生效并自动持久化。
 
@@ -124,6 +133,8 @@ GitX 告别拥挤陈旧的传统多栏界面，采用全新的**毛玻璃设计�
 xattr -cr /Applications/GitX.app
 ```
 
+4. 安装到 `/Applications` 后，后续新版本可直接在应用内通过 **GitX → 检查更新...** 或 **设置 → 软件更新** 一键检查、校验（SHA-256）并自动更新重启。
+
 ### 方式二：从源码编译运行
 
 ```bash
@@ -137,7 +148,7 @@ open GitX/GitX.xcodeproj
 也可以通过命令行运行单元与集成测试：
 
 ```bash
-xcodebuild test -project GitX/GitX.xcodeproj -scheme GitX
+xcodebuild test -project GitX/GitX.xcodeproj -scheme GitX -destination 'platform=macOS' -only-testing:GitXTests
 ```
 
 > **关于 App Sandbox**：GitX 有意关闭了 App Sandbox，以便直接调用系统 `git`、读取 `~/.ssh` 与 `~/.gitconfig` 并完整执行仓库 Git Hooks。
@@ -150,20 +161,22 @@ xcodebuild test -project GitX/GitX.xcodeproj -scheme GitX
 GitX/
 ├── GitX/
 │   ├── Assets.xcassets/       # 应用图标 AppIcon 与强调色
-│   ├── DesignSystem/          # Theme.swift（毛玻璃设计系统令牌与通用组件）
-│   ├── Models/                # AppSettings、ContributionStats、GitBranch、GitCommit、GitDiff、GitFileChange、Repository
-│   ├── Services/              # GitRunner、GitService、DiffParser、CommitGraphLayout、DirectoryWatcher、
-│   │                          # StatsService、AICommitService、SourcetreeImporter、RepoStorePersistence、
-│   │                          # RepoIconCache、Localization
+│   ├── DesignSystem/          # Theme、GlassContextMenu（毛玻璃悬浮菜单）、GlassConfirmSheet（确认弹窗）
+│   ├── Models/                # AppSettings、ChangeList、ContributionStats、GitBranch、GitCommit、GitDiff、
+│   │                          # GitFileChange、Repository
+│   ├── Services/              # GitRunner、GitService、AppUpdateService、DiffParser、CommitGraphLayout、
+│   │                          # DirectoryWatcher、StatsService、AICommitService、SourcetreeImporter、
+│   │                          # RepoStorePersistence、RepoIconCache、Localization
 │   ├── State/                 # AppStore、WindowSession、RepositoryWorkspaceModel
 │   ├── Views/
 │   │   ├── Dashboard/         # GlobalDashboardView（全局总览）
-│   │   ├── Settings/          # SettingsView（设置窗口）
-│   │   ├── Sheets/            # 克隆、扫描、快速切换、Sourcetree 导入及各类操作弹窗
-│   │   ├── Sidebar/           # SidebarView（分组侧边栏）
+│   │   ├── Settings/          # SettingsView（设置窗口与软件更新卡片）
+│   │   ├── Sheets/            # 变更列表、自动更新、克隆、扫描、快速切换、Sourcetree 导入等弹窗
+│   │   ├── Sidebar/           # SidebarView（分组侧边栏与新版本徽标）
 │   │   ├── Stats/             # ContributionHeatmapView、StatsDashboardView（统计与热力图）
-│   │   ├── Workspace/         # 活跃标签栏、分支贮藏、文件状态、Diff、提交历史、分支抽屉与工作区主视图
-│   │   └── MainView.swift
+│   │   ├── Workspace/         # 活跃标签栏、分支贮藏、文件状态/变更列表、Diff、提交历史、分支抽屉与工作区主视图
+│   │   ├── MainView.swift
+│   │   └── WindowTitlebarInteraction.swift
 │   ├── ContentView.swift
 │   ├── GitX.entitlements
 │   └── GitXApp.swift

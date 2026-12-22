@@ -26,7 +26,7 @@ Thank you for your interest in contributing to **GitX**! We welcome bug reports,
    Select the **GitX** scheme and press `⌘R` to build and run.
 4. **Run the Test Suite**:
    ```bash
-   xcodebuild test -project GitX/GitX.xcodeproj -scheme GitX
+   xcodebuild test -project GitX/GitX.xcodeproj -scheme GitX -destination 'platform=macOS' -only-testing:GitXTests
    ```
 
 ## Commit & Branch Guidelines
@@ -47,7 +47,7 @@ We follow [Conventional Commits](https://www.conventionalcommits.org/):
 - **Keep it native & lightweight**: Prefer SwiftUI for standard views and AppKit virtualization (such as `NSTableView` or `Canvas`) for large datasets, keeping memory usage low and scrolling fluid.
 - **Non-sandboxed `git` CLI architecture**: Route Git operations through `GitRunner` / `GitService` rather than reimplementing Git internals, so users keep full SSH, GPG, Hooks, and LFS compatibility.
 - **Bilingual UI (`en` & `zh-CN`)**: All user-facing strings should use `L10n` / `lang.t("中文", "English")` so runtime language switching stays consistent across the entire app.
-- **Design System consistency**: Reuse the frosted-glass components and tokens in `GitX/GitX/DesignSystem/Theme.swift` for both Light and Dark modes.
+- **Design System consistency**: Reuse the frosted-glass components and tokens in `GitX/GitX/DesignSystem/` (`Theme.swift`, `GlassContextMenu.swift`, `GlassConfirmSheet.swift`) for both Light and Dark modes instead of raw legacy system menus or alerts.
 - **Privacy & Security**: Never commit credentials, tokens, `.env` files, personal absolute paths (`/Users/...`), or private repository screenshots.
 - **Tests**: Add or update unit tests in `GitX/GitXTests/` for parser, layout, persistence, refresh, or state-management changes.
 

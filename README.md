@@ -48,19 +48,21 @@ In side-by-side daily usage, GitX uses roughly **10×–18× less RAM** than Sou
 
 ### 2. Modern Native macOS Interface
 
-GitX replaces cluttered legacy panels with a refined **frosted-glass design system**, ambient canvas accents, seamless Light / Dark / System themes (`⇧⌘D`), crisp typography, custom per-repository icons, and an uncluttered workspace layout that feels right at home on modern macOS.
+GitX replaces cluttered legacy panels and gray system popups with a refined **frosted-glass design system**, ambient canvas accents, seamless Light / Dark / System themes (`⇧⌘D`), custom per-repository icons, native `NSVisualEffectView`-backed **frosted-glass context menus & confirmation sheets**, and an uncluttered workspace layout that feels right at home on modern macOS.
 
 ### At a Glance: GitX vs. Sourcetree
 
 | Feature | GitX | Sourcetree |
 | :--- | :--- | :--- |
 | **Memory Usage** | **~76–100 MB** (measured at 76 MB) | **1.43 GB** in the same workload |
-| **UI & Theming** | Modern frosted-glass UI, ambient accents, Light/Dark/System themes, custom repo icons | Legacy desktop layout |
-| **Multi-Window & Tabs** | Pinned tabs, `⌃Tab` MRU switch, drag-to-tear-off windows & cross-window tab transfer | Standard window tabs |
+| **UI & Theming** | Modern frosted-glass UI, glass context menus & dialogs, Light/Dark/System themes, custom repo icons | Legacy desktop layout |
+| **Changelists & Patches** | IDEA-style file changelists, "Do Not Commit" protection, exclusive group commit, collapsible file tree & Unified Patch export | Staging area only |
+| **Multi-Window & Tabs** | Pinned tabs, `⌃Tab` MRU switch, drag-to-tear-off windows, cross-window tab transfer & double-click titlebar zoom | Standard window tabs |
 | **Diff Rendering** | AppKit `NSTableView`-virtualized diff view, inline word highlights, fast large-file truncation | Standard diff viewer |
 | **Built-in Analytics** | Global & per-repo 53-week Contribution Heatmap, streaks, trends, contributors & hot files | Not built-in |
 | **AI Commit Messages** | Built-in support for Ollama (local), OpenAI, DeepSeek & custom compatible APIs | Not built-in |
 | **Real-Time Sync** | Smart `FSEvents` classification (worktree vs. `.git` metadata), preserves selection | Basic polling / refresh |
+| **Auto-Updates** | Built-in GitHub Releases updater with SHA-256 verification & atomic in-place relaunch | External updater framework |
 | **Sourcetree Migration** | One-click import of repositories & folder groups from `browser.plist` | — |
 | **Bilingual UI** | Instant runtime switch between English & Simplified Chinese | System-level only |
 
@@ -69,7 +71,13 @@ GitX replaces cluttered legacy panels with a refined **frosted-glass design syst
 ## Core Features
 
 - **One-Click Sourcetree Migration & Organization**: Import existing repositories and folder groups directly from `~/Library/Application Support/SourceTree/browser.plist`, batch-scan folders, clone from URLs, organize with drag-and-drop sidebar groups, assign custom repo icons, and jump anywhere with the `⌘K` Quick Switcher.
-- **Browser-Grade Multi-Tab & Multi-Window**: Keep active repositories pinned in the top tab bar, bounce between recent projects with `⌃Tab`, step across tabs with `⇧⌘[` / `⇧⌘]`, drag any tab out to tear off a standalone window, or drop tabs across windows with live highlight feedback.
+- **IDEA-Style Changelists & Patch Workflow**:
+  - Group uncommitted files into custom color-coded **Changelists** alongside a dedicated **New / Unversioned** section and optional **Staging Area** mode.
+  - Protect local configs or temporary debug files with **Do Not Commit** rules that remember paths and automatically re-group them on future edits.
+  - Drag and drop files across changelists, toggle between flat list and **collapsible directory tree** views, and right-click groups, files, directories, or blank space via custom **frosted-glass context menus**.
+  - **Exclusive group commit & draft sync**: right-click any changelist to commit only that group, auto-prefilling and preserving per-changelist commit drafts while focusing the composer.
+  - Per-group or per-file **rollback**, **shelve/stash**, **open source / reveal in Finder**, and full **Unified Patch** export (`.patch` file or clipboard copy) for both tracked and untracked files.
+- **Browser-Grade Multi-Tab & Multi-Window**: Keep active repositories pinned in the top tab bar, bounce between recent projects with `⌃Tab`, step across tabs with `⇧⌘[` / `⇧⌘]`, drag any tab out to tear off a standalone window, drop tabs across windows with live highlight feedback, and **double-click** blank sidebar or tab-bar titlebar areas to smoothly maximize/restore the window.
 - **Visual Commit Graph & Full Git Workflow**:
   - Interactive topological multi-branch commit graph with a pinned real-time **Working Copy (WIP)** row.
   - Collapsible Branch / Stash / Tag drawer (`⌥⌘B`).
@@ -77,8 +85,9 @@ GitX replaces cluttered legacy panels with a refined **frosted-glass design syst
   - Virtualized `NSTableView` diff viewer built for large files, plus fast truncation previews for oversized untracked files.
   - Amend, Cherry-pick, Revert, Reset, Merge, Pull (with optional rebase), Push (with tags / force-with-lease), Fetch (prune), and one-click **Fetch All** (`⇧⌘F`).
 - **Smart Real-Time Refresh (`FSEvents`)**: Native macOS `FSEvents` watcher that separates worktree edits from `.git` metadata updates, ignores transient `.lock` / `objects/` churn, automatically syncs external CLI/IDE commits, and preserves your active commit selection.
+- **Zero-Dependency Auto-Updates**: Checks GitHub Releases automatically on launch (configurable in Settings) or on demand from the app menu, displaying release notes in a frosted-glass update sheet, verifying downloaded `.dmg` packages via **SHA-256**, cleaning quarantine attributes, and performing atomic in-place app replacement & relaunch (with safe manual fallback outside writable install targets).
 - **Contribution Analytics & Insights**: Dedicated Global and per-repository dashboards powered by a single-`Canvas` 53-week Contribution Heatmap, current & longest streaks, 12-week commit trends, contributor breakdowns, and hot-file churn rankings.
-- **Built-in AI Commit Assistant**: Optional LLM integration supporting **Ollama (local)**, **OpenAI**, **DeepSeek**, and any custom OpenAI-compatible API endpoint to generate clean Conventional Commits messages straight from your staged diff.
+- **Built-in AI Commit Assistant**: Optional LLM integration supporting **Ollama (local)**, **OpenAI**, **DeepSeek**, and any custom OpenAI-compatible API endpoint to generate clean Conventional Commits messages straight from your checked changelist files or staged diff.
 - **100% Native System `git` Compatibility**: Runs non-sandboxed and delegates Git operations to your system `git` CLI — seamlessly honoring existing SSH keys/agents, GPG signing, `~/.gitconfig`, Git Hooks, and Git LFS.
 - **Instant Bilingual UI**: Switch between English and Simplified Chinese on the fly in Settings (`⌘,`) with full persistence.
 
@@ -124,6 +133,8 @@ GitX replaces cluttered legacy panels with a refined **frosted-glass design syst
 xattr -cr /Applications/GitX.app
 ```
 
+4. Once installed in `/Applications`, future releases can be checked, verified (SHA-256), and installed directly from inside GitX (**GitX → Check for Updates...** or **Settings → Software Updates**).
+
 ### Option 2: Build from Source
 
 ```bash
@@ -134,10 +145,10 @@ open GitX/GitX.xcodeproj
 
 Select the **GitX** scheme in Xcode and press `⌘R` to build and run.
 
-Or build and run unit tests from the terminal:
+Or run unit and integration tests from the terminal:
 
 ```bash
-xcodebuild test -project GitX/GitX.xcodeproj -scheme GitX
+xcodebuild test -project GitX/GitX.xcodeproj -scheme GitX -destination 'platform=macOS' -only-testing:GitXTests
 ```
 
 > **Note on App Sandbox**: GitX intentionally disables App Sandbox so it can invoke system `git`, read `~/.ssh` and `~/.gitconfig`, and execute repository Git Hooks without restriction.
@@ -150,21 +161,24 @@ xcodebuild test -project GitX/GitX.xcodeproj -scheme GitX
 GitX/
 ├── GitX/
 │   ├── Assets.xcassets/       # AppIcon and AccentColor
-│   ├── DesignSystem/          # Theme.swift (frosted-glass tokens & reusable controls)
-│   ├── Models/                # AppSettings, ContributionStats, GitBranch, GitCommit, GitDiff, GitFileChange, Repository
-│   ├── Services/              # GitRunner, GitService, DiffParser, CommitGraphLayout, DirectoryWatcher,
-│   │                          # StatsService, AICommitService, SourcetreeImporter, RepoStorePersistence,
-│   │                          # RepoIconCache, Localization
+│   ├── DesignSystem/          # Theme, GlassContextMenu, GlassConfirmSheet
+│   ├── Models/                # AppSettings, ChangeList, ContributionStats, GitBranch, GitCommit, GitDiff,
+│   │                          # GitFileChange, Repository
+│   ├── Services/              # GitRunner, GitService, AppUpdateService, DiffParser, CommitGraphLayout,
+│   │                          # DirectoryWatcher, StatsService, AICommitService, SourcetreeImporter,
+│   │                          # RepoStorePersistence, RepoIconCache, Localization
 │   ├── State/                 # AppStore, WindowSession, RepositoryWorkspaceModel
 │   ├── Views/
 │   │   ├── Dashboard/         # GlobalDashboardView
 │   │   ├── Settings/          # SettingsView
-│   │   ├── Sheets/            # CloneRepoSheet, QuickSwitcherOverlay, RepoActionSheets, ScanReposSheet, SourcetreeImportSheet
+│   │   ├── Sheets/            # ChangeListSheet, UpdateSheet, CloneRepoSheet, QuickSwitcherOverlay,
+│   │   │                      # RepoActionSheets, ScanReposSheet, SourcetreeImportSheet
 │   │   ├── Sidebar/           # SidebarView
 │   │   ├── Stats/             # ContributionHeatmapView, StatsDashboardView
 │   │   ├── Workspace/         # ActiveRepoTabBar, BranchesStashesView, ChangesView, DiffView, HistoryView,
 │   │   │                      # RepoRefDrawerView, RepositoryWorkspaceView
-│   │   └── MainView.swift
+│   │   ├── MainView.swift
+│   │   └── WindowTitlebarInteraction.swift
 │   ├── ContentView.swift
 │   ├── GitX.entitlements
 │   └── GitXApp.swift

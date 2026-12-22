@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **IDEA-Style Changelists & Collapsible File Tree**:
+  - Added file-level changelist model, reconciliation, and persistence (`ChangeList`), supporting custom color-coded groups, active changelist assignment, dedicated **New / Unversioned** grouping, and **Do Not Commit** protection with remembered path auto-grouping.
+  - Added drag-and-drop file assignment across changelists, toggleable flat / collapsible directory tree views, and per-changelist exclusive commit selection with automatic commit draft sync, prefill from changelist name/comment, and composer auto-focus.
+  - Added per-group and per-file rollback, shelve/stash, open source file, reveal in Finder, collapse/expand all groups, and full **Unified Patch** generation (`GitService.generatePatch`) for exporting `.patch` files or copying patches to clipboard (supporting both tracked and untracked files).
+- **Zero-Dependency GitHub Releases Auto-Updater**:
+  - Added `AppUpdateService` checking GitHub Releases API on launch (configurable) or manually from the app menu and Settings, with skip-version support, live download progress, SHA-256 checksum verification, quarantine cleanup (`xattr -cr`), and atomic in-place app replacement & relaunch (with safe manual `.dmg` fallback).
+  - Added frosted-glass `UpdateSheet`, sidebar new-version badge, and Settings software update card.
+- **Window Titlebar Double-Click Maximize & Restore**:
+  - Added `WindowTitlebarInteraction` allowing double-clicking blank areas in the sidebar header or top tab bar to smoothly maximize to `screen.visibleFrame` and restore the previous frame while preserving single-click window dragging.
+- **Frosted-Glass Floating Context Menus & Confirmation Sheets**:
+  - Added `GlassContextMenu` (powered by `NSVisualEffectView` with 9-slice rounded masking, native window shadows, object summary headers, semantic icon badges, inline expandable submenus, and smart edge-flipping), `GlassMenuAnchorButton`, and `GlassConfirmSheet`.
+- **Unit & Integration Tests**:
+  - Added test suites covering changelist reconciliation/persistence/tree building/scoped commit & stash, Unified Patch generation, exclusive changelist draft sync, semantic version comparison & GitHub Release parsing, SHA-256 verification & install-target evaluation, titlebar zoom clamping, and floating menu edge-flipping layout.
+
+### Changed
+- **Changes View Theme Unification**: Replaced legacy system `.contextMenu`, card `Menu`, `.confirmationDialog`, and native commit checkboxes in `ChangesView` with custom frosted-glass menus, confirmation sheets, and themed checkboxes.
+
 ## [0.1.1] - 2026-12-22
 
 ### Added
