@@ -74,7 +74,9 @@ struct SidebarView: View {
                     .help(lang.t("发现新版本 v\(update.version.normalizedString)，点击查看", "New version v\(update.version.normalizedString) available"))
                 }
 
-                Spacer()
+                TitlebarDragZoomArea()
+                    .frame(height: 28)
+                    .frame(maxWidth: .infinity)
 
                 GlassCircleIconButton(
                     symbol: "sidebar.left",
@@ -91,6 +93,7 @@ struct SidebarView: View {
             .padding(.trailing, 12)
             .padding(.top, 10)
             .padding(.bottom, 10)
+            .background(TitlebarDragZoomArea())
 
             // Elevated Search Capsule with embedded ⌘K
             HStack(spacing: 7) {

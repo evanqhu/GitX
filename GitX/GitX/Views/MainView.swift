@@ -111,7 +111,14 @@ struct MainView: View {
                                     }
                                     .padding(.top, session.openTabRepoIds.isEmpty ? 9 : -39)
 
-                                    Spacer()
+                                    if session.openTabRepoIds.isEmpty {
+                                        TitlebarDragZoomArea()
+                                            .frame(height: 34)
+                                            .frame(maxWidth: .infinity)
+                                            .padding(.top, 7)
+                                    } else {
+                                        Spacer()
+                                    }
                                 }
                                 Spacer()
                             }
