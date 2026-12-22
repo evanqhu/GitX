@@ -7,11 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-22
+
 ### Added
 - **Smart `FSEvents` Refresh**: Classified filesystem monitoring distinguishing worktree changes from `.git` metadata/ref events, ignoring transient `.lock` and `objects/` churn, with foreground ref-fingerprint checks, automatic external commit syncing, selection preservation, and automatic relative-time refresh.
 - **Custom Repository Icons**: Support for setting, scaling, caching, replacing, resetting, and cleaning up custom per-repository icons across the sidebar, tab bar, dashboard, and workspace.
 - **Full Runtime Bilingual Support (EN / 简体中文)**: Added localization infrastructure with persisted language preference, legacy settings decoding compatibility, localized date formatting, and complete Chinese/English coverage across dashboard, workspace, stats charts, and sheets.
 - **Borderless Frosted-Glass Settings Window**: Added dedicated Settings entry button and redesigned the Settings window with frosted-glass styling.
+- **Open-Source Documentation & Licensing**: Added bilingual `README.md` / `README.zh-CN.md` with UI and memory comparison screenshots, `CONTRIBUTING.md`, `CHANGELOG.md`, and MIT `LICENSE`.
 - **Unit Tests**: Added coverage for `FSEvents` path classification, external commit sync & selection preservation, custom repository icon lifecycle, and language switching persistence.
 
 ### Changed
