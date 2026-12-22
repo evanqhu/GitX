@@ -609,6 +609,7 @@ struct GlassFilterTogglePill: View {
     let icon: String
     @Binding var isOn: Bool
     var tint: Color = Color(hex: 0x3B82F6)
+    var compact: Bool = false
 
     @Environment(\.colorScheme) private var scheme
     @State private var isHovered = false
@@ -619,16 +620,16 @@ struct GlassFilterTogglePill: View {
                 isOn.toggle()
             }
         } label: {
-            HStack(spacing: 5.5) {
+            HStack(spacing: compact ? 4 : 5.5) {
                 Image(systemName: icon)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: compact ? 10 : 11, weight: .semibold))
                 Text(title)
-                    .font(.system(size: 12, weight: isOn ? .semibold : .medium))
+                    .font(.system(size: compact ? 11 : 12, weight: isOn ? .semibold : .medium))
                     .lineLimit(1)
             }
             .foregroundStyle(isOn ? (scheme == .dark ? Color(hex: 0x93C5FD) : tint) : (isHovered ? Color.primary : Color.secondary))
-            .padding(.horizontal, 11.5)
-            .frame(height: 32)
+            .padding(.horizontal, compact ? 8.5 : 11.5)
+            .frame(height: compact ? 27 : 32)
             .background {
                 Capsule(style: .continuous)
                     .fill(

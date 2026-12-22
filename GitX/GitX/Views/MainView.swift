@@ -18,127 +18,145 @@ struct MainView: View {
         ZStack {
             AmbientCanvasBackground(accentIndex: activeAccentIndex)
 
-            HStack(spacing: 0) {
-                if session.isSidebarVisible {
-                    SidebarView()
-                        .frame(width: sidebarWidth)
-                        .transition(.move(edge: .leading).combined(with: .opacity))
+            GeometryReader { windowGeo in
+                let totalWidth = max(1, windowGeo.size.width)
+                let totalHeight = max(1, windowGeo.size.height)
+                let effectiveSidebarWidth: CGFloat = session.isSidebarVisible
+                    ? WorkspaceLayoutMetrics.effectiveSidebarWidth(
+                        preferredWidth: sidebarWidth,
+                        windowWidth: totalWidth
+                    )
+                    : 0
+                let rightPaneWidth = max(0, totalWidth - effectiveSidebarWidth)
 
-                    // Crisp hairline divider with interactive resize handle
-                    Rectangle()
-                        .fill(Color.clear)
-                        .frame(width: 6)
-                        .overlay {
-                            Rectangle()
-                                .fill(GitXTheme.cardBorder(scheme: scheme))
-                                .frame(width: 1)
-                        }
-                        .contentShape(Rectangle())
-                        .onHover { hovering in
-                            if hovering {
-                                NSCursor.resizeLeftRight.push()
-                            } else {
-                                NSCursor.pop()
+                HStack(spacing: 0) {
+                    if session.isSidebarVisible {
+                        SidebarView()
+                            .frame(width: effectiveSidebarWidth, height: totalHeight)
+                            .clipped()
+                            .transition(.move(edge: .leading).combined(with: .opacity))
+
+                        // Crisp hairline divider with interactive resize handle
+                        Rectangle()
+                            .fill(Color.clear)
+                            .frame(width: 6)
+                            .overlay {
+                                Rectangle()
+                                    .fill(GitXTheme.cardBorder(scheme: scheme))
+                                    .frame(width: 1)
                             }
-                        }
-                        .gesture(
-                            DragGesture(minimumDistance: 1)
-                                .onChanged { value in
-                                    let base = dragStartWidth ?? sidebarWidth
-                                    if dragStartWidth == nil {
-                                        dragStartWidth = sidebarWidth
+                            .contentShape(Rectangle())
+                            .onHover { hovering in
+                                if hovering {
+                                    NSCursor.resizeLeftRight.push()
+                                } else {
+                                    NSCursor.pop()
+                                }
+                            }
+                            .gesture(
+                                DragGesture(minimumDistance: 1)
+                                    .onChanged { value in
+                                        let base = dragStartWidth ?? effectiveSidebarWidth
+                                        if dragStartWidth == nil {
+                                            dragStartWidth = effectiveSidebarWidth
+                                        }
+                                        sidebarWidth = min(
+                                            WorkspaceLayoutMetrics.sidebarMaxUserWidth,
+                                            max(WorkspaceLayoutMetrics.sidebarMinUserWidth, base + value.translation.width)
+                                        )
                                     }
-                                    sidebarWidth = min(360, max(244, base + value.translation.width))
-                                }
-                                .onEnded { _ in
-                                    dragStartWidth = nil
-                                }
-                        )
-                        .padding(.horizontal, -3)
-                        .zIndex(5)
-                }
-
-                VStack(spacing: 0) {
-                    if !session.openTabRepoIds.isEmpty {
-                        ActiveRepoTabBar()
+                                    .onEnded { _ in
+                                        dragStartWidth = nil
+                                    }
+                            )
+                            .padding(.horizontal, -3)
+                            .zIndex(5)
                     }
 
-                    ZStack {
-                        Group {
-                            switch session.selectedDestination {
-                            case .dashboard:
-                                GlobalDashboardView()
-                            case .globalStats:
-                                StatsDashboardView(mode: .global)
-                            case let .repository(id):
-                                if let repo = store.repositories.first(where: { $0.id == id }) {
-                                    RepositoryWorkspaceView(model: store.workspaceModel(for: repo))
-                                        .id(repo.id)
-                                } else {
+                    VStack(spacing: 0) {
+                        if !session.openTabRepoIds.isEmpty {
+                            ActiveRepoTabBar()
+                        }
+
+                        ZStack {
+                            Group {
+                                switch session.selectedDestination {
+                                case .dashboard:
                                     GlobalDashboardView()
+                                case .globalStats:
+                                    StatsDashboardView(mode: .global)
+                                case let .repository(id):
+                                    if let repo = store.repositories.first(where: { $0.id == id }) {
+                                        RepositoryWorkspaceView(model: store.workspaceModel(for: repo))
+                                            .id(repo.id)
+                                    } else {
+                                        GlobalDashboardView()
+                                    }
                                 }
                             }
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .padding(.top, (!session.isSidebarVisible && session.openTabRepoIds.isEmpty) ? 28 : 0)
+                            .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                            .padding(.top, (!session.isSidebarVisible && session.openTabRepoIds.isEmpty) ? 28 : 0)
 
-                        if !session.isSidebarVisible {
-                            VStack {
-                                HStack(spacing: 8) {
-                                    GlassCircleIconButton(
-                                        symbol: "sidebar.left",
-                                        size: 30,
-                                        iconSize: 12.5,
-                                        useCardSurface: true,
-                                        help: lang.t("展开侧边栏 (⌘\\)", "Show Sidebar (⌘\\)")
-                                    ) {
-                                        withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
-                                            session.isSidebarVisible = true
+                            if !session.isSidebarVisible {
+                                VStack {
+                                    HStack(spacing: 8) {
+                                        GlassCircleIconButton(
+                                            symbol: "sidebar.left",
+                                            size: 30,
+                                            iconSize: 12.5,
+                                            useCardSurface: true,
+                                            help: lang.t("展开侧边栏 (⌘\\)", "Show Sidebar (⌘\\)")
+                                        ) {
+                                            withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+                                                session.isSidebarVisible = true
+                                            }
+                                        }
+                                        .padding(.leading, 78)
+                                        .padding(.top, session.openTabRepoIds.isEmpty ? 9 : -39)
+
+                                        GlassCircleIconButton(
+                                            symbol: "gearshape",
+                                            size: 30,
+                                            iconSize: 12.5,
+                                            useCardSurface: true,
+                                            help: lang.t("设置 (⌘,)", "Settings (⌘,)")
+                                        ) {
+                                            openWindow(id: "settings-window")
+                                            NSApp.activate(ignoringOtherApps: true)
+                                        }
+                                        .padding(.top, session.openTabRepoIds.isEmpty ? 9 : -39)
+
+                                        if session.openTabRepoIds.isEmpty {
+                                            TitlebarDragZoomArea()
+                                                .frame(height: 34)
+                                                .frame(maxWidth: .infinity)
+                                                .padding(.top, 7)
+                                        } else {
+                                            Spacer()
                                         }
                                     }
-                                    .padding(.leading, 78)
-                                    .padding(.top, session.openTabRepoIds.isEmpty ? 9 : -39)
-
-                                    GlassCircleIconButton(
-                                        symbol: "gearshape",
-                                        size: 30,
-                                        iconSize: 12.5,
-                                        useCardSurface: true,
-                                        help: lang.t("设置 (⌘,)", "Settings (⌘,)")
-                                    ) {
-                                        openWindow(id: "settings-window")
-                                        NSApp.activate(ignoringOtherApps: true)
-                                    }
-                                    .padding(.top, session.openTabRepoIds.isEmpty ? 9 : -39)
-
-                                    if session.openTabRepoIds.isEmpty {
-                                        TitlebarDragZoomArea()
-                                            .frame(height: 34)
-                                            .frame(maxWidth: .infinity)
-                                            .padding(.top, 7)
-                                    } else {
-                                        Spacer()
-                                    }
+                                    Spacer()
                                 }
-                                Spacer()
+                                .zIndex(10)
                             }
-                            .zIndex(10)
-                        }
 
-                        // OfferLoop-style floating glass dock only on global overview / stats views
-                        if session.selectedDestination == .dashboard || session.selectedDestination == .globalStats {
-                            VStack {
-                                Spacer()
-                                FloatingGlassDock(selection: $bindableSession.selectedDestination) {
-                                    store.addLocalRepositoryPanel()
+                            // OfferLoop-style floating glass dock only on global overview / stats views
+                            if session.selectedDestination == .dashboard || session.selectedDestination == .globalStats {
+                                VStack {
+                                    Spacer()
+                                    FloatingGlassDock(selection: $bindableSession.selectedDestination) {
+                                        store.addLocalRepositoryPanel()
+                                    }
+                                    .padding(.bottom, 18)
                                 }
-                                .padding(.bottom, 18)
                             }
                         }
+                        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(width: rightPaneWidth, height: totalHeight)
+                    .clipped()
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(width: totalWidth, height: totalHeight, alignment: .leading)
             }
             .ignoresSafeArea(edges: .top)
 

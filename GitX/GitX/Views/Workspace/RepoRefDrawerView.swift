@@ -2,6 +2,7 @@ import SwiftUI
 
 struct RepoRefDrawerView: View {
     @Bindable var model: RepositoryWorkspaceModel
+    var width: CGFloat = WorkspaceLayoutMetrics.refDrawerRegularWidth
     @Environment(\.colorScheme) private var scheme
     @Environment(\.appLanguage) private var lang
 
@@ -96,7 +97,7 @@ struct RepoRefDrawerView: View {
             }
             .padding(10)
         }
-        .frame(width: 216)
+        .frame(width: width)
         .glassCard(cornerRadius: 16, padding: 0)
     }
 

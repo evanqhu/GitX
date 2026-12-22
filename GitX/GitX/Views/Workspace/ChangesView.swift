@@ -148,7 +148,7 @@ struct ChangesView: View {
             .padding(.leading, 16)
             .padding(.trailing, 8)
             .padding(.bottom, 14)
-            .frame(minWidth: 310, idealWidth: 365, maxWidth: 490)
+            .frame(minWidth: WorkspaceLayoutMetrics.changesLeftMinWidth, idealWidth: 340, maxWidth: 490)
 
             // Right: Native Virtualized Diff Viewer
             VStack(alignment: .leading, spacing: 0) {
@@ -192,7 +192,7 @@ struct ChangesView: View {
             .padding(.leading, 8)
             .padding(.trailing, 16)
             .padding(.bottom, 14)
-            .frame(minWidth: 420)
+            .frame(minWidth: WorkspaceLayoutMetrics.changesRightMinWidth)
         }
         .sheet(item: $confirmDialog) { data in
             GlassConfirmSheet(data: data)

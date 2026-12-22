@@ -24,151 +24,172 @@ struct HistoryView: View {
     }
 
     var body: some View {
-        VStack(spacing: 10) {
-            // Filter bar
-            HStack(spacing: 10) {
-                GlassPillSegmentedControl(
-                    options: BranchScopeOption.allCases,
-                    selection: Binding(
-                        get: { model.historyAllBranches ? .all : .current },
-                        set: { option in
-                            let next = (option == .all)
-                            if model.historyAllBranches != next {
-                                model.historyAllBranches = next
+        GeometryReader { historyGeo in
+            let historyWidth = max(1, historyGeo.size.width)
+            let isCompact = WorkspaceLayoutMetrics.isHistoryCompact(for: historyWidth)
+            let commitColWidth: CGFloat = isCompact ? 64 : 78
+            let authorColWidth: CGFloat = isCompact ? 82 : 110
+            let dateColWidth: CGFloat = isCompact ? 64 : 84
+
+            VStack(spacing: 10) {
+                // Filter bar
+                HStack(spacing: isCompact ? 6 : 10) {
+                    GlassPillSegmentedControl(
+                        options: BranchScopeOption.allCases,
+                        selection: Binding(
+                            get: { model.historyAllBranches ? .all : .current },
+                            set: { option in
+                                let next = (option == .all)
+                                if model.historyAllBranches != next {
+                                    model.historyAllBranches = next
+                                    Task { await model.loadHistory(reset: true) }
+                                }
+                            }
+                        ),
+                        label: { $0.title(in: lang) },
+                        compact: isCompact
+                    )
+
+                    GlassFilterTogglePill(
+                        title: lang.t("显示远程", "Show Remotes"),
+                        icon: "cloud",
+                        isOn: $model.historyIncludeRemotes,
+                        compact: isCompact
+                    )
+                    .onChange(of: model.historyIncludeRemotes) { _, _ in
+                        Task { await model.loadHistory(reset: true) }
+                    }
+
+                    GlassFilterTogglePill(
+                        title: lang.t("拓扑排序", "Topo Order"),
+                        icon: "point.3.connected.trianglepath.dotted",
+                        isOn: $model.historyTopoOrder,
+                        compact: isCompact
+                    )
+                    .onChange(of: model.historyTopoOrder) { _, _ in
+                        Task { await model.loadHistory(reset: true) }
+                    }
+
+                    Spacer(minLength: 4)
+
+                    HStack(spacing: 6) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                        TextField(lang.t("搜索提交信息...", "Search commit messages..."), text: $model.historySearchQuery)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12))
+                            .frame(minWidth: 72, idealWidth: isCompact ? 120 : 190, maxWidth: 230)
+                            .onSubmit {
                                 Task { await model.loadHistory(reset: true) }
                             }
+                        if !model.historySearchQuery.isEmpty {
+                            Button {
+                                model.historySearchQuery = ""
+                                Task { await model.loadHistory(reset: true) }
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .buttonStyle(.plain)
                         }
-                    ),
-                    label: { $0.title(in: lang) }
-                )
-
-                GlassFilterTogglePill(
-                    title: lang.t("显示远程", "Show Remotes"),
-                    icon: "cloud",
-                    isOn: $model.historyIncludeRemotes
-                )
-                .onChange(of: model.historyIncludeRemotes) { _, _ in
-                    Task { await model.loadHistory(reset: true) }
+                    }
+                    .padding(.horizontal, isCompact ? 9 : 11)
+                    .frame(height: isCompact ? 28 : 32)
+                    .background(GitXTheme.cardSurface(scheme: scheme), in: Capsule())
+                    .overlay { Capsule().strokeBorder(GitXTheme.cardBorder(scheme: scheme), lineWidth: 1) }
                 }
+                .padding(.horizontal, 16)
 
-                GlassFilterTogglePill(
-                    title: lang.t("拓扑排序", "Topo Order"),
-                    icon: "point.3.connected.trianglepath.dotted",
-                    isOn: $model.historyTopoOrder
-                )
-                .onChange(of: model.historyTopoOrder) { _, _ in
-                    Task { await model.loadHistory(reset: true) }
-                }
-
-                Spacer()
-
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 11.5))
+                VSplitView {
+                    // Top: Commit Graph Table
+                    VStack(spacing: 0) {
+                        // Header row
+                        HStack(spacing: 0) {
+                            Text(lang.t("图表", "Graph"))
+                                .frame(width: graphColumnWidth, alignment: .leading)
+                                .padding(.leading, 12)
+                            Text(lang.t("描述与分支", "Description & Refs"))
+                                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                            Text(lang.t("提交", "Commit"))
+                                .frame(width: commitColWidth, alignment: .leading)
+                            Text(lang.t("作者", "Author"))
+                                .frame(width: authorColWidth, alignment: .leading)
+                            Text(lang.t("时间", "Date"))
+                                .frame(width: dateColWidth, alignment: .trailing)
+                                .padding(.trailing, 14)
+                        }
+                        .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.secondary)
-                    TextField(lang.t("搜索提交信息...", "Search commit messages..."), text: $model.historySearchQuery)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 12))
-                        .frame(width: 230)
-                        .onSubmit {
-                            Task { await model.loadHistory(reset: true) }
-                        }
-                    if !model.historySearchQuery.isEmpty {
-                        Button {
-                            model.historySearchQuery = ""
-                            Task { await model.loadHistory(reset: true) }
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(.tertiary)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, 11)
-                .frame(height: 32)
-                .background(GitXTheme.cardSurface(scheme: scheme), in: Capsule())
-                .overlay { Capsule().strokeBorder(GitXTheme.cardBorder(scheme: scheme), lineWidth: 1) }
-            }
-            .padding(.horizontal, 16)
+                        .padding(.vertical, 7)
+                        .background(GitXTheme.subtleFill(scheme: scheme))
 
-            VSplitView {
-                // Top: Commit Graph Table
-                VStack(spacing: 0) {
-                    // Header row
-                    HStack(spacing: 0) {
-                        Text(lang.t("图表", "Graph"))
-                            .frame(width: graphColumnWidth, alignment: .leading)
-                            .padding(.leading, 12)
-                        Text(lang.t("描述与分支", "Description & Refs"))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        Text(lang.t("提交", "Commit"))
-                            .frame(width: 78, alignment: .leading)
-                        Text(lang.t("作者", "Author"))
-                            .frame(width: 110, alignment: .leading)
-                        Text(lang.t("时间", "Date"))
-                            .frame(width: 84, alignment: .trailing)
-                            .padding(.trailing, 14)
-                    }
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.vertical, 7)
-                    .background(GitXTheme.subtleFill(scheme: scheme))
+                        Divider()
 
-                    Divider()
-
-                    if model.isLoadingHistory && model.graphRows.isEmpty {
-                        ProgressView(lang.t("正在加载提交历史...", "Loading commit history..."))
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else if model.graphRows.isEmpty {
-                        Text(lang.t("没有找到匹配的提交记录", "No matching commits found"))
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else {
-                        ScrollView {
-                            LazyVStack(spacing: 0) {
-                                // Virtual top row for uncommitted workspace changes (no tab switch needed)
-                                if !model.changes.isEmpty {
-                                    uncommittedTopRow
-                                    Divider().padding(.leading, graphColumnWidth + 12)
-                                }
-
-                                ForEach(model.graphRows) { row in
-                                    commitRow(row)
-                                }
-                                if model.hasMoreCommits {
-                                    Button {
-                                        Task { await model.loadHistory(reset: false) }
-                                    } label: {
-                                        HStack(spacing: 6) {
-                                            if model.isLoadingHistory {
-                                                ProgressView().controlSize(.mini)
-                                            }
-                                            Text(lang.t("加载更多提交...", "Load More Commits..."))
-                                                .font(.system(size: 12, weight: .semibold))
-                                        }
-                                        .padding(.vertical, 10)
-                                        .frame(maxWidth: .infinity)
+                        if model.isLoadingHistory && model.graphRows.isEmpty {
+                            ProgressView(lang.t("正在加载提交历史...", "Loading commit history..."))
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        } else if model.graphRows.isEmpty {
+                            Text(lang.t("没有找到匹配的提交记录", "No matching commits found"))
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        } else {
+                            ScrollView {
+                                LazyVStack(spacing: 0) {
+                                    // Virtual top row for uncommitted workspace changes (no tab switch needed)
+                                    if !model.changes.isEmpty {
+                                        uncommittedTopRow(
+                                            commitColWidth: commitColWidth,
+                                            authorColWidth: authorColWidth,
+                                            dateColWidth: dateColWidth
+                                        )
+                                        Divider().padding(.leading, graphColumnWidth + 12)
                                     }
-                                    .buttonStyle(.plain)
-                                    .foregroundStyle(GitXTheme.accentColor(for: model.repository.accentIndex))
+
+                                    ForEach(model.graphRows) { row in
+                                        commitRow(
+                                            row,
+                                            commitColWidth: commitColWidth,
+                                            authorColWidth: authorColWidth,
+                                            dateColWidth: dateColWidth
+                                        )
+                                    }
+                                    if model.hasMoreCommits {
+                                        Button {
+                                            Task { await model.loadHistory(reset: false) }
+                                        } label: {
+                                            HStack(spacing: 6) {
+                                                if model.isLoadingHistory {
+                                                    ProgressView().controlSize(.mini)
+                                                }
+                                                Text(lang.t("加载更多提交...", "Load More Commits..."))
+                                                    .font(.system(size: 12, weight: .semibold))
+                                            }
+                                            .padding(.vertical, 10)
+                                            .frame(maxWidth: .infinity)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .foregroundStyle(GitXTheme.accentColor(for: model.repository.accentIndex))
+                                    }
                                 }
                             }
                         }
                     }
-                }
-                .glassCard(cornerRadius: 16, padding: 0)
-                .padding(.horizontal, 16)
-                .frame(minHeight: 240, idealHeight: 360)
-
-                // Bottom: Commit Detail & File Diff
-                commitDetailPane
+                    .glassCard(cornerRadius: 16, padding: 0)
                     .padding(.horizontal, 16)
-                    .padding(.top, 8)
-                    .padding(.bottom, 14)
-                    .frame(minHeight: 220)
+                    .frame(minHeight: 240, idealHeight: 360)
+
+                    // Bottom: Commit Detail & File Diff
+                    commitDetailPane
+                        .padding(.horizontal, 16)
+                        .padding(.top, 8)
+                        .padding(.bottom, 14)
+                        .frame(minHeight: 220)
+                }
             }
+            .frame(width: historyWidth, height: max(1, historyGeo.size.height), alignment: .topLeading)
         }
         .confirmationDialog(
             lang.t("确认执行 \(resetTarget?.label ?? "")？", "Confirm \(resetTarget?.label ?? "")?"),
@@ -206,7 +227,12 @@ struct HistoryView: View {
         max(56, CGFloat(model.maxLanesOverall) * laneSpacing + 18)
     }
 
-    private func commitRow(_ row: CommitGraphRow) -> some View {
+    private func commitRow(
+        _ row: CommitGraphRow,
+        commitColWidth: CGFloat,
+        authorColWidth: CGFloat,
+        dateColWidth: CGFloat
+    ) -> some View {
         let isSelected = model.selectedCommit?.hash == row.commit.hash
 
         return HistoryCommitRowHoverWrapper(
@@ -289,23 +315,24 @@ struct HistoryView: View {
                     .lineLimit(1)
                 Spacer(minLength: 8)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
 
             Text(row.commit.shortHash)
                 .font(.system(size: 11, design: .monospaced))
                 .foregroundStyle(.secondary)
-                .frame(width: 78, alignment: .leading)
+                .frame(width: commitColWidth, alignment: .leading)
 
             Text(row.commit.authorName)
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-                .frame(width: 110, alignment: .leading)
+                .frame(width: authorColWidth, alignment: .leading)
 
             Text(model.relativeDate(for: row.commit))
                 .font(.system(size: 11))
                 .foregroundStyle(.tertiary)
-                .frame(width: 84, alignment: .trailing)
+                .lineLimit(1)
+                .frame(width: dateColWidth, alignment: .trailing)
                 .padding(.trailing, 14)
         }
         }
@@ -385,7 +412,11 @@ struct HistoryView: View {
         .background(ref.kind == .head ? color : color.opacity(0.14), in: Capsule())
     }
 
-    private var uncommittedTopRow: some View {
+    private func uncommittedTopRow(
+        commitColWidth: CGFloat,
+        authorColWidth: CGFloat,
+        dateColWidth: CGFloat
+    ) -> some View {
         let isSelected = model.isSelectingUncommittedInHistory
         let stagedCount = model.stagedFiles.count
         let unstagedCount = model.unstagedFiles.count
@@ -441,22 +472,24 @@ struct HistoryView: View {
                 }
                 Spacer(minLength: 8)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
 
             Text("WIP")
                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
                 .foregroundStyle(Color(hex: 0xF06A4E))
-                .frame(width: 78, alignment: .leading)
+                .frame(width: commitColWidth, alignment: .leading)
 
             Text(lang.t("当前本地", "Local"))
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
-                .frame(width: 110, alignment: .leading)
+                .lineLimit(1)
+                .frame(width: authorColWidth, alignment: .leading)
 
             Text(lang.t("实时", "Live"))
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(Color(hex: 0xF06A4E))
-                .frame(width: 84, alignment: .trailing)
+                .lineLimit(1)
+                .frame(width: dateColWidth, alignment: .trailing)
                 .padding(.trailing, 14)
         }
         .frame(height: rowHeight + 2)
@@ -549,7 +582,7 @@ struct HistoryView: View {
                 }
             }
             .glassCard(cornerRadius: 16, padding: 12)
-            .frame(minWidth: 280, idealWidth: 340, maxWidth: 480)
+            .frame(minWidth: WorkspaceLayoutMetrics.historyDetailLeftMinWidth, idealWidth: 300, maxWidth: 480)
 
             // Right: Diff
             if model.isSelectingUncommittedInHistory, let file = model.selectedFile {
@@ -569,7 +602,7 @@ struct HistoryView: View {
                     }
                 )
                 .padding(.leading, 8)
-                .frame(minWidth: 400)
+                .frame(minWidth: WorkspaceLayoutMetrics.historyDetailRightMinWidth)
             } else {
                 DiffView(
                     files: model.selectedCommitDiffFiles,
@@ -577,7 +610,7 @@ struct HistoryView: View {
                     mode: .readOnly
                 )
                 .padding(.leading, 8)
-                .frame(minWidth: 400)
+                .frame(minWidth: WorkspaceLayoutMetrics.historyDetailRightMinWidth)
             }
         }
     }

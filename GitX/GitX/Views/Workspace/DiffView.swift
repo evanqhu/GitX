@@ -225,7 +225,7 @@ private struct NativeDiffTableView: NSViewRepresentable {
         tableView.columnAutoresizingStyle = .noColumnAutoresizing
 
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("DiffColumn"))
-        column.minWidth = 520
+        column.minWidth = WorkspaceLayoutMetrics.changesRightMinWidth
         column.width = 900
         tableView.addTableColumn(column)
 

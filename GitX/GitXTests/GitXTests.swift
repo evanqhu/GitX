@@ -1426,3 +1426,51 @@ struct GlassContextMenuLayoutTests {
         #expect(visible.contains(expandedFrame.insetBy(dx: inset, dy: inset)))
     }
 }
+
+struct WorkspaceLayoutMetricsTests {
+    @Test func historyAndChangesFitWithinMinimumWindowWidthsEvenWithBothSidePanelsOpen() {
+        let testCases: [(windowWidth: CGFloat, preferredSidebar: CGFloat)] = [
+            (900, 272),
+            (900, 360),
+            (1020, 272),
+            (1020, 360),
+            (1280, 272),
+            (1440, 360)
+        ]
+
+        for item in testCases {
+            let sidebar = WorkspaceLayoutMetrics.effectiveSidebarWidth(
+                preferredWidth: item.preferredSidebar,
+                windowWidth: item.windowWidth
+            )
+            let workspaceWidth = item.windowWidth - sidebar
+            let drawerTotal = WorkspaceLayoutMetrics.refDrawerWidth(for: workspaceWidth)
+                + WorkspaceLayoutMetrics.refDrawerLeadingPadding
+            let mainPaneWidth = workspaceWidth - drawerTotal
+
+            let historyMinTotal = WorkspaceLayoutMetrics.historyDetailLeftMinWidth
+                + WorkspaceLayoutMetrics.historyDetailRightMinWidth
+                + 32 // outer horizontal padding
+            let changesMinTotal = WorkspaceLayoutMetrics.changesLeftMinWidth
+                + WorkspaceLayoutMetrics.changesRightMinWidth
+            let branchesMinTotal = WorkspaceLayoutMetrics.branchesLeftMinWidth
+                + WorkspaceLayoutMetrics.branchesRightMinWidth
+
+            #expect(mainPaneWidth >= historyMinTotal)
+            #expect(mainPaneWidth >= changesMinTotal)
+            #expect(workspaceWidth >= branchesMinTotal)
+        }
+    }
+
+    @Test func layoutRestoresUserPreferredWidthsOnWideWindows() {
+        #expect(
+            WorkspaceLayoutMetrics.effectiveSidebarWidth(preferredWidth: 320, windowWidth: 1440) == 320
+        )
+        #expect(WorkspaceLayoutMetrics.refDrawerWidth(for: 1000) == WorkspaceLayoutMetrics.refDrawerRegularWidth)
+        #expect(WorkspaceLayoutMetrics.headerDensity(for: 1000) == .regular)
+        #expect(WorkspaceLayoutMetrics.headerDensity(for: 780) == .compact)
+        #expect(WorkspaceLayoutMetrics.headerDensity(for: 680) == .minimal)
+        #expect(!WorkspaceLayoutMetrics.isHistoryCompact(for: 760))
+        #expect(WorkspaceLayoutMetrics.isHistoryCompact(for: 580))
+    }
+}

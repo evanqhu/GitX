@@ -237,7 +237,7 @@ struct BranchesStashesView: View {
                 }
             }
             .glassCard(cornerRadius: 16, padding: 12)
-            .frame(minWidth: 272, idealWidth: 332, maxWidth: 420)
+            .frame(minWidth: WorkspaceLayoutMetrics.branchesLeftMinWidth, idealWidth: 310, maxWidth: 420)
 
             DiffView(
                 files: model.selectedStashDiffFiles,
@@ -245,7 +245,7 @@ struct BranchesStashesView: View {
                 mode: .readOnly
             )
             .padding(.leading, 8)
-            .frame(minWidth: 400)
+            .frame(minWidth: WorkspaceLayoutMetrics.branchesRightMinWidth)
         }
     }
 
