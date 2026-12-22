@@ -474,6 +474,26 @@ struct MultiWindowTabTransferTests {
         store.reorderTab(r3.id, before: r1.id, in: win1)
         #expect(win1.openTabRepoIds == [r3.id, r1.id, r2.id])
 
+        // Reorder r3 to end of unpinned group (before: nil)
+        store.reorderTab(r3.id, before: nil, in: win1)
+        #expect(win1.openTabRepoIds == [r1.id, r2.id, r3.id])
+
+        // Respect pinned/unpinned group boundary when reordering to nil
+        store.togglePinTab(r1.id, in: win1)
+        #expect(win1.openTabRepoIds == [r1.id, r2.id, r3.id])
+        store.togglePinTab(r2.id, in: win1)
+        #expect(win1.openTabRepoIds == [r1.id, r2.id, r3.id])
+        store.reorderTab(r1.id, before: nil, in: win1)
+        #expect(win1.openTabRepoIds == [r2.id, r1.id, r3.id])
+        // Unpin back so remaining assertions stay on unpinned tabs
+        store.togglePinTab(r1.id, in: win1)
+        store.togglePinTab(r2.id, in: win1)
+        store.reorderTab(r1.id, before: r2.id, in: win1)
+        store.reorderTab(r3.id, before: nil, in: win1)
+        #expect(win1.openTabRepoIds == [r1.id, r2.id, r3.id])
+        store.reorderTab(r3.id, before: r1.id, in: win1)
+        #expect(win1.openTabRepoIds == [r3.id, r1.id, r2.id])
+
         // Tear off r2 into Window 2
         let win2Id = store.detachTabToNewWindow(r2.id, from: win1.id)
         #expect(win2Id != nil)
