@@ -1,4 +1,5 @@
 import AppKit
+import Observation
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -41,17 +42,34 @@ struct ActiveRepoTabBar: View {
         }
     }
 
+    private var isCustomDragAppendingAtEnd: Bool {
+        guard let drag = store.activeTabDrag,
+              drag.hoveredTargetSessionId == session.id,
+              drag.hoveredInsertBeforeRepoId == nil,
+              !drag.willTearOffToNewWindow else {
+            return false
+        }
+        // Only highlight trailing bar when dragging from another window or moving an existing tab
+        return true
+    }
+
     var body: some View {
         HStack(spacing: 8) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 5) {
                     ForEach(openRepos) { repo in
+                        let isCustomInsertBefore =
+                            store.activeTabDrag?.hoveredTargetSessionId == session.id &&
+                            store.activeTabDrag?.hoveredInsertBeforeRepoId == repo.id &&
+                            store.activeTabDrag?.willTearOffToNewWindow == false &&
+                            store.activeTabDrag?.repoId != repo.id
+
                         ActiveRepoTabChip(
                             repo: repo,
                             summary: store.statusSummaries[repo.id],
                             isActive: session.selectedDestination == .repository(repo.id),
                             isPinned: session.pinnedTabRepoIds.contains(repo.id),
-                            isDropBeforeTarget: dropTargetTabId == repo.id,
+                            isDropBeforeTarget: dropTargetTabId == repo.id || isCustomInsertBefore,
                             onDropTargetChange: { targeted in
                                 withAnimation(.easeInOut(duration: 0.12)) {
                                     dropTargetTabId = targeted ? repo.id : (dropTargetTabId == repo.id ? nil : dropTargetTabId)
@@ -75,9 +93,9 @@ struct ActiveRepoTabBar: View {
 
                     // Trailing drop zone to append transferred or sidebar-dragged repos
                     Color.clear
-                        .frame(minWidth: 48, maxWidth: .infinity, minHeight: 28)
+                        .frame(width: 64, height: 28)
                         .overlay(alignment: .leading) {
-                            if isDropTargetedEnd {
+                            if isDropTargetedEnd || isCustomDragAppendingAtEnd {
                                 Capsule()
                                     .fill(Color(hex: 0x3B82F6))
                                     .frame(width: 2.5, height: 18)
@@ -106,6 +124,26 @@ struct ActiveRepoTabBar: View {
                 }
                 .padding(.vertical, 2)
             }
+            .frame(height: 32)
+            .contentShape(Rectangle())
+            .onDrop(
+                of: [.plainText],
+                delegate: TabBarDropDelegate(
+                    onTargetChange: { targeted in
+                        withAnimation(.easeInOut(duration: 0.12)) {
+                            isDropTargetedEnd = targeted
+                        }
+                    },
+                    onPerformTransfer: { sourceSessionId, repoId in
+                        isDropTargetedEnd = false
+                        DispatchQueue.main.async {
+                            withAnimation(.spring(response: 0.26, dampingFraction: 0.85)) {
+                                store.transferTab(repoId, from: sourceSessionId, to: session.id, before: nil)
+                            }
+                        }
+                    }
+                )
+            )
 
             if openRepos.count >= 2 {
                 Button {
@@ -136,15 +174,15 @@ struct ActiveRepoTabBar: View {
         }
         .padding(.leading, session.isSidebarVisible ? 16 : 114)
         .padding(.trailing, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 6)
+        .frame(height: 44)
         .background {
             Rectangle()
                 .fill(GitXTheme.cardSurface(scheme: scheme).opacity(scheme == .dark ? 0.55 : 0.6))
                 .overlay(alignment: .bottom) {
+                    let highlighted = isDropTargetedEnd || (store.activeTabDrag?.hoveredTargetSessionId == session.id && store.activeTabDrag?.sourceSessionId != session.id)
                     Rectangle()
-                        .fill(isDropTargetedEnd ? Color(hex: 0x3B82F6).opacity(0.6) : GitXTheme.cardBorder(scheme: scheme))
-                        .frame(height: isDropTargetedEnd ? 2 : 1)
+                        .fill(highlighted ? Color(hex: 0x3B82F6).opacity(0.75) : GitXTheme.cardBorder(scheme: scheme))
+                        .frame(height: highlighted ? 2 : 1)
                 }
         }
     }
@@ -170,9 +208,17 @@ private struct ActiveRepoTabChip: View {
         GitXTheme.accentColor(for: repo.accentIndex)
     }
 
+    private var showCloseButton: Bool {
+        !isPinned && (isHovered || isActive)
+    }
+
+    private var isBeingDragged: Bool {
+        store.activeTabDrag?.sourceSessionId == session.id && store.activeTabDrag?.repoId == repo.id
+    }
+
     var body: some View {
-        HStack(spacing: 4) {
-            // Draggable & clickable label area (AppKit NSDraggingSource supports true tear-off & cross-window drop)
+        HStack(spacing: 0) {
+            // Draggable & clickable label area (padding lives inside so the entire pill surface intercepts mouseDown)
             HStack(spacing: 6) {
                 if isPinned {
                     Image(systemName: "pin.fill")
@@ -203,38 +249,25 @@ private struct ActiveRepoTabChip: View {
                     }
                 }
             }
+            .padding(.leading, 9)
+            .padding(.trailing, showCloseButton ? 3 : 9)
+            .padding(.vertical, 5)
             .contentShape(Rectangle())
             .overlay {
                 TabDragSourceOverlay(
-                    payload: TabDragPayload.encode(sessionId: session.id, repoId: repo.id),
+                    sessionId: session.id,
+                    repoId: repo.id,
                     previewTitle: repo.name,
-                    accentColor: NSColor(accent),
+                    accentColor: accent,
+                    store: store,
                     onTap: {
                         store.openRepository(repo.id, in: session)
                     },
-                    onDragEndedUnhandled: { screenPoint in
-                        // 1. Check if dropped over another registered GitX window
-                        if let targetWindowId = store.windowSessionId(atScreenPoint: screenPoint, excluding: session.id) {
-                            withAnimation(.spring(response: 0.26, dampingFraction: 0.85)) {
-                                store.transferTab(repo.id, from: session.id, to: targetWindowId, before: nil)
-                            }
-                            return
-                        }
-                        // 2. Otherwise tear off to a brand new window if pulled outside window or far below tab bar
-                        if let sourceFrame = store.windowFrame(for: session.id) {
-                            let pulledOutside = !sourceFrame.contains(screenPoint)
-                            let pulledDownFar = screenPoint.y < (sourceFrame.maxY - 68)
-                            if pulledOutside || pulledDownFar {
-                                onTearOff(repo.id, screenPoint)
-                            }
-                        } else {
-                            onTearOff(repo.id, screenPoint)
-                        }
-                    }
+                    onTearOff: onTearOff
                 )
             }
 
-            if !isPinned && (isHovered || isActive) {
+            if showCloseButton {
                 Button {
                     withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
                         store.closeTab(repo.id, in: session)
@@ -247,11 +280,10 @@ private struct ActiveRepoTabChip: View {
                         .background(GitXTheme.subtleFill(scheme: scheme), in: Circle())
                 }
                 .buttonStyle(.plain)
+                .padding(.trailing, 7)
                 .help("关闭标签 (⌘⇧W)")
             }
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 4.5)
         .background {
             Capsule(style: .continuous)
                 .fill(
@@ -275,6 +307,7 @@ private struct ActiveRepoTabChip: View {
                     y: 1
                 )
         }
+        .opacity(isBeingDragged ? 0.45 : 1.0)
         .overlay(alignment: .leading) {
             if isDropBeforeTarget {
                 Capsule()
@@ -332,115 +365,524 @@ private struct ActiveRepoTabChip: View {
     }
 }
 
-// MARK: - AppKit Drag Source (Handles Click, Reorder, Cross-Window Transfer & Tear-Off)
+// MARK: - AppKit Direct Mouse-Tracking Coordinator (Zero Titlebar Steal & Zero System Drag Hijack)
+
+@MainActor
+private final class WeakTabViewBox {
+    weak var view: TabDragSourceNSView?
+
+    init(_ view: TabDragSourceNSView) {
+        self.view = view
+    }
+}
+
+@MainActor
+private final class TabDragCoordinator {
+    static let shared = TabDragCoordinator()
+
+    private var entries: [WeakTabViewBox] = []
+    private var hoveredViewsByWindow: [ObjectIdentifier: Set<ObjectIdentifier>] = [:]
+    private var activeDragWindows: Set<ObjectIdentifier> = []
+
+    func register(_ view: TabDragSourceNSView) {
+        entries.removeAll { $0.view == nil || $0.view === view }
+        entries.append(WeakTabViewBox(view))
+    }
+
+    func unregister(_ view: TabDragSourceNSView) {
+        entries.removeAll { $0.view == nil || $0.view === view }
+    }
+
+    func setHovered(_ hovered: Bool, view: TabDragSourceNSView, in window: NSWindow) {
+        let winId = ObjectIdentifier(window)
+        let viewId = ObjectIdentifier(view)
+        if hovered {
+            hoveredViewsByWindow[winId, default: []].insert(viewId)
+        } else {
+            hoveredViewsByWindow[winId]?.remove(viewId)
+            if hoveredViewsByWindow[winId]?.isEmpty == true {
+                hoveredViewsByWindow.removeValue(forKey: winId)
+            }
+        }
+        syncMovable(for: window)
+    }
+
+    func setDragging(_ dragging: Bool, in window: NSWindow) {
+        let winId = ObjectIdentifier(window)
+        if dragging {
+            activeDragWindows.insert(winId)
+        } else {
+            activeDragWindows.remove(winId)
+        }
+        syncMovable(for: window)
+    }
+
+    func cleanup(view: TabDragSourceNSView, in window: NSWindow?) {
+        unregister(view)
+        guard let window else { return }
+        let winId = ObjectIdentifier(window)
+        let viewId = ObjectIdentifier(view)
+        hoveredViewsByWindow[winId]?.remove(viewId)
+        if hoveredViewsByWindow[winId]?.isEmpty == true {
+            hoveredViewsByWindow.removeValue(forKey: winId)
+        }
+        syncMovable(for: window)
+    }
+
+    private func syncMovable(for window: NSWindow) {
+        let winId = ObjectIdentifier(window)
+        let isHoveringTab = !(hoveredViewsByWindow[winId]?.isEmpty ?? true)
+        let isDraggingTab = activeDragWindows.contains(winId)
+        window.isMovable = !isHoveringTab && !isDraggingTab
+    }
+
+    func insertBeforeRepoId(in sessionId: UUID, at screenPoint: NSPoint, excluding draggedRepoId: UUID?) -> UUID? {
+        entries.removeAll { $0.view == nil }
+
+        let frames: [(repoId: UUID, frame: NSRect)] = entries.compactMap { box in
+            guard let view = box.view,
+                  view.sessionId == sessionId,
+                  let window = view.window else {
+                return nil
+            }
+            let rectInWindow = view.convert(view.bounds, to: nil)
+            let screenRect = window.convertToScreen(rectInWindow)
+            return (view.repoId, screenRect)
+        }
+        .sorted { $0.frame.minX < $1.frame.minX }
+
+        for item in frames {
+            if item.repoId == draggedRepoId { continue }
+            if screenPoint.x < item.frame.midX {
+                return item.repoId
+            }
+        }
+        return nil
+    }
+}
+
+// MARK: - Floating Ghost Preview Panel
+
+@Observable
+@MainActor
+private final class TabDragGhostModel {
+    var title: String = ""
+    var accentColor: Color = Color(hex: 0x3B82F6)
+    var badgeText: String? = nil
+    var badgeColor: Color = Color(hex: 0x3B82F6)
+}
+
+private struct TabDragGhostView: View {
+    let model: TabDragGhostModel
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        HStack(spacing: 7) {
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .fill(model.accentColor)
+                .frame(width: 14, height: 14)
+
+            Text(model.title)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+
+            if let badge = model.badgeText {
+                Text(badge)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2.5)
+                    .background(model.badgeColor, in: Capsule(style: .continuous))
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background {
+            Capsule(style: .continuous)
+                .fill(GitXTheme.cardSurface(scheme: scheme).opacity(0.96))
+                .overlay {
+                    Capsule(style: .continuous)
+                        .strokeBorder(model.accentColor.opacity(0.55), lineWidth: 1.2)
+                }
+                .shadow(color: Color.black.opacity(scheme == .dark ? 0.42 : 0.18), radius: 14, x: 0, y: 6)
+        }
+        .padding(16)
+        .fixedSize()
+    }
+}
+
+@MainActor
+private final class TabDragGhostPanel: NSPanel {
+    private let model = TabDragGhostModel()
+    private let hostingView: NSHostingView<TabDragGhostView>
+    private var lastBadgeText: String?
+
+    init() {
+        self.hostingView = NSHostingView(rootView: TabDragGhostView(model: model))
+        super.init(
+            contentRect: NSRect(x: 0, y: 0, width: 160, height: 64),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        level = .statusBar
+        backgroundColor = .clear
+        isOpaque = false
+        hasShadow = false
+        ignoresMouseEvents = true
+        hidesOnDeactivate = false
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        contentView = hostingView
+    }
+
+    func show(title: String, accentColor: Color, badgeText: String?, badgeColor: Color, at screenPoint: NSPoint) {
+        model.title = title
+        model.accentColor = accentColor
+        model.badgeText = badgeText
+        model.badgeColor = badgeColor
+        lastBadgeText = badgeText
+        hostingView.layoutSubtreeIfNeeded()
+        setContentSize(hostingView.fittingSize)
+        move(to: screenPoint)
+        orderFrontRegardless()
+    }
+
+    func update(badgeText: String?, badgeColor: Color, at screenPoint: NSPoint) {
+        model.badgeColor = badgeColor
+        if lastBadgeText != badgeText {
+            model.badgeText = badgeText
+            lastBadgeText = badgeText
+            hostingView.layoutSubtreeIfNeeded()
+            setContentSize(hostingView.fittingSize)
+        }
+        move(to: screenPoint)
+    }
+
+    private func move(to screenPoint: NSPoint) {
+        let size = frame.size
+        setFrameOrigin(NSPoint(x: screenPoint.x - size.width / 2, y: screenPoint.y - size.height / 2))
+    }
+
+    func dismiss() {
+        orderOut(nil)
+    }
+}
+
+// MARK: - AppKit Drag Source View (Uses window.trackEvents, no system NSDraggingSession)
 
 private struct TabDragSourceOverlay: NSViewRepresentable {
-    let payload: String
+    let sessionId: UUID
+    let repoId: UUID
     let previewTitle: String
-    let accentColor: NSColor
+    let accentColor: Color
+    let store: AppStore
     let onTap: () -> Void
-    let onDragEndedUnhandled: (NSPoint) -> Void
+    let onTearOff: (UUID, NSPoint) -> Void
 
     func makeNSView(context: Context) -> TabDragSourceNSView {
         let view = TabDragSourceNSView()
-        view.payload = payload
+        view.sessionId = sessionId
+        view.repoId = repoId
         view.previewTitle = previewTitle
         view.accentColor = accentColor
+        view.store = store
         view.onTap = onTap
-        view.onDragEndedUnhandled = onDragEndedUnhandled
+        view.onTearOff = onTearOff
         return view
     }
 
     func updateNSView(_ nsView: TabDragSourceNSView, context: Context) {
-        nsView.payload = payload
+        nsView.sessionId = sessionId
+        nsView.repoId = repoId
         nsView.previewTitle = previewTitle
         nsView.accentColor = accentColor
+        nsView.store = store
         nsView.onTap = onTap
-        nsView.onDragEndedUnhandled = onDragEndedUnhandled
+        nsView.onTearOff = onTearOff
     }
 }
 
-private final class TabDragSourceNSView: NSView, NSDraggingSource {
-    var payload: String = ""
+@MainActor
+private final class TabDragSourceNSView: NSView {
+    var sessionId: UUID = UUID()
+    var repoId: UUID = UUID()
     var previewTitle: String = ""
-    var accentColor: NSColor = .systemBlue
+    var accentColor: Color = Color(hex: 0x3B82F6)
+    weak var store: AppStore?
     var onTap: (() -> Void)?
-    var onDragEndedUnhandled: ((NSPoint) -> Void)?
+    var onTearOff: ((UUID, NSPoint) -> Void)?
 
-    private var mouseDownEvent: NSEvent?
-
-    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        .move
+    private enum DragResolution {
+        case none
+        case reorderInPlace(before: UUID?)
+        case transferToWindow(targetSessionId: UUID, before: UUID?)
+        case tearOff
+        case moveSoleWindow
     }
 
-    override func mouseDown(with event: NSEvent) {
-        mouseDownEvent = event
+    private weak var trackedWindow: NSWindow?
+    private var hoverTrackingArea: NSTrackingArea?
+
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverTrackingArea {
+            removeTrackingArea(hoverTrackingArea)
+        }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        hoverTrackingArea = area
     }
 
-    override func mouseUp(with event: NSEvent) {
-        mouseDownEvent = nil
-        onTap?()
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        if let window {
+            TabDragCoordinator.shared.setHovered(true, view: self, in: window)
+        }
     }
 
-    override func mouseDragged(with event: NSEvent) {
-        guard let downEvent = mouseDownEvent else { return }
-        let start = convert(downEvent.locationInWindow, from: nil)
-        let current = convert(event.locationInWindow, from: nil)
-        guard hypot(current.x - start.x, current.y - start.y) > 4 else { return }
-        mouseDownEvent = nil
-
-        let pasteboardItem = NSPasteboardItem()
-        pasteboardItem.setString(payload, forType: .string)
-
-        let draggingItem = NSDraggingItem(pasteboardWriter: pasteboardItem)
-        let previewImage = makePreviewImage()
-        let origin = NSPoint(x: current.x - previewImage.size.width / 2, y: current.y - previewImage.size.height / 2)
-        draggingItem.setDraggingFrame(NSRect(origin: origin, size: previewImage.size), contents: previewImage)
-
-        beginDraggingSession(with: [draggingItem], event: downEvent, source: self)
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        if let window {
+            TabDragCoordinator.shared.setHovered(false, view: self, in: window)
+        }
     }
 
-    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
-        if operation == [] {
-            DispatchQueue.main.async { [weak self] in
-                self?.onDragEndedUnhandled?(screenPoint)
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if trackedWindow !== window {
+            TabDragCoordinator.shared.cleanup(view: self, in: trackedWindow)
+            trackedWindow = window
+        }
+        if window != nil {
+            TabDragCoordinator.shared.register(self)
+        } else {
+            TabDragCoordinator.shared.unregister(self)
+        }
+    }
+
+    override func mouseDown(with downEvent: NSEvent) {
+        guard let window else { return }
+
+        TabDragCoordinator.shared.setDragging(true, in: window)
+
+        let startInWindow = convert(downEvent.locationInWindow, from: nil)
+        var didBeginDrag = false
+        var cancelled = false
+        var lastResolution: DragResolution = .none
+        var lastScreenPoint = NSEvent.mouseLocation
+        var activeGhostPanel: TabDragGhostPanel?
+
+        defer {
+            activeGhostPanel?.dismiss()
+            activeGhostPanel = nil
+            store?.activeTabDrag = nil
+            TabDragCoordinator.shared.setDragging(false, in: window)
+            TabDragCoordinator.shared.setHovered(false, view: self, in: window)
+        }
+
+        window.trackEvents(
+            matching: [.leftMouseDragged, .leftMouseUp, .keyDown],
+            timeout: NSEvent.foreverDuration,
+            mode: .eventTracking
+        ) { [weak self] event, stop in
+            guard let self, let event else {
+                stop.pointee = true
+                return
+            }
+
+            switch event.type {
+            case .keyDown:
+                if event.keyCode == 53 { // Escape cancels drag
+                    cancelled = true
+                    stop.pointee = true
+                }
+
+            case .leftMouseDragged:
+                let currentLocal = self.convert(event.locationInWindow, from: nil)
+                let screenPoint = NSEvent.mouseLocation
+                lastScreenPoint = screenPoint
+
+                if !didBeginDrag {
+                    let distance = hypot(currentLocal.x - startInWindow.x, currentLocal.y - startInWindow.y)
+                    guard distance > 5 else { return }
+                    didBeginDrag = true
+                    let (resolution, state, badgeText, badgeColor) = self.evaluateTarget(at: screenPoint)
+                    lastResolution = resolution
+                    self.store?.activeTabDrag = state
+                    let panel = activeGhostPanel ?? TabDragGhostPanel()
+                    activeGhostPanel = panel
+                    panel.show(
+                        title: self.previewTitle,
+                        accentColor: self.accentColor,
+                        badgeText: badgeText,
+                        badgeColor: badgeColor,
+                        at: screenPoint
+                    )
+                } else {
+                    let (resolution, state, badgeText, badgeColor) = self.evaluateTarget(at: screenPoint)
+                    lastResolution = resolution
+                    if self.store?.activeTabDrag != state {
+                        self.store?.activeTabDrag = state
+                    }
+                    activeGhostPanel?.update(badgeText: badgeText, badgeColor: badgeColor, at: screenPoint)
+                }
+
+            case .leftMouseUp:
+                lastScreenPoint = NSEvent.mouseLocation
+                stop.pointee = true
+
+            default:
+                break
+            }
+        }
+
+        // Cleanup ghost and visual drag indicator immediately
+        activeGhostPanel?.dismiss()
+        activeGhostPanel = nil
+        store?.activeTabDrag = nil
+
+        guard !cancelled else { return }
+
+        if !didBeginDrag {
+            let releaseLocal = convert(NSApp.currentEvent?.locationInWindow ?? downEvent.locationInWindow, from: nil)
+            if bounds.contains(releaseLocal) {
+                let tap = onTap
+                DispatchQueue.main.async {
+                    tap?()
+                }
+            }
+            return
+        }
+
+        let capturedResolution = lastResolution
+        let capturedPoint = lastScreenPoint
+        let capturedRepoId = repoId
+        let capturedSessionId = sessionId
+        let capturedStore = store
+        let capturedOnTearOff = onTearOff
+
+        DispatchQueue.main.async {
+            switch capturedResolution {
+            case .none:
+                break
+            case let .reorderInPlace(beforeId):
+                guard let store = capturedStore,
+                      let sourceSession = store.session(for: capturedSessionId) else { return }
+                withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                    store.reorderTab(capturedRepoId, before: beforeId, in: sourceSession)
+                }
+            case let .transferToWindow(targetId, beforeId):
+                guard let store = capturedStore else { return }
+                withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+                    store.transferTab(capturedRepoId, from: capturedSessionId, to: targetId, before: beforeId)
+                }
+            case .tearOff:
+                capturedOnTearOff?(capturedRepoId, capturedPoint)
+            case .moveSoleWindow:
+                capturedStore?.moveWindow(for: capturedSessionId, toDropPoint: capturedPoint)
             }
         }
     }
 
-    private func makePreviewImage() -> NSImage {
-        let font = NSFont.systemFont(ofSize: 12, weight: .semibold)
-        let textAttrs: [NSAttributedString.Key: Any] = [
-            .font: font,
-            .foregroundColor: NSColor.labelColor
-        ]
-        let textSize = (previewTitle as NSString).size(withAttributes: textAttrs)
-        let size = NSSize(width: max(84, textSize.width + 40), height: 28)
+    private func evaluateTarget(at screenPoint: NSPoint) -> (
+        resolution: DragResolution,
+        state: ActiveTabDragState,
+        badgeText: String?,
+        badgeColor: Color
+    ) {
+        guard let store, let sourceSession = store.session(for: sessionId) else {
+            return (.none, ActiveTabDragState(repoId: repoId, sourceSessionId: sessionId), nil, Color(hex: 0x3B82F6))
+        }
 
-        let image = NSImage(size: size)
-        image.lockFocus()
-        let rect = NSRect(origin: .zero, size: size).insetBy(dx: 0.5, dy: 0.5)
-        let path = NSBezierPath(roundedRect: rect, xRadius: 14, yRadius: 14)
-        NSColor.windowBackgroundColor.withAlphaComponent(0.95).setFill()
-        path.fill()
-        accentColor.withAlphaComponent(0.6).setStroke()
-        path.lineWidth = 1.2
-        path.stroke()
+        let canTearOff = sourceSession.isPrimary || sourceSession.openTabRepoIds.count > 1
+        let hitSessionId = store.frontmostWindowSessionId(atScreenPoint: screenPoint)
 
-        let dotRect = NSRect(x: 11, y: (size.height - 10) / 2, width: 10, height: 10)
-        accentColor.setFill()
-        NSBezierPath(roundedRect: dotRect, xRadius: 3, yRadius: 3).fill()
+        if let hitSessionId, hitSessionId != sessionId {
+            // Hovering over another GitX window
+            let targetFrame = store.windowFrame(for: hitSessionId)
+            let isInTabBarZone = targetFrame.map { screenPoint.y >= $0.maxY - 64 } ?? false
+            let insertBefore = isInTabBarZone
+                ? TabDragCoordinator.shared.insertBeforeRepoId(in: hitSessionId, at: screenPoint, excluding: repoId)
+                : nil
+            let state = ActiveTabDragState(
+                repoId: repoId,
+                sourceSessionId: sessionId,
+                hoveredTargetSessionId: hitSessionId,
+                hoveredInsertBeforeRepoId: insertBefore,
+                willTearOffToNewWindow: false
+            )
+            return (.transferToWindow(targetSessionId: hitSessionId, before: insertBefore), state, "松手移入窗口", Color(hex: 0x3B82F6))
+        }
 
-        (previewTitle as NSString).draw(
-            at: NSPoint(x: 27, y: (size.height - textSize.height) / 2),
-            withAttributes: textAttrs
-        )
-        image.unlockFocus()
-        return image
+        if hitSessionId == sessionId, let sourceFrame = store.windowFrame(for: sessionId) {
+            if screenPoint.y >= sourceFrame.maxY - 56 {
+                // Reordering inside the source tab bar
+                let insertBefore = TabDragCoordinator.shared.insertBeforeRepoId(in: sessionId, at: screenPoint, excluding: repoId)
+                let state = ActiveTabDragState(
+                    repoId: repoId,
+                    sourceSessionId: sessionId,
+                    hoveredTargetSessionId: sessionId,
+                    hoveredInsertBeforeRepoId: insertBefore,
+                    willTearOffToNewWindow: false
+                )
+                return (.reorderInPlace(before: insertBefore), state, nil, Color(hex: 0x3B82F6))
+            }
+
+            // Pulled downward away from the tab bar inside the same window
+            if canTearOff {
+                let state = ActiveTabDragState(
+                    repoId: repoId,
+                    sourceSessionId: sessionId,
+                    hoveredTargetSessionId: nil,
+                    hoveredInsertBeforeRepoId: nil,
+                    willTearOffToNewWindow: true
+                )
+                return (.tearOff, state, "松手新建窗口", Color(hex: 0xF06A4E))
+            } else {
+                let state = ActiveTabDragState(
+                    repoId: repoId,
+                    sourceSessionId: sessionId,
+                    hoveredTargetSessionId: nil,
+                    hoveredInsertBeforeRepoId: nil,
+                    willTearOffToNewWindow: false
+                )
+                return (.none, state, nil, Color(hex: 0x3B82F6))
+            }
+        }
+
+        // Outside every GitX window
+        if canTearOff {
+            let state = ActiveTabDragState(
+                repoId: repoId,
+                sourceSessionId: sessionId,
+                hoveredTargetSessionId: nil,
+                hoveredInsertBeforeRepoId: nil,
+                willTearOffToNewWindow: true
+            )
+            return (.tearOff, state, "松手新建窗口", Color(hex: 0xF06A4E))
+        } else {
+            let state = ActiveTabDragState(
+                repoId: repoId,
+                sourceSessionId: sessionId,
+                hoveredTargetSessionId: nil,
+                hoveredInsertBeforeRepoId: nil,
+                willTearOffToNewWindow: false
+            )
+            return (.moveSoleWindow, state, "松手移动窗口", Color(hex: 0x3B82F6))
+        }
     }
 }
 
-// MARK: - SwiftUI Drop Delegate
+// MARK: - SwiftUI Drop Delegate (Preserved for Sidebar -> TabBar Dragging)
 
 private struct TabBarDropDelegate: DropDelegate {
     let onTargetChange: (Bool) -> Void
