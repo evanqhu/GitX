@@ -131,7 +131,17 @@ struct RepositoryWorkspaceView: View {
             // Row 1: Repo identity (flexible, truncates) + Unified Frosted Toolbar Groups (fixed single-line)
             HStack(spacing: 12) {
                 HStack(spacing: 10) {
-                    RepoAvatarBadge(name: repository.name, accentIndex: repository.accentIndex, size: 36, cornerRadius: 10)
+                    RepoAvatarBadge(name: repository.name, accentIndex: repository.accentIndex, size: 36, cornerRadius: 10, imagePath: store.iconPath(for: repository))
+                        .contextMenu {
+                            Button(lang.t("设置项目图标...", "Set Project Icon...")) {
+                                store.chooseRepositoryIconPanel(for: repository.id)
+                            }
+                            if repository.iconFileName != nil {
+                                Button(lang.t("恢复默认图标", "Reset to Default Icon")) {
+                                    store.resetRepositoryIcon(for: repository.id)
+                                }
+                            }
+                        }
 
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 7) {

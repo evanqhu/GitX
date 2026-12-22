@@ -202,7 +202,7 @@ struct StatsDashboardView: View {
                                     VStack(spacing: 10) {
                                         ForEach(stats.repoActivity.prefix(8)) { item in
                                             HStack(spacing: 10) {
-                                                RepoAvatarBadge(name: item.name, accentIndex: item.accentIndex, size: 22, cornerRadius: 6)
+                                                RepoAvatarBadge(name: item.name, accentIndex: item.accentIndex, size: 22, cornerRadius: 6, imagePath: store.iconPath(forRepoId: item.id))
                                                 VStack(alignment: .leading, spacing: 3) {
                                                     HStack {
                                                         Text(item.name)

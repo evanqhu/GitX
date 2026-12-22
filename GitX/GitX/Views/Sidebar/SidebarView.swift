@@ -528,7 +528,7 @@ struct SidebarView: View {
 
         return SidebarHoverableRow(isSelected: isSelected, accentColor: accent) {
             HStack(spacing: 8) {
-                RepoAvatarBadge(name: repo.name, accentIndex: repo.accentIndex, size: 22, cornerRadius: 6)
+                RepoAvatarBadge(name: repo.name, accentIndex: repo.accentIndex, size: 22, cornerRadius: 6, imagePath: store.iconPath(for: repo))
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(repo.name)
@@ -595,7 +595,7 @@ struct SidebarView: View {
             return NSItemProvider(object: repo.id.uuidString as NSString)
         } preview: {
             HStack(spacing: 7) {
-                RepoAvatarBadge(name: repo.name, accentIndex: repo.accentIndex, size: 20, cornerRadius: 5)
+                RepoAvatarBadge(name: repo.name, accentIndex: repo.accentIndex, size: 20, cornerRadius: 5, imagePath: store.iconPath(for: repo))
                 Text(repo.name)
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.primary)
@@ -629,6 +629,14 @@ struct SidebarView: View {
             Divider()
             Button(repo.isPinned ? lang.t("取消置顶", "Unpin Repository") : lang.t("置顶仓库", "Pin Repository")) {
                 store.togglePin(repo.id)
+            }
+            Button(lang.t("设置项目图标...", "Set Project Icon...")) {
+                store.chooseRepositoryIconPanel(for: repo.id)
+            }
+            if repo.iconFileName != nil {
+                Button(lang.t("恢复默认图标", "Reset to Default Icon")) {
+                    store.resetRepositoryIcon(for: repo.id)
+                }
             }
             Button(lang.t("在 Finder 中显示", "Reveal in Finder")) {
                 store.openInFinder(repo)

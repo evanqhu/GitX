@@ -169,11 +169,30 @@ struct RepoSettingsSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                RepoAvatarBadge(name: model.repository.name, accentIndex: model.repository.accentIndex, size: 30, cornerRadius: 8)
-                Text(lang.t("\(model.repository.name) 仓库设置", "\(model.repository.name) Settings"))
+            let liveRepo = store.repositories.first(where: { $0.id == model.repository.id }) ?? model.repository
+            HStack(spacing: 12) {
+                RepoAvatarBadge(
+                    name: liveRepo.name,
+                    accentIndex: liveRepo.accentIndex,
+                    size: 36,
+                    cornerRadius: 9,
+                    imagePath: store.iconPath(for: liveRepo)
+                )
+                Text(lang.t("\(liveRepo.name) 仓库设置", "\(liveRepo.name) Settings"))
                     .font(.system(size: 16, weight: .bold))
                 Spacer()
+                Button(lang.t("选择图标", "Choose Icon")) {
+                    store.chooseRepositoryIconPanel(for: liveRepo.id)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                if liveRepo.iconFileName != nil {
+                    Button(lang.t("恢复默认", "Reset")) {
+                        store.resetRepositoryIcon(for: liveRepo.id)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
             }
 
             Picker("", selection: $selectedSection) {

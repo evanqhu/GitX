@@ -428,6 +428,7 @@ struct RepoAvatarBadge: View {
     var size: CGFloat = 34
     var cornerRadius: CGFloat = 10
     var showShadow: Bool = true
+    var imagePath: String? = nil
 
     private var glyph: String {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -436,22 +437,41 @@ struct RepoAvatarBadge: View {
     }
 
     var body: some View {
-        ZStack {
-            if showShadow {
+        if let customImage = RepoIconCache.shared.image(for: imagePath) {
+            Image(nsImage: customImage)
+                .resizable()
+                .interpolation(.high)
+                .scaledToFill()
+                .frame(width: size, height: size)
+                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                }
+                .shadow(
+                    color: showShadow ? Color.black.opacity(0.16) : .clear,
+                    radius: showShadow ? 4 : 0,
+                    x: 0,
+                    y: showShadow ? 2 : 0
+                )
+        } else {
+            ZStack {
+                if showShadow {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .fill(GitXTheme.accentGradient(for: accentIndex))
+                        .shadow(color: GitXTheme.accentColor(for: accentIndex).opacity(0.28), radius: 5, x: 0, y: 2)
+                } else {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .fill(GitXTheme.accentGradient(for: accentIndex))
+                }
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(GitXTheme.accentGradient(for: accentIndex))
-                    .shadow(color: GitXTheme.accentColor(for: accentIndex).opacity(0.28), radius: 5, x: 0, y: 2)
-            } else {
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(GitXTheme.accentGradient(for: accentIndex))
+                    .strokeBorder(Color.white.opacity(0.3), lineWidth: 1)
+                Text(glyph)
+                    .font(.system(size: size * 0.44, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
             }
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.3), lineWidth: 1)
-            Text(glyph)
-                .font(.system(size: size * 0.44, weight: .bold, design: .rounded))
-                .foregroundStyle(.white)
+            .frame(width: size, height: size)
         }
-        .frame(width: size, height: size)
     }
 }
 

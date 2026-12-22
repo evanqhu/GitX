@@ -327,7 +327,7 @@ struct GlobalDashboardView: View {
     private func compactRepoRow(_ repo: SavedRepository) -> some View {
         let summary = store.statusSummaries[repo.id]
         return HStack(spacing: 12) {
-            RepoAvatarBadge(name: repo.name, accentIndex: repo.accentIndex, size: 28, cornerRadius: 8)
+            RepoAvatarBadge(name: repo.name, accentIndex: repo.accentIndex, size: 28, cornerRadius: 8, imagePath: store.iconPath(for: repo))
             Text(repo.name)
                 .font(.system(size: 13, weight: .semibold))
                 .frame(width: 160, alignment: .leading)
@@ -364,6 +364,20 @@ struct GlobalDashboardView: View {
         .onTapGesture {
             session.selectedDestination = .repository(repo.id)
         }
+        .contextMenu {
+            Button(lang.t("设置项目图标...", "Set Project Icon...")) {
+                store.chooseRepositoryIconPanel(for: repo.id)
+            }
+            if repo.iconFileName != nil {
+                Button(lang.t("恢复默认图标", "Reset to Default Icon")) {
+                    store.resetRepositoryIcon(for: repo.id)
+                }
+            }
+            Divider()
+            Button(lang.t("从列表移除", "Remove from List"), role: .destructive) {
+                store.removeRepository(repo.id)
+            }
+        }
     }
 
     private func quickIcon(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
@@ -390,7 +404,7 @@ private struct DashboardRepoCardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 11) {
-                RepoAvatarBadge(name: repo.name, accentIndex: repo.accentIndex, size: 38, cornerRadius: 11)
+                RepoAvatarBadge(name: repo.name, accentIndex: repo.accentIndex, size: 38, cornerRadius: 11, imagePath: store.iconPath(for: repo))
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
@@ -466,6 +480,27 @@ private struct DashboardRepoCardView: View {
         .onHover { isHovered = $0 }
         .onTapGesture {
             session.selectedDestination = .repository(repo.id)
+        }
+        .contextMenu {
+            Button(lang.t("设置项目图标...", "Set Project Icon...")) {
+                store.chooseRepositoryIconPanel(for: repo.id)
+            }
+            if repo.iconFileName != nil {
+                Button(lang.t("恢复默认图标", "Reset to Default Icon")) {
+                    store.resetRepositoryIcon(for: repo.id)
+                }
+            }
+            Divider()
+            Button(lang.t("在 Finder 中显示", "Reveal in Finder")) {
+                store.openInFinder(repo)
+            }
+            Button(lang.t("在终端中打开", "Open in Terminal")) {
+                store.openInTerminal(repo)
+            }
+            Divider()
+            Button(lang.t("从列表移除", "Remove from List"), role: .destructive) {
+                store.removeRepository(repo.id)
+            }
         }
         .overlay(alignment: .topTrailing) {
             if isHovered && summary?.isMissing != true {

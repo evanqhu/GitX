@@ -249,7 +249,7 @@ private struct ActiveRepoTabChip: View {
                         .foregroundStyle(accent)
                 }
 
-                RepoAvatarBadge(name: repo.name, accentIndex: repo.accentIndex, size: 16, cornerRadius: 4.5, showShadow: false)
+                RepoAvatarBadge(name: repo.name, accentIndex: repo.accentIndex, size: 16, cornerRadius: 4.5, showShadow: false, imagePath: store.iconPath(for: repo))
 
                 Text(repo.name)
                     .font(.system(size: 11.5, weight: isActive ? .semibold : .medium))
