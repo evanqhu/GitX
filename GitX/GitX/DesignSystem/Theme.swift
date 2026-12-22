@@ -420,6 +420,7 @@ struct RepoAvatarBadge: View {
     let accentIndex: Int
     var size: CGFloat = 34
     var cornerRadius: CGFloat = 10
+    var showShadow: Bool = true
 
     private var glyph: String {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -429,9 +430,14 @@ struct RepoAvatarBadge: View {
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .fill(GitXTheme.accentGradient(for: accentIndex))
-                .shadow(color: GitXTheme.accentColor(for: accentIndex).opacity(0.28), radius: 5, x: 0, y: 2)
+            if showShadow {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(GitXTheme.accentGradient(for: accentIndex))
+                    .shadow(color: GitXTheme.accentColor(for: accentIndex).opacity(0.28), radius: 5, x: 0, y: 2)
+            } else {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(GitXTheme.accentGradient(for: accentIndex))
+            }
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 .strokeBorder(Color.white.opacity(0.3), lineWidth: 1)
             Text(glyph)
