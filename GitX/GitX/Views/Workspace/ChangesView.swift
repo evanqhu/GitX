@@ -96,39 +96,51 @@ struct ChangesView: View {
                     }
                 }
 
-                // File sections (virtualized LazyVStack)
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        if isChangeListMode {
-                            ForEach(model.changeListSections) { section in
-                                changeListCard(section)
-                            }
-                            if !model.allUnversionedFiles.isEmpty || hoveredDropUnversioned {
-                                unversionedFilesCard
-                            }
-                        } else {
-                            fileSection(
-                                title: lang.t("已暂存 (Staged)", "Staged"),
-                                files: model.stagedFiles,
-                                treeRows: model.stagedTreeRows,
-                                staged: true,
-                                accent: Color(hex: 0x10B981),
-                                bulkTitle: lang.t("全部取消", "Unstage All"),
-                                bulkAction: { Task { await model.unstageAll() } }
-                            )
+                // File sections (virtualized LazyVStack) + right-clickable blank area below
+                GeometryReader { scrollGeo in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 0) {
+                            LazyVStack(alignment: .leading, spacing: 12) {
+                                if isChangeListMode {
+                                    ForEach(model.changeListSections) { section in
+                                        changeListCard(section)
+                                    }
+                                    if !model.allUnversionedFiles.isEmpty || hoveredDropUnversioned {
+                                        unversionedFilesCard
+                                    }
+                                } else {
+                                    fileSection(
+                                        title: lang.t("已暂存 (Staged)", "Staged"),
+                                        files: model.stagedFiles,
+                                        treeRows: model.stagedTreeRows,
+                                        staged: true,
+                                        accent: Color(hex: 0x10B981),
+                                        bulkTitle: lang.t("全部取消", "Unstage All"),
+                                        bulkAction: { Task { await model.unstageAll() } }
+                                    )
 
-                            fileSection(
-                                title: lang.t("未暂存 / 未跟踪", "Unstaged / Untracked"),
-                                files: model.unstagedFiles,
-                                treeRows: model.unstagedTreeRows,
-                                staged: false,
-                                accent: Color(hex: 0xF06A4E),
-                                bulkTitle: lang.t("全部暂存", "Stage All"),
-                                bulkAction: { Task { await model.stageAll() } }
-                            )
+                                    fileSection(
+                                        title: lang.t("未暂存 / 未跟踪", "Unstaged / Untracked"),
+                                        files: model.unstagedFiles,
+                                        treeRows: model.unstagedTreeRows,
+                                        staged: false,
+                                        accent: Color(hex: 0xF06A4E),
+                                        bulkTitle: lang.t("全部暂存", "Stage All"),
+                                        bulkAction: { Task { await model.stageAll() } }
+                                    )
+                                }
+                            }
+                            .padding(.vertical, 2)
+
+                            Color.clear
+                                .frame(maxWidth: .infinity, minHeight: 40, maxHeight: .infinity)
+                                .contentShape(Rectangle())
+                                .contextMenu {
+                                    changesBlankAreaMenuItems
+                                }
                         }
+                        .frame(minHeight: max(0, scrollGeo.size.height), alignment: .top)
                     }
-                    .padding(.vertical, 2)
                 }
                 .frame(maxHeight: .infinity)
 
@@ -240,6 +252,46 @@ struct ChangesView: View {
         }
     }
 
+    // MARK: - Blank Area Context Menu
+
+    @ViewBuilder
+    private var changesBlankAreaMenuItems: some View {
+        if isChangeListMode {
+            Button {
+                model.moveAfterCreatePaths = []
+                model.showCreateChangeListSheet = true
+            } label: {
+                Label(lang.t("新建更改列表...", "New Changelist..."), systemImage: "plus")
+            }
+
+            Divider()
+
+            Button {
+                withAnimation(.easeOut(duration: 0.16)) {
+                    model.setAllChangeListsCollapsed(false)
+                }
+            } label: {
+                Label(lang.t("展开全部分组", "Expand All Changelists"), systemImage: "rectangle.expand.vertical")
+            }
+
+            Button {
+                withAnimation(.easeOut(duration: 0.16)) {
+                    model.setAllChangeListsCollapsed(true)
+                }
+            } label: {
+                Label(lang.t("折叠全部分组", "Collapse All Changelists"), systemImage: "rectangle.compress.vertical")
+            }
+
+            Divider()
+        }
+
+        Button {
+            Task { await model.refreshStatusAndChanges() }
+        } label: {
+            Label(lang.t("刷新", "Refresh"), systemImage: "arrow.clockwise")
+        }
+    }
+
     // MARK: - Changelist Mode Card
 
     private func changeListCard(_ section: ChangeListSection) -> some View {
@@ -328,66 +380,7 @@ struct ChangesView: View {
                 Spacer(minLength: 4)
 
                 Menu {
-                    if !list.isActive {
-                        Button {
-                            model.setActiveChangeList(id: list.id)
-                        } label: {
-                            Label(lang.t("设为激活列表", "Set as Active"), systemImage: "bolt.circle")
-                        }
-                    }
-
-                    Button {
-                        Task { await model.stashChangeList(section) }
-                    } label: {
-                        Label(lang.t("贮藏此列表", "Stash Changelist"), systemImage: "archivebox")
-                    }
-                    .disabled(section.allActiveFiles.isEmpty)
-
-                    Button {
-                        model.toggleChangeListProtection(id: list.id)
-                    } label: {
-                        Label(
-                            list.isExcludedFromCommit
-                                ? lang.t("关闭不提交保护", "Disable Commit Protection")
-                                : lang.t("开启不提交保护", "Protect from Commit"),
-                            systemImage: list.isExcludedFromCommit ? "lock.open" : "lock"
-                        )
-                    }
-
-                    Button {
-                        model.editingChangeList = list
-                    } label: {
-                        Label(lang.t("编辑列表...", "Edit List..."), systemImage: "pencil")
-                    }
-
-                    if list.isExcludedFromCommit && section.rememberedCleanCount > 0 {
-                        Button {
-                            model.pruneRememberedPaths(for: list.id)
-                        } label: {
-                            Label(
-                                lang.t("清理 \(section.rememberedCleanCount) 个已还原路径", "Clear \(section.rememberedCleanCount) Clean Path(s)"),
-                                systemImage: "sparkles"
-                            )
-                        }
-                    }
-
-                    if !section.allActiveFiles.isEmpty {
-                        Divider()
-                        Button(role: .destructive) {
-                            sectionPendingDiscard = section
-                        } label: {
-                            Label(lang.t("丢弃列表内全部改动...", "Discard All Changes..."), systemImage: "arrow.uturn.backward")
-                        }
-                    }
-
-                    if !list.isDefault {
-                        Divider()
-                        Button(role: .destructive) {
-                            model.deleteChangeList(id: list.id)
-                        } label: {
-                            Label(lang.t("删除变更列表", "Delete Changelist"), systemImage: "trash")
-                        }
-                    }
+                    changeListMenuItems(for: section)
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(.system(size: 11, weight: .semibold))
@@ -402,6 +395,10 @@ struct ChangesView: View {
                 .help(lang.t("变更列表操作", "Changelist Actions"))
             }
             .padding(.horizontal, 4)
+            .contentShape(Rectangle())
+            .contextMenu {
+                changeListMenuItems(for: section)
+            }
 
             if !list.isCollapsed {
                 if section.files.isEmpty {
@@ -423,6 +420,10 @@ struct ChangesView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 8)
+                        .contentShape(Rectangle())
+                        .contextMenu {
+                            changeListMenuItems(for: section)
+                        }
                 } else if model.useTreeView {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(section.treeRows) { row in
@@ -476,6 +477,145 @@ struct ChangesView: View {
         }
     }
 
+    @ViewBuilder
+    private func changeListMenuItems(for section: ChangeListSection) -> some View {
+        let list = section.list
+        let otherLists = model.changeListState.lists.filter { $0.id != list.id }
+        let activePaths = section.allActiveFiles.map(\.path)
+
+        if !list.isExcludedFromCommit {
+            Button {
+                model.selectOnlyChangeListForCommit(section, focusComposer: true)
+            } label: {
+                Label(lang.t("只提交此分组...", "Commit This Changelist Only..."), systemImage: "checkmark.circle")
+            }
+            .disabled(section.allActiveFiles.isEmpty)
+        }
+
+        if !section.allActiveFiles.isEmpty {
+            Button(role: .destructive) {
+                sectionPendingDiscard = section
+            } label: {
+                Label(lang.t("回滚此分组改动...", "Rollback Changes..."), systemImage: "arrow.uturn.backward")
+            }
+
+            Menu {
+                ForEach(otherLists) { target in
+                    Button {
+                        model.moveFiles(activePaths, to: target.id)
+                    } label: {
+                        Label(
+                            target.displayName(in: lang),
+                            systemImage: target.isExcludedFromCommit ? "lock.fill" : "list.bullet.rectangle.portrait"
+                        )
+                    }
+                }
+                if !otherLists.isEmpty {
+                    Divider()
+                }
+                Button {
+                    model.moveAfterCreatePaths = activePaths
+                    model.showCreateChangeListSheet = true
+                } label: {
+                    Label(lang.t("新建更改列表并移动...", "New Changelist and Move..."), systemImage: "plus")
+                }
+            } label: {
+                Label(lang.t("将文件移动到另一个更改列表", "Move Files to Another Changelist"), systemImage: "arrow.right.circle")
+            }
+        }
+
+        Divider()
+
+        Button {
+            model.moveAfterCreatePaths = []
+            model.showCreateChangeListSheet = true
+        } label: {
+            Label(lang.t("新建更改列表...", "New Changelist..."), systemImage: "plus")
+        }
+
+        if !list.isDefault {
+            Button(role: .destructive) {
+                model.deleteChangeList(id: list.id)
+            } label: {
+                Label(lang.t("删除更改列表", "Delete Changelist"), systemImage: "trash")
+            }
+        }
+
+        if !list.isActive {
+            Button {
+                model.setActiveChangeList(id: list.id)
+            } label: {
+                Label(lang.t("设为活动更改列表", "Set Active Changelist"), systemImage: "bolt.circle")
+            }
+        }
+
+        Button {
+            model.editingChangeList = list
+        } label: {
+            Label(lang.t("编辑更改列表...", "Edit Changelist..."), systemImage: "pencil")
+        }
+
+        Button {
+            model.toggleChangeListProtection(id: list.id)
+        } label: {
+            Label(
+                list.isExcludedFromCommit
+                    ? lang.t("关闭不提交保护", "Disable Commit Protection")
+                    : lang.t("开启不提交保护", "Protect from Commit"),
+                systemImage: list.isExcludedFromCommit ? "lock.open" : "lock"
+            )
+        }
+
+        if list.isExcludedFromCommit && section.rememberedCleanCount > 0 {
+            Button {
+                model.pruneRememberedPaths(for: list.id)
+            } label: {
+                Label(
+                    lang.t("清理 \(section.rememberedCleanCount) 个已还原路径", "Clear \(section.rememberedCleanCount) Clean Path(s)"),
+                    systemImage: "sparkles"
+                )
+            }
+        }
+
+        Divider()
+
+        Button {
+            Task {
+                await model.exportPatch(
+                    for: section.allActiveFiles,
+                    defaultName: list.displayName(in: lang)
+                )
+            }
+        } label: {
+            Label(lang.t("从本地更改创建补丁...", "Create Patch from Local Changes..."), systemImage: "doc.badge.plus")
+        }
+        .disabled(section.allActiveFiles.isEmpty)
+
+        Button {
+            Task {
+                await model.copyPatchToClipboard(for: section.allActiveFiles)
+            }
+        } label: {
+            Label(lang.t("作为补丁复制到剪贴板", "Copy as Patch to Clipboard"), systemImage: "doc.on.doc")
+        }
+        .disabled(section.allActiveFiles.isEmpty)
+
+        Button {
+            Task { await model.stashChangeList(section) }
+        } label: {
+            Label(lang.t("搁置 / 贮藏更改", "Shelve / Stash Changes"), systemImage: "archivebox")
+        }
+        .disabled(section.allActiveFiles.isEmpty)
+
+        Divider()
+
+        Button {
+            Task { await model.refreshStatusAndChanges() }
+        } label: {
+            Label(lang.t("刷新", "Refresh"), systemImage: "arrow.clockwise")
+        }
+    }
+
     private func changeListFileRow(_ file: GitFileChange, in list: ChangeList, indent: CGFloat = 0) -> some View {
         let isSelected = model.selectedFile?.path == file.path
         let kind: GitChangeKind = {
@@ -502,6 +642,9 @@ struct ChangesView: View {
             onToggleCheck: {
                 model.toggleFileCommitSelection(file.path, in: list)
             },
+            onCommitOnlyThisFile: {
+                model.selectOnlyFilesForCommit([file.path], focusComposer: true)
+            },
             onDiscard: {
                 filePendingDiscard = file
             },
@@ -510,6 +653,18 @@ struct ChangesView: View {
             },
             onCopyPath: {
                 model.copyToClipboard(file.path, label: lang.t("已复制路径", "Copied path"))
+            },
+            onOpenSource: {
+                model.openSourceFile(file)
+            },
+            onRevealInFinder: {
+                model.revealSourceFileInFinder(file)
+            },
+            onCreatePatch: {
+                Task { await model.exportPatch(for: [file], defaultName: file.fileName) }
+            },
+            onCopyPatch: {
+                Task { await model.copyPatchToClipboard(for: [file]) }
             },
             onMoveToList: { targetId in
                 model.moveFiles([file.path], to: targetId)
@@ -573,31 +728,7 @@ struct ChangesView: View {
                 Spacer(minLength: 4)
 
                 Menu {
-                    Button {
-                        Task { await model.stageUnversionedFiles() }
-                    } label: {
-                        Label(
-                            lang.t("全部加入版本控制 (git add)", "Add All to Version Control (git add)"),
-                            systemImage: "plus.circle"
-                        )
-                    }
-                    .disabled(model.allUnversionedFiles.isEmpty)
-
-                    Button {
-                        Task { await model.stashUnversionedFiles() }
-                    } label: {
-                        Label(lang.t("贮藏这些新增文件", "Stash Unversioned Files"), systemImage: "archivebox")
-                    }
-                    .disabled(model.allUnversionedFiles.isEmpty)
-
-                    if !model.allUnversionedFiles.isEmpty {
-                        Divider()
-                        Button(role: .destructive) {
-                            confirmDiscardUnversioned = true
-                        } label: {
-                            Label(lang.t("全部移至废纸篓...", "Move All to Trash..."), systemImage: "trash")
-                        }
-                    }
+                    unversionedMenuItems
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(.system(size: 11, weight: .semibold))
@@ -612,6 +743,10 @@ struct ChangesView: View {
                 .help(lang.t("新增 / 未跟踪文件操作", "New / Unversioned Files Actions"))
             }
             .padding(.horizontal, 4)
+            .contentShape(Rectangle())
+            .contextMenu {
+                unversionedMenuItems
+            }
 
             if !model.isUnversionedCollapsed {
                 if model.unversionedFiles.isEmpty {
@@ -674,6 +809,107 @@ struct ChangesView: View {
         }
     }
 
+    @ViewBuilder
+    private var unversionedMenuItems: some View {
+        let paths = model.allUnversionedFiles.map(\.path)
+        let customLists = model.changeListState.lists.filter { !$0.isDefault }
+
+        Button {
+            model.selectOnlyFilesForCommit(paths, focusComposer: true)
+        } label: {
+            Label(lang.t("只提交这些新增文件...", "Commit Only Unversioned Files..."), systemImage: "checkmark.circle")
+        }
+        .disabled(paths.isEmpty)
+
+        Button {
+            Task { await model.stageUnversionedFiles() }
+        } label: {
+            Label(
+                lang.t("全部加入版本控制 (git add)", "Add All to Version Control (git add)"),
+                systemImage: "plus.circle"
+            )
+        }
+        .disabled(paths.isEmpty)
+
+        if !paths.isEmpty {
+            Menu {
+                ForEach(customLists) { target in
+                    Button {
+                        model.moveFiles(paths, to: target.id)
+                    } label: {
+                        Label(
+                            target.displayName(in: lang),
+                            systemImage: target.isExcludedFromCommit ? "lock.fill" : "list.bullet.rectangle.portrait"
+                        )
+                    }
+                }
+                if !customLists.isEmpty {
+                    Divider()
+                }
+                Button {
+                    model.moveAfterCreatePaths = paths
+                    model.showCreateChangeListSheet = true
+                } label: {
+                    Label(lang.t("新建更改列表并移动...", "New Changelist and Move..."), systemImage: "plus")
+                }
+            } label: {
+                Label(lang.t("将文件移动到更改列表", "Move Files to Changelist"), systemImage: "arrow.right.circle")
+            }
+        }
+
+        Divider()
+
+        Button {
+            model.moveAfterCreatePaths = []
+            model.showCreateChangeListSheet = true
+        } label: {
+            Label(lang.t("新建更改列表...", "New Changelist..."), systemImage: "plus")
+        }
+
+        Button {
+            Task {
+                await model.exportPatch(
+                    for: model.allUnversionedFiles,
+                    defaultName: "unversioned-files"
+                )
+            }
+        } label: {
+            Label(lang.t("从本地更改创建补丁...", "Create Patch from Local Changes..."), systemImage: "doc.badge.plus")
+        }
+        .disabled(paths.isEmpty)
+
+        Button {
+            Task { await model.copyPatchToClipboard(for: model.allUnversionedFiles) }
+        } label: {
+            Label(lang.t("作为补丁复制到剪贴板", "Copy as Patch to Clipboard"), systemImage: "doc.on.doc")
+        }
+        .disabled(paths.isEmpty)
+
+        Button {
+            Task { await model.stashUnversionedFiles() }
+        } label: {
+            Label(lang.t("搁置 / 贮藏这些新增文件", "Shelve / Stash Unversioned Files"), systemImage: "archivebox")
+        }
+        .disabled(paths.isEmpty)
+
+        if !paths.isEmpty {
+            Divider()
+            Button(role: .destructive) {
+                confirmDiscardUnversioned = true
+            } label: {
+                Label(lang.t("全部移至废纸篓...", "Move All to Trash..."), systemImage: "trash")
+            }
+        }
+
+        Divider()
+
+        Button {
+            Task { await model.refreshStatusAndChanges() }
+        } label: {
+            Label(lang.t("刷新", "Refresh"), systemImage: "arrow.clockwise")
+        }
+    }
+
     private func unversionedFileRow(_ file: GitFileChange, indent: CGFloat = 0) -> some View {
         let isSelected = model.selectedFile?.path == file.path
         let isChecked = model.selectedCommitPaths.contains(file.path)
@@ -694,6 +930,9 @@ struct ChangesView: View {
             onToggleCheck: {
                 model.toggleUnversionedFileSelection(file.path)
             },
+            onCommitOnlyThisFile: {
+                model.selectOnlyFilesForCommit([file.path], focusComposer: true)
+            },
             onDiscard: {
                 filePendingDiscard = file
             },
@@ -702,6 +941,18 @@ struct ChangesView: View {
             },
             onCopyPath: {
                 model.copyToClipboard(file.path, label: lang.t("已复制路径", "Copied path"))
+            },
+            onOpenSource: {
+                model.openSourceFile(file)
+            },
+            onRevealInFinder: {
+                model.revealSourceFileInFinder(file)
+            },
+            onCreatePatch: {
+                Task { await model.exportPatch(for: [file], defaultName: file.fileName) }
+            },
+            onCopyPatch: {
+                Task { await model.copyPatchToClipboard(for: [file]) }
             },
             onMoveToList: { targetId in
                 model.moveFiles([file.path], to: targetId)
@@ -948,6 +1199,7 @@ private struct CommitComposerView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.colorScheme) private var scheme
     @Environment(\.appLanguage) private var lang
+    @FocusState private var isSummaryFocused: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -957,10 +1209,20 @@ private struct CommitComposerView: View {
                     .foregroundStyle(.secondary)
                 if model.changesViewMode == .changelists {
                     let count = model.selectedFilesForChangeListCommit.count
-                    let accent = GitXTheme.accentColor(for: model.repository.accentIndex)
-                    Text(lang.t("已选 \(count) 个文件", "\(count) selected"))
+                    let targetList = model.selectedCommitChangeList
+                    let accent = targetList.map { GitXTheme.accentColor(for: $0.accentIndex) }
+                        ?? GitXTheme.accentColor(for: model.repository.accentIndex)
+                    let badgeText: String = {
+                        if let targetList {
+                            return lang.t("\(targetList.displayName(in: lang)) · \(count) 个文件", "\(targetList.displayName(in: lang)) · \(count)")
+                        }
+                        return lang.t("已选 \(count) 个文件", "\(count) selected")
+                    }()
+                    Text(badgeText)
                         .font(.system(size: 10.5, weight: .semibold, design: .rounded))
                         .foregroundStyle(count > 0 ? accent : .secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
                         .background(
@@ -1001,6 +1263,7 @@ private struct CommitComposerView: View {
             TextField(lang.t("摘要（如 feat(ui): 优化仓库卡片状态）", "Summary (e.g. feat(ui): refine repo card status)"), text: $model.commitSummary)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12.5, weight: .medium))
+                .focused($isSummaryFocused)
                 .padding(.horizontal, 11)
                 .padding(.vertical, 8.5)
                 .background(GitXTheme.subtleFill(scheme: scheme), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -1012,6 +1275,9 @@ private struct CommitComposerView: View {
                     if model.canCommit {
                         Task { await model.submitCommit() }
                     }
+                }
+                .onChange(of: model.commitComposerFocusToken) { _, _ in
+                    isSummaryFocused = true
                 }
 
             ZStack(alignment: .topLeading) {
@@ -1167,9 +1433,14 @@ private struct ChangeListFileRowView: View {
     let indent: CGFloat
     let otherLists: [ChangeList]
     let onToggleCheck: () -> Void
+    let onCommitOnlyThisFile: () -> Void
     let onDiscard: () -> Void
     let onSelect: () -> Void
     let onCopyPath: () -> Void
+    let onOpenSource: () -> Void
+    let onRevealInFinder: () -> Void
+    let onCreatePatch: () -> Void
+    let onCopyPatch: () -> Void
     let onMoveToList: (UUID) -> Void
     let onMoveToNewList: () -> Void
     var onMoveToUnversioned: (() -> Void)? = nil
@@ -1248,16 +1519,22 @@ private struct ChangeListFileRowView: View {
         .onTapGesture(perform: onSelect)
         .contextMenu {
             if !isProtected {
+                Button(action: onCommitOnlyThisFile) {
+                    Label(lang.t("只提交此文件...", "Commit This File Only..."), systemImage: "checkmark.circle")
+                }
                 Button(isChecked ? lang.t("取消勾选提交", "Exclude from Commit") : lang.t("勾选加入提交", "Include in Commit"), action: onToggleCheck)
             }
 
-            if let onStageIntoChanges {
-                Button(action: onStageIntoChanges) {
-                    Label(lang.t("加入版本控制并移入「更改」", "Add to Version Control (Move to Changes)"), systemImage: "plus.circle")
-                }
+            Button(role: .destructive, action: onDiscard) {
+                Label(
+                    file.isUntracked ? lang.t("移到废纸篓...", "Move to Trash...") : lang.t("回滚改动...", "Rollback Changes..."),
+                    systemImage: file.isUntracked ? "trash" : "arrow.uturn.backward"
+                )
             }
 
-            Menu(lang.t("移动到变更列表", "Move to Changelist")) {
+            Divider()
+
+            Menu {
                 ForEach(otherLists) { target in
                     Button {
                         onMoveToList(target.id)
@@ -1277,16 +1554,46 @@ private struct ChangeListFileRowView: View {
                 if !otherLists.isEmpty {
                     Divider()
                 }
-                Button {
-                    onMoveToNewList()
-                } label: {
-                    Label(lang.t("新建变更列表并移动...", "New Changelist and Move..."), systemImage: "plus")
+                Button(action: onMoveToNewList) {
+                    Label(lang.t("新建更改列表并移动...", "New Changelist and Move..."), systemImage: "plus")
+                }
+            } label: {
+                Label(lang.t("移动到另一个更改列表", "Move to Another Changelist"), systemImage: "arrow.right.circle")
+            }
+
+            Button(action: onMoveToNewList) {
+                Label(lang.t("新建更改列表...", "New Changelist..."), systemImage: "plus")
+            }
+
+            if let onStageIntoChanges {
+                Button(action: onStageIntoChanges) {
+                    Label(lang.t("添加到版本控制 (git add)", "Add to Version Control (git add)"), systemImage: "plus.circle")
                 }
             }
 
             Divider()
-            Button(file.isUntracked ? lang.t("移到废纸篓", "Move to Trash") : lang.t("丢弃改动", "Discard Changes"), role: .destructive, action: onDiscard)
-            Button(lang.t("复制相对路径", "Copy Relative Path"), action: onCopyPath)
+
+            Button(action: onOpenSource) {
+                Label(lang.t("打开源文件", "Open Source File"), systemImage: "arrow.up.forward.app")
+            }
+
+            Button(action: onRevealInFinder) {
+                Label(lang.t("在 Finder 中显示", "Reveal in Finder"), systemImage: "folder")
+            }
+
+            Divider()
+
+            Button(action: onCreatePatch) {
+                Label(lang.t("从本地更改创建补丁...", "Create Patch from Local Changes..."), systemImage: "doc.badge.plus")
+            }
+
+            Button(action: onCopyPatch) {
+                Label(lang.t("作为补丁复制到剪贴板", "Copy as Patch to Clipboard"), systemImage: "doc.on.doc")
+            }
+
+            Button(action: onCopyPath) {
+                Label(lang.t("复制相对路径", "Copy Relative Path"), systemImage: "link")
+            }
         }
     }
 }

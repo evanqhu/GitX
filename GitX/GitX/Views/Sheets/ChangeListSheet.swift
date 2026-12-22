@@ -76,7 +76,11 @@ struct ChangeListSheet: View {
                         Image(systemName: "arrow.right.circle.fill")
                             .font(.system(size: 12))
                             .foregroundStyle(GitXTheme.accentColor(for: accentIndex))
-                        Text(lang.t("创建后将自动移入 \(initialPaths.count) 个文件", "\(initialPaths.count) file(s) will be moved after creation"))
+                        Text(
+                            excludeFromCommit
+                                ? lang.t("创建后将自动移入 \(initialPaths.count) 个文件并保护不提交", "\(initialPaths.count) file(s) will be moved and protected from commit")
+                                : lang.t("创建后将自动移入 \(initialPaths.count) 个文件并仅选中此分组提交", "\(initialPaths.count) file(s) will be moved and selected exclusively for commit")
+                        )
                             .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(.secondary)
                     }
@@ -141,10 +145,13 @@ struct ChangeListSheet: View {
                 }
 
                 GlassFieldRow(label: lang.t("备注（可选）", "Comment (optional)")) {
-                    TextField(lang.t("记录该变更列表的用途或默认说明", "Optional note for this changelist"), text: $comment)
+                    TextField(lang.t("记录该变更列表的用途或默认提交说明", "Optional note or default commit message"), text: $comment)
                         .textFieldStyle(.plain)
                         .font(.system(size: 12.5))
                         .glassInputField(minHeight: 34)
+                        .onSubmit {
+                            submit()
+                        }
                 }
 
                 GlassHairlineDivider()
