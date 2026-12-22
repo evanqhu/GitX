@@ -13,6 +13,7 @@ struct MainView: View {
     var body: some View {
         @Bindable var bindableStore = store
         @Bindable var bindableSession = session
+        @Bindable var bindableUpdater = store.updater
 
         ZStack {
             AmbientCanvasBackground(accentIndex: activeAccentIndex)
@@ -189,6 +190,9 @@ struct MainView: View {
         }
         .sheet(isPresented: session.isPrimary ? $bindableStore.showNewGroupSheet : .constant(false)) {
             NewGroupSheet()
+        }
+        .sheet(isPresented: session.isPrimary ? $bindableUpdater.showUpdateSheet : .constant(false)) {
+            UpdateSheet()
         }
         .task {
             if session.isPrimary {

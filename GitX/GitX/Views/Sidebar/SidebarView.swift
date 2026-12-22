@@ -49,6 +49,31 @@ struct SidebarView: View {
                         .shadow(color: Color.black.opacity(scheme == .dark ? 0.2 : 0.05), radius: 6, x: 0, y: 2)
                 }
 
+                if let update = store.updater.availableUpdate {
+                    Button {
+                        store.bringPrimaryWindowToFront()
+                        store.updater.showUpdateSheet = true
+                    } label: {
+                        HStack(spacing: 3.5) {
+                            Image(systemName: "arrow.up.circle.fill")
+                                .font(.system(size: 10, weight: .bold))
+                            Text("v\(update.version.normalizedString)")
+                                .font(.system(size: 10, weight: .bold, design: .rounded))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 4)
+                        .background(
+                            GitXTheme.accentGradient(for: 0),
+                            in: Capsule(style: .continuous)
+                        )
+                        .shadow(color: GitXTheme.accentColor(for: 0).opacity(0.32), radius: 4, x: 0, y: 2)
+                    }
+                    .buttonStyle(.plain)
+                    .help(lang.t("发现新版本 v\(update.version.normalizedString)，点击查看", "New version v\(update.version.normalizedString) available"))
+                }
+
                 Spacer()
 
                 GlassCircleIconButton(

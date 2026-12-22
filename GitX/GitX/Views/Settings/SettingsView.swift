@@ -279,6 +279,176 @@ struct SettingsView: View {
                 }
             }
             .glassCard(cornerRadius: 18, padding: 16)
+
+            // Card 3: Software Updates
+            softwareUpdatesCard
+        }
+    }
+
+    private var softwareUpdatesCard: some View {
+        let updater = store.updater
+        let isChecking: Bool = {
+            if case .checking = updater.phase { return true }
+            return false
+        }()
+
+        return VStack(alignment: .leading, spacing: 14) {
+            SettingsCardHeader(
+                title: lang.t("软件更新", "Software Updates"),
+                icon: "arrow.down.circle.fill",
+                tint: Color(hex: 0xF06A4E)
+            )
+
+            // Version & Check Row
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        Text(lang.t("当前版本", "Current Version"))
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(.primary)
+                        Text("v\(updater.currentVersionString)")
+                            .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.primary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2)
+                            .background(GitXTheme.subtleFill(scheme: scheme), in: Capsule(style: .continuous))
+                    }
+
+                    updateStatusBadge
+                }
+
+                Spacer(minLength: 8)
+
+                if let available = updater.availableUpdate {
+                    Button {
+                        store.bringPrimaryWindowToFront()
+                        updater.showUpdateSheet = true
+                    } label: {
+                        Label(
+                            lang.t("查看更新 v\(available.version.normalizedString)", "View v\(available.version.normalizedString)"),
+                            systemImage: "sparkles"
+                        )
+                    }
+                    .buttonStyle(GlassPrimaryButtonStyle(accentIndex: 0, size: .regular))
+                } else {
+                    Button {
+                        Task {
+                            await store.checkForUpdates(manual: true, openSheet: false)
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if isChecking {
+                                ProgressView()
+                                    .controlSize(.mini)
+                            } else {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 11, weight: .semibold))
+                            }
+                            Text(isChecking ? lang.t("检查中...", "Checking...") : lang.t("检查更新", "Check for Updates"))
+                        }
+                    }
+                    .buttonStyle(GlassSecondaryButtonStyle(size: .regular))
+                    .disabled(isChecking)
+                }
+            }
+
+            cardDivider
+
+            // Auto Check Toggle Row
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(lang.t("启动时自动检查更新", "Check for Updates on Launch"))
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.primary)
+                    Text(lang.t("通过 GitHub Releases API 静默检查新版本", "Silently check GitHub Releases for new versions"))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer(minLength: 8)
+
+                Toggle(
+                    "",
+                    isOn: Binding(
+                        get: { store.settings.autoCheckUpdates },
+                        set: { store.setAutoCheckUpdates($0) }
+                    )
+                )
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .tint(Color(hex: 0xF06A4E))
+            }
+
+            cardDivider
+
+            HStack {
+                Button {
+                    updater.openReleasesPage()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.up.forward.square")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text(lang.t("在 GitHub Releases 查看所有版本", "View All Releases on GitHub"))
+                            .font(.system(size: 11.5, weight: .medium))
+                    }
+                    .foregroundStyle(Color(hex: 0x4A8EF7))
+                }
+                .buttonStyle(.plain)
+
+                Spacer()
+
+                if let lastChecked = updater.lastCheckedAt {
+                    Text(lang.t("上次检查：\(DateDisplay.relativeString(from: lastChecked, language: lang))", "Last checked: \(DateDisplay.relativeString(from: lastChecked, language: lang))"))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.tertiary)
+                }
+            }
+        }
+        .glassCard(cornerRadius: 18, padding: 16)
+    }
+
+    @ViewBuilder
+    private var updateStatusBadge: some View {
+        switch store.updater.phase {
+        case .checking:
+            Text(lang.t("正在检查最新版本...", "Checking latest release..."))
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+        case .upToDate:
+            StatusBadgePill(
+                text: lang.t("已是最新版本", "Up to date"),
+                icon: "checkmark.circle.fill",
+                tint: Color(hex: 0x10B981)
+            )
+        case .available(let release):
+            StatusBadgePill(
+                text: lang.t("发现新版本 v\(release.version.normalizedString)", "Update available: v\(release.version.normalizedString)"),
+                icon: "sparkles",
+                tint: Color(hex: 0xF06A4E)
+            )
+        case .downloading, .verifying, .staging, .installing:
+            StatusBadgePill(
+                text: lang.t("正在更新中...", "Updating..."),
+                icon: "arrow.down.circle.fill",
+                tint: Color(hex: 0x4A8EF7)
+            )
+        case .readyToInstall(let release, _, _, _, _):
+            StatusBadgePill(
+                text: lang.t("v\(release.version.normalizedString) 已下载就绪", "v\(release.version.normalizedString) ready to install"),
+                icon: "checkmark.circle.fill",
+                tint: Color(hex: 0x10B981)
+            )
+        case .failed(let message, _):
+            StatusBadgePill(
+                text: message,
+                icon: "exclamationmark.triangle.fill",
+                tint: Color(hex: 0xEF4444)
+            )
+            .lineLimit(1)
+        case .idle:
+            Text(lang.t("来源：github.com/zcnovice/GitX/releases", "Source: github.com/zcnovice/GitX/releases"))
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
         }
     }
 

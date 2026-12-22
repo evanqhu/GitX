@@ -1,0 +1,487 @@
+import AppKit
+import SwiftUI
+
+struct UpdateSheet: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.appLanguage) private var lang
+    @Environment(\.colorScheme) private var scheme
+
+    private var updater: AppUpdater { store.updater }
+
+    var body: some View {
+        GlassSheetContainer(accentIndex: headerAccentIndex) {
+            headerView
+        } content: {
+            contentView
+        } footer: {
+            footerView
+        }
+        .frame(width: 520, height: sheetHeight)
+        .interactiveDismissDisabled(isInstalling)
+    }
+
+    private var isInstalling: Bool {
+        if case .installing = updater.phase { return true }
+        return false
+    }
+
+    private var headerAccentIndex: Int {
+        switch updater.phase {
+        case .upToDate: return 3
+        case .readyToInstall: return 3
+        case .failed: return 0
+        default: return 1
+        }
+    }
+
+    private var headerSymbol: String {
+        switch updater.phase {
+        case .checking: return "arrow.triangle.2.circlepath"
+        case .upToDate: return "checkmark.seal.fill"
+        case .available: return "sparkles"
+        case .downloading: return "arrow.down.circle.fill"
+        case .verifying: return "checkmark.shield.fill"
+        case .staging: return "shippingbox.fill"
+        case .readyToInstall: return "checkmark.circle.fill"
+        case .installing: return "arrow.clockwise.circle.fill"
+        case .failed: return "exclamationmark.triangle.fill"
+        case .idle: return "arrow.down.circle.fill"
+        }
+    }
+
+    private var headerTitle: String {
+        switch updater.phase {
+        case .checking:
+            return lang.t("正在检查更新", "Checking for Updates")
+        case .upToDate:
+            return lang.t("已是最新版本", "You're Up to Date")
+        case .available(let release):
+            return lang.t("发现新版本 v\(release.version.normalizedString)", "New Version Available: v\(release.version.normalizedString)")
+        case .downloading(let release, _, _):
+            return lang.t("正在下载 v\(release.version.normalizedString)", "Downloading v\(release.version.normalizedString)")
+        case .verifying:
+            return lang.t("正在校验安装包", "Verifying Installer")
+        case .staging:
+            return lang.t("正在准备更新", "Preparing Update")
+        case .readyToInstall(let release, _, _, let targetAppURL, _):
+            return targetAppURL != nil
+                ? lang.t("v\(release.version.normalizedString) 已就绪", "v\(release.version.normalizedString) Ready to Install")
+                : lang.t("v\(release.version.normalizedString) 下载完成", "v\(release.version.normalizedString) Downloaded")
+        case .installing:
+            return lang.t("正在安装并重启", "Installing & Restarting")
+        case .failed:
+            return lang.t("更新遇到问题", "Update Error")
+        case .idle:
+            return lang.t("软件更新", "Software Update")
+        }
+    }
+
+    private var headerSubtitle: String {
+        switch updater.phase {
+        case .checking:
+            return lang.t("正在连接 GitHub Releases...", "Connecting to GitHub Releases...")
+        case .upToDate(let current):
+            return lang.t("当前版本 GitX v\(current) 为最新正式版", "GitX v\(current) is the latest release")
+        case .available(let release):
+            var parts = ["v\(updater.currentVersionString) → v\(release.version.normalizedString)"]
+            if release.assetSize > 0 {
+                parts.append(formattedBytes(release.assetSize))
+            }
+            if let date = release.publishedAt {
+                parts.append(DateDisplay.compactDateTimeString(from: date, language: lang))
+            }
+            return parts.joined(separator: "  ·  ")
+        case .downloading(let release, _, _):
+            return release.assetName
+        case .verifying:
+            return lang.t("校验 SHA-256 哈希以确保文件完整", "Checking SHA-256 checksum for integrity")
+        case .staging:
+            return lang.t("正在挂载镜像并清理隔离属性...", "Mounting package and preparing GitX.app...")
+        case .readyToInstall(_, _, _, let targetAppURL, _):
+            return targetAppURL != nil
+                ? lang.t("重启后将自动完成替换并启动新版", "GitX will replace itself and relaunch automatically")
+                : lang.t("请打开安装包手动拖入 Applications", "Open the installer to finish updating manually")
+        case .installing:
+            return lang.t("请稍候，GitX 将在数秒内重新打开", "Please wait, GitX will reopen in a few seconds")
+        case .failed:
+            return lang.t("您可以重试或直接前往浏览器下载", "You can retry or download from your browser")
+        case .idle:
+            return "v\(updater.currentVersionString)"
+        }
+    }
+
+    private var sheetHeight: CGFloat {
+        switch updater.phase {
+        case .available: return 430
+        case .readyToInstall(_, _, _, let target, _): return target == nil ? 330 : 300
+        case .failed: return 310
+        case .downloading: return 290
+        default: return 260
+        }
+    }
+
+    private var headerView: some View {
+        HStack(spacing: 12) {
+            GlassSheetBadgeIcon(symbol: headerSymbol, accentIndex: headerAccentIndex)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(headerTitle)
+                    .font(.system(size: 16.5, weight: .bold, design: .rounded))
+                Text(headerSubtitle)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer()
+        }
+    }
+
+    @ViewBuilder
+    private var contentView: some View {
+        switch updater.phase {
+        case .idle, .checking:
+            centeredStatusCard {
+                ProgressView()
+                    .controlSize(.regular)
+                Text(lang.t("正在查询 zcnovice/GitX 最新发布...", "Checking latest release of zcnovice/GitX..."))
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.secondary)
+            }
+
+        case .upToDate(let current):
+            centeredStatusCard {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 28))
+                    .foregroundStyle(Color(hex: 0x10B981))
+                Text(lang.t("当前版本 v\(current) 已是最新", "You're running the latest version (v\(current))"))
+                    .font(.system(size: 13.5, weight: .semibold))
+                Text(lang.t("暂无需要安装的更新", "No updates available at this time."))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+            }
+
+        case .available(let release):
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    StatusBadgePill(
+                        text: "v\(updater.currentVersionString)",
+                        tint: .secondary
+                    )
+                    Image(systemName: "arrow.right")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.secondary)
+                    StatusBadgePill(
+                        text: "v\(release.version.normalizedString)",
+                        icon: "sparkles",
+                        tint: Color(hex: 0x4A8EF7),
+                        filled: true
+                    )
+                    Spacer()
+                    if release.expectedSHA256 != nil {
+                        StatusBadgePill(
+                            text: "SHA-256",
+                            icon: "checkmark.shield",
+                            tint: Color(hex: 0x10B981)
+                        )
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(lang.t("更新内容", "Release Notes"))
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+
+                    ScrollView {
+                        releaseNotesView(release.notes)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(12)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(
+                        GitXTheme.subtleFill(scheme: scheme),
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    )
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(GitXTheme.cardBorder(scheme: scheme), lineWidth: 1)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+
+        case .downloading(_, let written, let total):
+            let fraction = total > 0 ? min(1.0, max(0.0, Double(written) / Double(total))) : 0
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text(lang.t("下载进度", "Download Progress"))
+                        .font(.system(size: 12.5, weight: .semibold))
+                    Spacer()
+                    Text(total > 0 ? "\(Int((fraction * 100).rounded()))%" : formattedBytes(written))
+                        .font(.system(size: 12.5, weight: .bold, design: .monospaced))
+                        .foregroundStyle(Color(hex: 0x4A8EF7))
+                }
+
+                if total > 0 {
+                    ProgressView(value: fraction)
+                        .progressViewStyle(.linear)
+                        .tint(Color(hex: 0x4A8EF7))
+                } else {
+                    ProgressView()
+                        .progressViewStyle(.linear)
+                }
+
+                HStack {
+                    Text(total > 0
+                         ? "\(formattedBytes(written)) / \(formattedBytes(total))"
+                         : formattedBytes(written))
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text(lang.t("下载完成后自动校验完整性", "Will verify integrity automatically"))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .glassCard(cornerRadius: 14, padding: 16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+
+        case .verifying:
+            centeredStatusCard {
+                ProgressView()
+                    .controlSize(.regular)
+                Text(lang.t("正在校验 SHA-256 完整性...", "Verifying SHA-256 checksum..."))
+                    .font(.system(size: 13, weight: .medium))
+            }
+
+        case .staging:
+            centeredStatusCard {
+                ProgressView()
+                    .controlSize(.regular)
+                Text(lang.t("正在解压并准备新版 GitX.app...", "Extracting and staging new GitX.app..."))
+                    .font(.system(size: 13, weight: .medium))
+            }
+
+        case .readyToInstall(let release, _, let downloadedFileURL, let targetAppURL, let manualReason):
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
+                    Image(systemName: targetAppURL != nil ? "checkmark.circle.fill" : "arrow.down.doc.fill")
+                        .font(.system(size: 22))
+                        .foregroundStyle(targetAppURL != nil ? Color(hex: 0x10B981) : Color(hex: 0x4A8EF7))
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(targetAppURL != nil
+                             ? lang.t("GitX v\(release.version.normalizedString) 已准备就绪", "GitX v\(release.version.normalizedString) is ready to install")
+                             : lang.t("安装包已下载完成", "Installer downloaded"))
+                            .font(.system(size: 13.5, weight: .semibold))
+                        Text(downloadedFileURL.lastPathComponent)
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }
+
+                if let targetAppURL {
+                    Text(lang.t("将自动替换：\(targetAppURL.path)", "Will replace: \(targetAppURL.path)"))
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .textSelection(.enabled)
+                } else if let manualReason {
+                    Text(manualReason)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .glassCard(cornerRadius: 14, padding: 16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+
+        case .installing:
+            centeredStatusCard {
+                ProgressView()
+                    .controlSize(.regular)
+                Text(lang.t("正在替换应用并重启 GitX...", "Replacing app bundle and relaunching GitX..."))
+                    .font(.system(size: 13, weight: .medium))
+            }
+
+        case .failed(let message, _):
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .top, spacing: 9) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 15))
+                        .foregroundStyle(Color(hex: 0xEF4444))
+                        .padding(.top, 1)
+                    Text(message)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color(hex: 0xEF4444))
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                .padding(12)
+                .background(Color(hex: 0xEF4444).opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(Color(hex: 0xEF4444).opacity(0.28), lineWidth: 1)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+        }
+    }
+
+    @ViewBuilder
+    private var footerView: some View {
+        HStack(spacing: 10) {
+            switch updater.phase {
+            case .available(let release):
+                Button(lang.t("跳过此版本", "Skip This Version")) {
+                    store.skipUpdateVersion(release.version.normalizedString)
+                }
+                .buttonStyle(GlassSecondaryButtonStyle(size: .regular))
+
+                Spacer()
+
+                Button(lang.t("稍后提醒", "Later")) {
+                    dismiss()
+                }
+                .buttonStyle(GlassSecondaryButtonStyle(size: .regular))
+                .keyboardShortcut(.cancelAction)
+
+                Button {
+                    updater.startDownloadAndStage(for: release)
+                } label: {
+                    Label(lang.t("下载并更新", "Download & Update"), systemImage: "arrow.down.circle.fill")
+                }
+                .buttonStyle(GlassPrimaryButtonStyle(accentIndex: 1, size: .regular))
+                .keyboardShortcut(.defaultAction)
+
+            case .downloading, .verifying, .staging:
+                Spacer()
+                Button(lang.t("取消下载", "Cancel")) {
+                    updater.cancelDownload()
+                }
+                .buttonStyle(GlassSecondaryButtonStyle(size: .regular))
+                .keyboardShortcut(.cancelAction)
+
+            case .readyToInstall(_, _, _, let targetAppURL, _):
+                if targetAppURL != nil {
+                    Button(lang.t("打开安装包", "Open Installer")) {
+                        updater.openDownloadedInstaller()
+                    }
+                    .buttonStyle(GlassSecondaryButtonStyle(size: .regular))
+
+                    Spacer()
+
+                    Button(lang.t("稍后重启", "Later")) {
+                        dismiss()
+                    }
+                    .buttonStyle(GlassSecondaryButtonStyle(size: .regular))
+                    .keyboardShortcut(.cancelAction)
+
+                    Button {
+                        updater.installPreparedUpdate()
+                    } label: {
+                        Label(lang.t("立即重启并更新", "Restart & Update"), systemImage: "arrow.clockwise.circle.fill")
+                    }
+                    .buttonStyle(GlassPrimaryButtonStyle(accentIndex: 3, size: .regular))
+                    .keyboardShortcut(.defaultAction)
+                } else {
+                    Spacer()
+
+                    Button(lang.t("关闭", "Close")) {
+                        dismiss()
+                    }
+                    .buttonStyle(GlassSecondaryButtonStyle(size: .regular))
+                    .keyboardShortcut(.cancelAction)
+
+                    Button {
+                        updater.openDownloadedInstaller()
+                    } label: {
+                        Label(lang.t("打开安装包 (.dmg)", "Open Installer (.dmg)"), systemImage: "arrow.up.forward.square")
+                    }
+                    .buttonStyle(GlassPrimaryButtonStyle(accentIndex: 1, size: .regular))
+                    .keyboardShortcut(.defaultAction)
+                }
+
+            case .failed(_, let release):
+                Button {
+                    updater.openReleasesPage()
+                } label: {
+                    Label(lang.t("在浏览器中下载", "Open in Browser"), systemImage: "safari")
+                }
+                .buttonStyle(GlassSecondaryButtonStyle(size: .regular))
+
+                Spacer()
+
+                Button(lang.t("关闭", "Close")) {
+                    dismiss()
+                }
+                .buttonStyle(GlassSecondaryButtonStyle(size: .regular))
+                .keyboardShortcut(.cancelAction)
+
+                Button {
+                    if let release {
+                        updater.startDownloadAndStage(for: release)
+                    } else {
+                        Task { await store.checkForUpdates(manual: true, openSheet: true) }
+                    }
+                } label: {
+                    Label(lang.t("重试", "Retry"), systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(GlassPrimaryButtonStyle(accentIndex: 1, size: .regular))
+                .keyboardShortcut(.defaultAction)
+
+            case .installing:
+                Spacer()
+                ProgressView()
+                    .controlSize(.small)
+                Text(lang.t("正在重启...", "Relaunching..."))
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+
+            case .idle, .checking, .upToDate:
+                Spacer()
+                Button(lang.t("好", "OK")) {
+                    dismiss()
+                }
+                .buttonStyle(GlassPrimaryButtonStyle(accentIndex: headerAccentIndex, size: .regular))
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+    }
+
+    private func centeredStatusCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        VStack(spacing: 10) {
+            content()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .glassCard(cornerRadius: 14, padding: 16)
+    }
+
+    @ViewBuilder
+    private func releaseNotesView(_ notes: String) -> some View {
+        let trimmed = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            Text(lang.t("此版本未填写更新日志。", "No release notes provided for this version."))
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+        } else if let attributed = try? AttributedString(
+            markdown: trimmed,
+            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        ) {
+            Text(attributed)
+                .font(.system(size: 12))
+                .lineSpacing(3)
+                .textSelection(.enabled)
+        } else {
+            Text(trimmed)
+                .font(.system(size: 12))
+                .lineSpacing(3)
+                .textSelection(.enabled)
+        }
+    }
+
+    private func formattedBytes(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+}
