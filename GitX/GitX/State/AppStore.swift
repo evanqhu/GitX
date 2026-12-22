@@ -76,7 +76,9 @@ final class AppStore {
         let catalog = persistence.loadCatalog()
         self.groups = catalog.groups.sorted { $0.sortOrder < $1.sortOrder }
         self.repositories = catalog.repositories
-        self.settings = persistence.loadSettings()
+        let loadedSettings = persistence.loadSettings()
+        self.settings = loadedSettings
+        L10n.current = loadedSettings.language
 
         let validIds = Set(catalog.repositories.map(\.id))
         let restoredOpen = (catalog.openTabRepoIds ?? []).filter { validIds.contains($0) }
@@ -575,6 +577,16 @@ final class AppStore {
         applyAppearance()
     }
 
+    func setLanguage(_ language: AppLanguage) {
+        guard settings.language != language else { return }
+        settings.language = language
+        L10n.current = language
+        saveSettings()
+        for model in workspaceCache.values {
+            model.rebuildLocalizedRelativeDates(for: language)
+        }
+    }
+
     func toggleDarkMode() {
         let isCurrentlyDark: Bool
         switch settings.themeMode {
@@ -761,7 +773,7 @@ final class AppStore {
     func fetchAllRepositories() async {
         let validRepos = repositories.filter { statusSummaries[$0.id]?.isMissing != true && GitService.isGitRepository(at: $0.path) }
         guard !validRepos.isEmpty else {
-            showToast("没有可抓取的有效仓库", isError: false)
+            showToast(L10n.t("没有可抓取的有效仓库", "No valid repositories to fetch"), isError: false)
             return
         }
         isBatchFetching = true
@@ -773,7 +785,10 @@ final class AppStore {
         var successCount = 0
         var failCount = 0
         for (index, repo) in validRepos.enumerated() {
-            batchProgressText = "正在抓取 \(index + 1)/\(validRepos.count)：\(repo.name)"
+            batchProgressText = L10n.t(
+                "正在抓取 \(index + 1)/\(validRepos.count)：\(repo.name)",
+                "Fetching \(index + 1)/\(validRepos.count): \(repo.name)"
+            )
             do {
                 try await GitService.fetch(at: repo.path, prune: true)
                 successCount += 1
@@ -784,9 +799,9 @@ final class AppStore {
         }
 
         if failCount == 0 {
-            showToast("全部抓取完成，共更新 \(successCount) 个仓库")
+            showToast(L10n.t("全部抓取完成，共更新 \(successCount) 个仓库", "Fetched all \(successCount) repositories"))
         } else {
-            showToast("抓取完成：成功 \(successCount) 个，失败 \(failCount) 个", isError: true)
+            showToast(L10n.t("抓取完成：成功 \(successCount) 个，失败 \(failCount) 个", "Fetch finished: \(successCount) succeeded, \(failCount) failed"), isError: true)
         }
     }
 
@@ -794,9 +809,9 @@ final class AppStore {
         do {
             try await GitService.fetch(at: repo.path, prune: true)
             await refreshStatus(for: repo.id)
-            showToast("已抓取 \(repo.name) 的远端更新")
+            showToast(L10n.t("已抓取 \(repo.name) 的远端更新", "Fetched updates for \(repo.name)"))
         } catch {
-            showToast("抓取失败：\(error.localizedDescription)", isError: true)
+            showToast(L10n.t("抓取失败：\(error.localizedDescription)", "Fetch failed: \(error.localizedDescription)"), isError: true)
         }
     }
 
@@ -805,7 +820,7 @@ final class AppStore {
             statusSummaries[$0.id]?.isMissing == true || !GitService.isGitRepository(at: $0.path)
         }.map(\.id))
         guard !missingIds.isEmpty else {
-            showToast("没有检测到失效仓库")
+            showToast(L10n.t("没有检测到失效仓库", "No missing repositories detected"))
             return
         }
         repositories.removeAll { missingIds.contains($0.id) }
@@ -822,7 +837,7 @@ final class AppStore {
             }
         }
         saveCatalog()
-        showToast("已清理 \(missingIds.count) 个失效仓库记录")
+        showToast(L10n.t("已清理 \(missingIds.count) 个失效仓库记录", "Cleaned up \(missingIds.count) missing repositories"))
     }
 
     // MARK: - Group & Repository Management
@@ -860,7 +875,7 @@ final class AppStore {
             if selectAfter {
                 activeSession.selectedDestination = .repository(existing.id)
             }
-            showToast("仓库 \(existing.name) 已在列表中")
+            showToast(L10n.t("仓库 \(existing.name) 已在列表中", "\(existing.name) is already in the list"))
             return
         }
         let repoName = name ?? (normalized as NSString).lastPathComponent
@@ -871,7 +886,7 @@ final class AppStore {
         if selectAfter {
             activeSession.selectedDestination = .repository(repo.id)
         }
-        showToast("已添加仓库 \(repoName)")
+        showToast(L10n.t("已添加仓库 \(repoName)", "Added repository \(repoName)"))
         Task { await loadGlobalStats(force: true) }
     }
 
@@ -880,8 +895,8 @@ final class AppStore {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = true
-        panel.prompt = "添加仓库"
-        panel.message = "请选择一个或多个本地 Git 仓库目录"
+        panel.prompt = L10n.t("添加仓库", "Add Repository")
+        panel.message = L10n.t("请选择一个或多个本地 Git 仓库目录", "Select one or more local Git repository directories")
 
         guard panel.runModal() == .OK else { return }
         let urls = panel.urls
@@ -894,7 +909,7 @@ final class AppStore {
                 }
             }
             if added == 0 {
-                showToast("所选目录不是有效的 Git 仓库（缺少 .git）", isError: true)
+                showToast(L10n.t("所选目录不是有效的 Git 仓库（缺少 .git）", "Selected directory is not a valid Git repository (missing .git)"), isError: true)
             }
         }
     }
@@ -904,17 +919,17 @@ final class AppStore {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
-        panel.prompt = "初始化仓库"
-        panel.message = "选择或新建一个目录以初始化 Git 仓库"
+        panel.prompt = L10n.t("初始化仓库", "Initialize")
+        panel.message = L10n.t("选择或新建一个目录以初始化 Git 仓库", "Choose or create a directory to initialize a Git repository")
 
         guard panel.runModal() == .OK, let url = panel.url else { return }
         Task {
             do {
                 try await GitService.initRepository(at: url.path)
                 await addRepository(path: url.path, selectAfter: true)
-                showToast("已初始化新仓库 \(url.lastPathComponent)")
+                showToast(L10n.t("已初始化新仓库 \(url.lastPathComponent)", "Initialized repository \(url.lastPathComponent)"))
             } catch {
-                showToast("初始化失败：\(error.localizedDescription)", isError: true)
+                showToast(L10n.t("初始化失败：\(error.localizedDescription)", "Initialization failed: \(error.localizedDescription)"), isError: true)
             }
         }
     }
@@ -938,10 +953,10 @@ final class AppStore {
         if addedCount > 0 {
             saveCatalog()
             await refreshAllStatuses()
-            showToast("成功导入 \(addedCount) 个仓库")
+            showToast(L10n.t("成功导入 \(addedCount) 个仓库", "Imported \(addedCount) repositories"))
             Task { await loadGlobalStats(force: true) }
         } else {
-            showToast("没有新的仓库需要导入")
+            showToast(L10n.t("没有新的仓库需要导入", "No new repositories to import"))
         }
     }
 
@@ -958,7 +973,7 @@ final class AppStore {
             }
         }
         saveCatalog()
-        showToast("已从列表移除（不会删除本地文件）")
+        showToast(L10n.t("已从列表移除（不会删除本地文件）", "Removed from list (local files kept)"))
     }
 
     func togglePin(_ repoId: UUID) {
@@ -1004,11 +1019,11 @@ final class AppStore {
 
         if previousGroupId != groupId || previousPinned != pin {
             if pin {
-                showToast("已将「\(moving.name)」置顶")
+                showToast(L10n.t("已将「\(moving.name)」置顶", "Pinned \"\(moving.name)\""))
             } else if let groupId, let groupName = groups.first(where: { $0.id == groupId })?.name {
-                showToast("已移动「\(moving.name)」到「\(groupName)」")
+                showToast(L10n.t("已移动「\(moving.name)」到「\(groupName)」", "Moved \"\(moving.name)\" to \"\(groupName)\""))
             } else {
-                showToast("已将「\(moving.name)」移至未分组")
+                showToast(L10n.t("已将「\(moving.name)」移至未分组", "Moved \"\(moving.name)\" to Ungrouped"))
             }
         }
     }
@@ -1017,7 +1032,7 @@ final class AppStore {
 
     func openInFinder(_ repo: SavedRepository) {
         guard FileManager.default.fileExists(atPath: repo.path) else {
-            showToast("本地目录不存在：\(repo.path)", isError: true)
+            showToast(L10n.t("本地目录不存在：\(repo.path)", "Directory does not exist: \(repo.path)"), isError: true)
             return
         }
         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: repo.path)])
@@ -1025,7 +1040,7 @@ final class AppStore {
 
     func openInTerminal(_ repo: SavedRepository) {
         guard FileManager.default.fileExists(atPath: repo.path) else {
-            showToast("本地目录不存在：\(repo.path)", isError: true)
+            showToast(L10n.t("本地目录不存在：\(repo.path)", "Directory does not exist: \(repo.path)"), isError: true)
             return
         }
         let terminalURL = URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app")
@@ -1036,7 +1051,7 @@ final class AppStore {
     func openRemoteInBrowser(_ repo: SavedRepository) {
         guard let remoteRaw = statusSummaries[repo.id]?.remoteURL,
               let webURL = GitService.convertRemoteToWebURL(remoteRaw) else {
-            showToast("未检测到可用的远端 HTTP 地址", isError: true)
+            showToast(L10n.t("未检测到可用的远端 HTTP 地址", "No valid remote HTTP URL detected"), isError: true)
             return
         }
         NSWorkspace.shared.open(webURL)

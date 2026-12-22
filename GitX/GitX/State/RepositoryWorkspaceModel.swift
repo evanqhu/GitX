@@ -10,6 +10,15 @@ enum WorkspaceTab: String, CaseIterable, Identifiable, Sendable {
 
     var id: String { rawValue }
 
+    func title(in lang: AppLanguage) -> String {
+        switch self {
+        case .changes: return lang.t("文件状态", "Changes")
+        case .history: return lang.t("提交历史", "History")
+        case .branches: return lang.t("分支贮藏", "Branches")
+        case .stats: return lang.t("仓库统计", "Stats")
+        }
+    }
+
     var icon: String {
         switch self {
         case .changes: return "doc.badge.plus"
@@ -27,6 +36,15 @@ enum BranchesSubTab: String, CaseIterable, Identifiable, Sendable {
     case remotes = "远端"
 
     var id: String { rawValue }
+
+    func title(in lang: AppLanguage) -> String {
+        switch self {
+        case .branches: return lang.t("分支", "Branches")
+        case .stashes: return lang.t("贮藏", "Stashes")
+        case .tags: return lang.t("标签", "Tags")
+        case .remotes: return lang.t("远端", "Remotes")
+        }
+    }
 }
 
 struct FlatFileTreeRow: Identifiable, Hashable, Sendable {
@@ -105,6 +123,7 @@ final class RepositoryWorkspaceModel {
     var graphRows: [CommitGraphRow] = []
     var maxLanesOverall: Int = 2
     private var commitRelativeDates: [String: String] = [:]
+    private var commitRelativeDatesLanguage: AppLanguage = L10n.current
     var historyAllBranches: Bool = true
     var historyIncludeRemotes: Bool = true
     var historyTopoOrder: Bool = true
@@ -204,7 +223,25 @@ final class RepositoryWorkspaceModel {
     }
 
     func relativeDate(for commit: GitCommit) -> String {
-        commitRelativeDates[commit.hash] ?? DateDisplay.relativeString(from: commit.authorDate)
+        let lang = L10n.current
+        if commitRelativeDatesLanguage == lang, let cached = commitRelativeDates[commit.hash] {
+            return cached
+        }
+        return DateDisplay.relativeString(from: commit.authorDate, language: lang)
+    }
+
+    func rebuildLocalizedRelativeDates(for language: AppLanguage) {
+        let now = Date()
+        let formatter = RelativeDateTimeFormatter()
+        formatter.locale = language.locale
+        formatter.unitsStyle = .short
+        var dates: [String: String] = [:]
+        dates.reserveCapacity(commits.count)
+        for commit in commits {
+            dates[commit.hash] = formatter.localizedString(for: commit.authorDate, relativeTo: now)
+        }
+        commitRelativeDates = dates
+        commitRelativeDatesLanguage = language
     }
 
     var localBranches: [GitBranch] { branches.filter { !$0.isRemote } }
@@ -343,7 +380,7 @@ final class RepositoryWorkspaceModel {
         do {
             try await operation()
             await refreshStatusAndChanges()
-            appStore?.showToast("\(label)完成")
+            appStore?.showToast(L10n.t("\(label)完成", "\(label) completed"))
         } catch {
             errorMessage = error.localizedDescription
             appStore?.showToast(error.localizedDescription, isError: true)
@@ -355,7 +392,7 @@ final class RepositoryWorkspaceModel {
             try await GitService.stageFile(at: repository.path, filePath: file.path)
             await refreshStatusAndChanges()
         } catch {
-            appStore?.showToast("暂存失败：\(error.localizedDescription)", isError: true)
+            appStore?.showToast(L10n.t("暂存失败：\(error.localizedDescription)", "Stage failed: \(error.localizedDescription)"), isError: true)
         }
     }
 
@@ -364,7 +401,7 @@ final class RepositoryWorkspaceModel {
             try await GitService.unstageFile(at: repository.path, filePath: file.path)
             await refreshStatusAndChanges()
         } catch {
-            appStore?.showToast("取消暂存失败：\(error.localizedDescription)", isError: true)
+            appStore?.showToast(L10n.t("取消暂存失败：\(error.localizedDescription)", "Unstage failed: \(error.localizedDescription)"), isError: true)
         }
     }
 
@@ -373,7 +410,7 @@ final class RepositoryWorkspaceModel {
             try await GitService.stageAll(at: repository.path)
             await refreshStatusAndChanges()
         } catch {
-            appStore?.showToast("全部暂存失败：\(error.localizedDescription)", isError: true)
+            appStore?.showToast(L10n.t("全部暂存失败：\(error.localizedDescription)", "Stage all failed: \(error.localizedDescription)"), isError: true)
         }
     }
 
@@ -382,7 +419,7 @@ final class RepositoryWorkspaceModel {
             try await GitService.unstageAll(at: repository.path)
             await refreshStatusAndChanges()
         } catch {
-            appStore?.showToast("取消全部暂存失败：\(error.localizedDescription)", isError: true)
+            appStore?.showToast(L10n.t("取消全部暂存失败：\(error.localizedDescription)", "Unstage all failed: \(error.localizedDescription)"), isError: true)
         }
     }
 
@@ -390,9 +427,9 @@ final class RepositoryWorkspaceModel {
         do {
             try await GitService.discardFile(at: repository.path, file: file)
             await refreshStatusAndChanges()
-            appStore?.showToast("已丢弃 \(file.fileName) 的改动")
+            appStore?.showToast(L10n.t("已丢弃 \(file.fileName) 的改动", "Discarded changes in \(file.fileName)"))
         } catch {
-            appStore?.showToast("丢弃失败：\(error.localizedDescription)", isError: true)
+            appStore?.showToast(L10n.t("丢弃失败：\(error.localizedDescription)", "Discard failed: \(error.localizedDescription)"), isError: true)
         }
     }
 
@@ -400,9 +437,9 @@ final class RepositoryWorkspaceModel {
         do {
             try await GitService.stageHunk(at: repository.path, filePath: file.newPath, oldPath: file.oldPath, hunk: hunk)
             await refreshStatusAndChanges()
-            appStore?.showToast("已暂存该代码块")
+            appStore?.showToast(L10n.t("已暂存该代码块", "Staged hunk"))
         } catch {
-            appStore?.showToast("暂存代码块失败：\(error.localizedDescription)", isError: true)
+            appStore?.showToast(L10n.t("暂存代码块失败：\(error.localizedDescription)", "Stage hunk failed: \(error.localizedDescription)"), isError: true)
         }
     }
 
@@ -410,9 +447,9 @@ final class RepositoryWorkspaceModel {
         do {
             try await GitService.unstageHunk(at: repository.path, filePath: file.newPath, oldPath: file.oldPath, hunk: hunk)
             await refreshStatusAndChanges()
-            appStore?.showToast("已取消暂存该代码块")
+            appStore?.showToast(L10n.t("已取消暂存该代码块", "Unstaged hunk"))
         } catch {
-            appStore?.showToast("取消暂存失败：\(error.localizedDescription)", isError: true)
+            appStore?.showToast(L10n.t("取消暂存失败：\(error.localizedDescription)", "Unstage hunk failed: \(error.localizedDescription)"), isError: true)
         }
     }
 
@@ -420,9 +457,9 @@ final class RepositoryWorkspaceModel {
         do {
             try await GitService.discardHunk(at: repository.path, filePath: file.newPath, oldPath: file.oldPath, hunk: hunk)
             await refreshStatusAndChanges()
-            appStore?.showToast("已回滚该代码块")
+            appStore?.showToast(L10n.t("已回滚该代码块", "Discarded hunk"))
         } catch {
-            appStore?.showToast("回滚代码块失败：\(error.localizedDescription)", isError: true)
+            appStore?.showToast(L10n.t("回滚代码块失败：\(error.localizedDescription)", "Discard hunk failed: \(error.localizedDescription)"), isError: true)
         }
     }
 
@@ -446,7 +483,7 @@ final class RepositoryWorkspaceModel {
         let shouldPush = pushAfterCommit
         let amend = isAmend
         isBusy = true
-        busyMessage = amend ? "正在修补提交..." : "正在提交..."
+        busyMessage = amend ? L10n.t("正在修补提交...", "Amending commit...") : L10n.t("正在提交...", "Committing...")
         errorMessage = nil
         defer {
             isBusy = false
@@ -459,11 +496,11 @@ final class RepositoryWorkspaceModel {
             commitBody = ""
             isAmend = false
             if shouldPush {
-                busyMessage = "正在推送..."
+                busyMessage = L10n.t("正在推送...", "Pushing...")
                 try await GitService.push(at: repository.path)
-                appStore?.showToast("已提交并推送到远端")
+                appStore?.showToast(L10n.t("已提交并推送到远端", "Committed and pushed to remote"))
             } else {
-                appStore?.showToast("提交成功")
+                appStore?.showToast(L10n.t("提交成功", "Commit succeeded"))
             }
             await refreshStatusAndChanges()
             if historyLoadedOnce {
@@ -488,7 +525,7 @@ final class RepositoryWorkspaceModel {
             if lines.count > 1 {
                 commitBody = lines[1].trimmingCharacters(in: .whitespacesAndNewlines)
             }
-            appStore?.showToast("AI 已生成提交信息")
+            appStore?.showToast(L10n.t("AI 已生成提交信息", "AI generated commit message"))
         } catch {
             appStore?.showToast(error.localizedDescription, isError: true)
         }
@@ -497,7 +534,7 @@ final class RepositoryWorkspaceModel {
     // MARK: - Sync Actions
 
     func pull(rebase: Bool = false) async {
-        await performAction(rebase ? "Pull (Rebase)" : "拉取") {
+        await performAction(rebase ? "Pull (Rebase)" : L10n.t("拉取", "Pull")) {
             try await GitService.pull(at: self.repository.path, rebase: rebase)
             if self.historyLoadedOnce { await self.loadHistory(reset: true) }
             if self.metaLoadedOnce { await self.loadBranchesAndMeta(force: true) }
@@ -505,14 +542,14 @@ final class RepositoryWorkspaceModel {
     }
 
     func push(tags: Bool = false, forceWithLease: Bool = false) async {
-        await performAction(forceWithLease ? "强推 (with-lease)" : "推送") {
+        await performAction(forceWithLease ? L10n.t("强推 (with-lease)", "Force push (with-lease)") : L10n.t("推送", "Push")) {
             try await GitService.push(at: self.repository.path, tags: tags, forceWithLease: forceWithLease)
             if self.metaLoadedOnce { await self.loadBranchesAndMeta(force: true) }
         }
     }
 
     func fetch(prune: Bool = true) async {
-        await performAction("抓取远端") {
+        await performAction(L10n.t("抓取远端", "Fetch")) {
             try await GitService.fetch(at: self.repository.path, prune: prune)
             if self.historyLoadedOnce { await self.loadHistory(reset: true) }
             if self.metaLoadedOnce { await self.loadBranchesAndMeta(force: true) }
@@ -553,12 +590,13 @@ final class RepositoryWorkspaceModel {
             }
 
             // Build graph layout and relative dates off the main thread.
+            let lang = L10n.current
             let computed = await Task.detached(priority: .userInitiated) { () -> ([CommitGraphRow], Int, [String: String]) in
                 let rows = CommitGraphLayout.build(commits: updatedCommits)
                 let maxLanes = min(8, max(2, rows.map(\.maxLaneCount).max() ?? 2))
                 let now = Date()
                 let formatter = RelativeDateTimeFormatter()
-                formatter.locale = Locale(identifier: "zh_CN")
+                formatter.locale = lang.locale
                 formatter.unitsStyle = .short
                 var dates: [String: String] = [:]
                 dates.reserveCapacity(updatedCommits.count)
@@ -572,6 +610,7 @@ final class RepositoryWorkspaceModel {
             graphRows = computed.0
             maxLanesOverall = computed.1
             commitRelativeDates = computed.2
+            commitRelativeDatesLanguage = lang
             hasMoreCommits = fetched.count == pageSize
             historyLoadedOnce = true
 
@@ -586,7 +625,7 @@ final class RepositoryWorkspaceModel {
                 selectedCommitDiffFiles = []
             }
         } catch {
-            appStore?.showToast("加载历史失败：\(error.localizedDescription)", isError: true)
+            appStore?.showToast(L10n.t("加载历史失败：\(error.localizedDescription)", "Failed to load history: \(error.localizedDescription)"), isError: true)
         }
     }
 
@@ -665,7 +704,7 @@ final class RepositoryWorkspaceModel {
         }
     }
 
-    func copyToClipboard(_ text: String, label: String = "已复制") {
+    func copyToClipboard(_ text: String, label: String = L10n.t("已复制", "Copied")) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
         appStore?.showToast(label)
@@ -697,7 +736,7 @@ final class RepositoryWorkspaceModel {
     }
 
     func checkoutBranch(_ name: String) async {
-        await performAction("切换至 \(name)") {
+        await performAction(L10n.t("切换至 \(name)", "Checkout \(name)")) {
             try await GitService.checkoutBranch(at: self.repository.path, name: name)
             await self.loadBranchesAndMeta(force: true)
             if self.historyLoadedOnce { await self.loadHistory(reset: true) }
@@ -705,7 +744,7 @@ final class RepositoryWorkspaceModel {
     }
 
     func createBranch(name: String, startPoint: String?, checkout: Bool) async {
-        await performAction("创建分支 \(name)") {
+        await performAction(L10n.t("创建分支 \(name)", "Create branch \(name)")) {
             try await GitService.createBranch(at: self.repository.path, name: name, startPoint: startPoint, checkout: checkout)
             await self.loadBranchesAndMeta(force: true)
             if self.historyLoadedOnce { await self.loadHistory(reset: true) }
@@ -713,7 +752,7 @@ final class RepositoryWorkspaceModel {
     }
 
     func deleteBranch(_ name: String, force: Bool = false) async {
-        await performAction("删除分支 \(name)") {
+        await performAction(L10n.t("删除分支 \(name)", "Delete branch \(name)")) {
             try await GitService.deleteBranch(at: self.repository.path, name: name, force: force)
             await self.loadBranchesAndMeta(force: true)
             if self.historyLoadedOnce { await self.loadHistory(reset: true) }
@@ -721,7 +760,7 @@ final class RepositoryWorkspaceModel {
     }
 
     func mergeBranch(_ name: String) async {
-        await performAction("合并分支 \(name)") {
+        await performAction(L10n.t("合并分支 \(name)", "Merge branch \(name)")) {
             try await GitService.mergeBranch(at: self.repository.path, name: name)
             await self.loadBranchesAndMeta(force: true)
             if self.historyLoadedOnce { await self.loadHistory(reset: true) }
@@ -732,7 +771,7 @@ final class RepositoryWorkspaceModel {
         do {
             let merged = try await GitService.mergedLocalBranches(at: repository.path)
             guard !merged.isEmpty else {
-                appStore?.showToast("没有可清理的已合并分支")
+                appStore?.showToast(L10n.t("没有可清理的已合并分支", "No merged branches to clean up"))
                 return
             }
             for branch in merged {
@@ -740,14 +779,14 @@ final class RepositoryWorkspaceModel {
             }
             await loadBranchesAndMeta(force: true)
             if historyLoadedOnce { await loadHistory(reset: true) }
-            appStore?.showToast("已清理 \(merged.count) 个已合并分支")
+            appStore?.showToast(L10n.t("已清理 \(merged.count) 个已合并分支", "Cleaned up \(merged.count) merged branches"))
         } catch {
-            appStore?.showToast("清理失败：\(error.localizedDescription)", isError: true)
+            appStore?.showToast(L10n.t("清理失败：\(error.localizedDescription)", "Cleanup failed: \(error.localizedDescription)"), isError: true)
         }
     }
 
     func saveStash(message: String, includeUntracked: Bool) async {
-        await performAction("保存贮藏") {
+        await performAction(L10n.t("保存贮藏", "Save stash")) {
             try await GitService.saveStash(at: self.repository.path, message: message, includeUntracked: includeUntracked)
             await self.loadBranchesAndMeta(force: true)
         }
@@ -759,28 +798,28 @@ final class RepositoryWorkspaceModel {
     }
 
     func applyStash(_ stash: GitStash) async {
-        await performAction("应用贮藏") {
+        await performAction(L10n.t("应用贮藏", "Apply stash")) {
             try await GitService.applyStash(at: self.repository.path, ref: stash.ref)
             await self.loadBranchesAndMeta(force: true)
         }
     }
 
     func popStash(_ stash: GitStash) async {
-        await performAction("弹出贮藏") {
+        await performAction(L10n.t("弹出贮藏", "Pop stash")) {
             try await GitService.popStash(at: self.repository.path, ref: stash.ref)
             await self.loadBranchesAndMeta(force: true)
         }
     }
 
     func dropStash(_ stash: GitStash) async {
-        await performAction("删除贮藏") {
+        await performAction(L10n.t("删除贮藏", "Drop stash")) {
             try await GitService.dropStash(at: self.repository.path, ref: stash.ref)
             await self.loadBranchesAndMeta(force: true)
         }
     }
 
     func createTag(name: String, target: String?, message: String?) async {
-        await performAction("创建标签 \(name)") {
+        await performAction(L10n.t("创建标签 \(name)", "Create tag \(name)")) {
             try await GitService.createTag(at: self.repository.path, name: name, target: target, message: message)
             await self.loadBranchesAndMeta(force: true)
             if self.historyLoadedOnce { await self.loadHistory(reset: true) }
@@ -788,7 +827,7 @@ final class RepositoryWorkspaceModel {
     }
 
     func deleteTag(_ name: String) async {
-        await performAction("删除标签 \(name)") {
+        await performAction(L10n.t("删除标签 \(name)", "Delete tag \(name)")) {
             try await GitService.deleteTag(at: self.repository.path, name: name)
             await self.loadBranchesAndMeta(force: true)
             if self.historyLoadedOnce { await self.loadHistory(reset: true) }
@@ -796,7 +835,7 @@ final class RepositoryWorkspaceModel {
     }
 
     func pushTag(_ name: String) async {
-        await performAction("推送标签 \(name)") {
+        await performAction(L10n.t("推送标签 \(name)", "Push tag \(name)")) {
             try await GitService.pushTag(at: self.repository.path, name: name)
         }
     }

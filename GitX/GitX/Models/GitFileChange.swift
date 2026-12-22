@@ -23,13 +23,13 @@ enum GitChangeKind: String, Codable, Hashable, Sendable {
 
     var displayName: String {
         switch self {
-        case .modified: return "已修改"
-        case .added: return "已新增"
-        case .deleted: return "已删除"
-        case .renamed: return "已重命名"
-        case .copied: return "已复制"
-        case .untracked: return "未跟踪"
-        case .unmerged: return "冲突"
+        case .modified: return L10n.t("已修改", "Modified")
+        case .added: return L10n.t("已新增", "Added")
+        case .deleted: return L10n.t("已删除", "Deleted")
+        case .renamed: return L10n.t("已重命名", "Renamed")
+        case .copied: return L10n.t("已复制", "Copied")
+        case .untracked: return L10n.t("未跟踪", "Untracked")
+        case .unmerged: return L10n.t("冲突", "Conflicted")
         }
     }
 

@@ -22,7 +22,7 @@ enum GitService {
             if record.hasPrefix("# branch.head ") {
                 let head = String(record.dropFirst("# branch.head ".count))
                 if head == "(detached)" {
-                    result.branch = "HEAD (游离)"
+                    result.branch = L10n.t("HEAD (游离)", "HEAD (Detached)")
                     result.isDetachedHead = true
                 } else {
                     result.branch = head
@@ -325,7 +325,7 @@ enum GitService {
     static func stagedDiffRaw(at path: String, maxChars: Int = 12_000) async throws -> String {
         let result = try await GitRunner.shared.run(args: ["diff", "--cached", "--no-color"], in: path)
         if result.stdout.count > maxChars {
-            return String(result.stdout.prefix(maxChars)) + "\n... (diff 已截断)"
+            return String(result.stdout.prefix(maxChars)) + L10n.t("\n... (diff 已截断)", "\n... (diff truncated)")
         }
         return result.stdout
     }

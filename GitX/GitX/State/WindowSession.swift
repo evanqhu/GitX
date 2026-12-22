@@ -48,11 +48,11 @@ final class WindowSession: Identifiable {
     func displayTitle(in repositories: [SavedRepository]) -> String {
         switch selectedDestination {
         case .dashboard:
-            return "全局总览"
+            return L10n.t("全局总览", "Overview")
         case .globalStats:
-            return "数据统计"
+            return L10n.t("数据统计", "Statistics")
         case let .repository(repoId):
-            return repositories.first(where: { $0.id == repoId })?.name ?? "仓库窗口"
+            return repositories.first(where: { $0.id == repoId })?.name ?? L10n.t("仓库窗口", "Repository")
         }
     }
 

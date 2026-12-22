@@ -8,9 +8,9 @@ enum AICommitError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .disabled: return "尚未启用 AI 提交信息助手，请在设置中开启并配置接口。"
-        case .invalidEndpoint: return "AI 接口地址无效，请检查设置中的 Base URL。"
-        case .emptyDiff: return "当前没有已暂存（Staged）的改动可用于生成提交信息。"
+        case .disabled: return L10n.t("尚未启用 AI 提交信息助手，请在设置中开启并配置接口。", "AI Commit Assistant is disabled. Enable and configure it in Settings.")
+        case .invalidEndpoint: return L10n.t("AI 接口地址无效，请检查设置中的 Base URL。", "Invalid AI endpoint URL. Check Base URL in Settings.")
+        case .emptyDiff: return L10n.t("当前没有已暂存（Staged）的改动可用于生成提交信息。", "No staged changes available to generate a commit message.")
         case let .apiError(msg): return msg
         }
     }
@@ -70,11 +70,11 @@ enum AICommitService {
 
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse else {
-            throw AICommitError.apiError("未收到有效的 HTTP 响应")
+            throw AICommitError.apiError(L10n.t("未收到有效的 HTTP 响应", "No valid HTTP response received"))
         }
         guard (200...299).contains(http.statusCode) else {
             let text = String(data: data, encoding: .utf8) ?? ""
-            throw AICommitError.apiError("接口返回错误 \(http.statusCode)：\(text.prefix(200))")
+            throw AICommitError.apiError(L10n.t("接口返回错误 \(http.statusCode)：\(text.prefix(200))", "API error \(http.statusCode): \(text.prefix(200))"))
         }
 
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -82,7 +82,7 @@ enum AICommitService {
               let first = choices.first,
               let message = first["message"] as? [String: Any],
               let content = message["content"] as? String else {
-            throw AICommitError.apiError("无法解析模型返回内容")
+            throw AICommitError.apiError(L10n.t("无法解析模型返回内容", "Failed to parse model response"))
         }
 
         return content

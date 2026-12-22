@@ -18,19 +18,19 @@ enum GitError: LocalizedError, Sendable {
     var errorDescription: String? {
         switch self {
         case .gitNotFound:
-            return "未找到系统 git 命令，请先安装 Xcode Command Line Tools。"
+            return L10n.t("未找到系统 git 命令，请先安装 Xcode Command Line Tools。", "System git command not found. Please install Xcode Command Line Tools.")
         case let .commandFailed(args, code, stderr):
             let trimmed = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
                 return trimmed
             }
-            return "git \(args.prefix(3).joined(separator: " ")) 执行失败（退出码 \(code)）"
+            return L10n.t("git \(args.prefix(3).joined(separator: " ")) 执行失败（退出码 \(code)）", "git \(args.prefix(3).joined(separator: " ")) failed (exit code \(code))")
         case let .directoryNotFound(path):
-            return "目录不存在：\(path)"
+            return L10n.t("目录不存在：\(path)", "Directory does not exist: \(path)")
         case let .invalidRepository(path):
-            return "不是有效的 Git 仓库：\(path)"
+            return L10n.t("不是有效的 Git 仓库：\(path)", "Not a valid Git repository: \(path)")
         case .cancelled:
-            return "操作已取消"
+            return L10n.t("操作已取消", "Operation cancelled")
         }
     }
 }
@@ -61,12 +61,12 @@ actor GitRunner {
     var gitPath: String? { gitExecutablePath }
 
     func versionString() async -> String {
-        guard let executable = gitExecutablePath else { return "未安装" }
+        guard let executable = gitExecutablePath else { return L10n.t("未安装", "Not Installed") }
         do {
             let result = try await run(args: ["--version"], in: NSHomeDirectory(), executableOverride: executable)
             return result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
         } catch {
-            return "未知"
+            return L10n.t("未知", "Unknown")
         }
     }
 

@@ -9,10 +9,14 @@ enum AppThemeMode: String, CaseIterable, Codable, Identifiable, Sendable {
     var id: String { rawValue }
 
     var label: String {
+        label(in: L10n.current)
+    }
+
+    func label(in lang: AppLanguage) -> String {
         switch self {
-        case .system: return "跟随系统"
-        case .light: return "浅色"
-        case .dark: return "深色"
+        case .system: return lang.t("跟随系统", "System")
+        case .light: return lang.t("浅色", "Light")
+        case .dark: return lang.t("深色", "Dark")
         }
     }
 
@@ -34,11 +38,15 @@ enum AIProviderPreset: String, CaseIterable, Codable, Identifiable, Sendable {
     var id: String { rawValue }
 
     var label: String {
+        label(in: L10n.current)
+    }
+
+    func label(in lang: AppLanguage) -> String {
         switch self {
-        case .ollama: return "Ollama 本地"
-        case .openai: return "OpenAI"
-        case .deepseek: return "DeepSeek"
-        case .custom: return "自定义兼容接口"
+        case .ollama: return lang.t("Ollama 本地", "Ollama Local")
+        case .openai: return lang.t("OpenAI", "OpenAI")
+        case .deepseek: return lang.t("DeepSeek", "DeepSeek")
+        case .custom: return lang.t("自定义兼容接口", "Custom Compatible API")
         }
     }
 
@@ -83,4 +91,36 @@ struct AppSettings: Codable, Equatable, Sendable {
     var aiConfig: AIConfig = AIConfig()
     var showCompactDashboard: Bool = false
     var autoRefreshEnabled: Bool = true
+    var language: AppLanguage = .zhHans
+
+    init(
+        themeMode: AppThemeMode = .system,
+        aiConfig: AIConfig = AIConfig(),
+        showCompactDashboard: Bool = false,
+        autoRefreshEnabled: Bool = true,
+        language: AppLanguage = .zhHans
+    ) {
+        self.themeMode = themeMode
+        self.aiConfig = aiConfig
+        self.showCompactDashboard = showCompactDashboard
+        self.autoRefreshEnabled = autoRefreshEnabled
+        self.language = language
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case themeMode
+        case aiConfig
+        case showCompactDashboard
+        case autoRefreshEnabled
+        case language
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.themeMode = try container.decodeIfPresent(AppThemeMode.self, forKey: .themeMode) ?? .system
+        self.aiConfig = try container.decodeIfPresent(AIConfig.self, forKey: .aiConfig) ?? AIConfig()
+        self.showCompactDashboard = try container.decodeIfPresent(Bool.self, forKey: .showCompactDashboard) ?? false
+        self.autoRefreshEnabled = try container.decodeIfPresent(Bool.self, forKey: .autoRefreshEnabled) ?? true
+        self.language = try container.decodeIfPresent(AppLanguage.self, forKey: .language) ?? .zhHans
+    }
 }

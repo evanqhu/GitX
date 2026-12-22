@@ -129,6 +129,15 @@ enum RepoFilter: String, CaseIterable, Identifiable, Sendable {
     case missing = "失效"
 
     var id: String { rawValue }
+
+    func title(in lang: AppLanguage) -> String {
+        switch self {
+        case .all: return lang.t("全部", "All")
+        case .dirty: return lang.t("有改动", "Modified")
+        case .unpushed: return lang.t("待推送", "Unpushed")
+        case .missing: return lang.t("失效", "Missing")
+        }
+    }
 }
 
 enum NavigationDestination: Hashable, Sendable {

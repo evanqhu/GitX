@@ -254,11 +254,18 @@ struct FloatingGlassDock: View {
     var onAddRepo: () -> Void
     @Namespace private var dockNamespace
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.appLanguage) private var lang
 
     private enum DockTab: String, CaseIterable, Identifiable {
         case dashboard = "全局总览"
         case stats = "数据统计"
         var id: String { rawValue }
+        func title(in lang: AppLanguage) -> String {
+            switch self {
+            case .dashboard: return lang.t("全局总览", "Overview")
+            case .stats: return lang.t("数据统计", "Stats")
+            }
+        }
         var icon: String {
             switch self {
             case .dashboard: return "square.grid.2x2"
@@ -281,7 +288,7 @@ struct FloatingGlassDock: View {
                         HStack(spacing: 6) {
                             Image(systemName: tab.icon)
                                 .font(.system(size: 12.5, weight: .semibold))
-                            Text(tab.rawValue)
+                            Text(tab.title(in: lang))
                                 .font(.system(size: 12.5, weight: isActive ? .semibold : .medium))
                         }
                         .foregroundStyle(isActive ? (scheme == .dark ? Color(hex: 0x93C5FD) : Color(hex: 0x1D4ED8)) : Color.primary.opacity(0.78))
@@ -324,7 +331,7 @@ struct FloatingGlassDock: View {
                     .shadow(color: Color.black.opacity(scheme == .dark ? 0.35 : 0.12), radius: 14, x: 0, y: 6)
             }
             .buttonStyle(.plain)
-            .help("添加本地仓库")
+            .help(lang.t("添加本地仓库", "Add Local Repository"))
         }
     }
 }
@@ -505,37 +512,80 @@ struct ToastOverlay: View {
 // MARK: - Relative Time Formatter
 
 enum DateDisplay {
-    private static let relative: RelativeDateTimeFormatter = {
+    private static let relativeZh: RelativeDateTimeFormatter = {
         let fmt = RelativeDateTimeFormatter()
         fmt.locale = Locale(identifier: "zh_CN")
         fmt.unitsStyle = .short
         return fmt
     }()
 
-    private static let fullDate: DateFormatter = {
+    private static let relativeEn: RelativeDateTimeFormatter = {
+        let fmt = RelativeDateTimeFormatter()
+        fmt.locale = Locale(identifier: "en_US")
+        fmt.unitsStyle = .short
+        return fmt
+    }()
+
+    private static let fullDateZh: DateFormatter = {
         let fmt = DateFormatter()
         fmt.locale = Locale(identifier: "zh_CN")
         fmt.dateFormat = "yyyy年M月d日 EEEE"
         return fmt
     }()
 
-    private static let compactDateTime: DateFormatter = {
+    private static let fullDateEn: DateFormatter = {
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "en_US")
+        fmt.dateFormat = "EEEE, MMM d, yyyy"
+        return fmt
+    }()
+
+    private static let compactDateTimeZh: DateFormatter = {
         let fmt = DateFormatter()
         fmt.locale = Locale(identifier: "zh_CN")
         fmt.dateFormat = "yyyy-MM-dd HH:mm"
         return fmt
     }()
 
-    static func relativeString(from date: Date?) -> String {
+    private static let compactDateTimeEn: DateFormatter = {
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "en_US")
+        fmt.dateFormat = "yyyy-MM-dd HH:mm"
+        return fmt
+    }()
+
+    private static let monthZh: DateFormatter = {
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "zh_CN")
+        fmt.dateFormat = "M月"
+        return fmt
+    }()
+
+    private static let monthEn: DateFormatter = {
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "en_US")
+        fmt.dateFormat = "MMM"
+        return fmt
+    }()
+
+    static func relativeString(from date: Date?, language: AppLanguage = L10n.current) -> String {
         guard let date else { return "—" }
-        return relative.localizedString(for: date, relativeTo: Date())
+        let formatter = language.isEnglish ? relativeEn : relativeZh
+        return formatter.localizedString(for: date, relativeTo: Date())
     }
 
-    static func fullDateString(from date: Date) -> String {
-        fullDate.string(from: date)
+    static func fullDateString(from date: Date, language: AppLanguage = L10n.current) -> String {
+        let formatter = language.isEnglish ? fullDateEn : fullDateZh
+        return formatter.string(from: date)
     }
 
-    static func compactDateTimeString(from date: Date) -> String {
-        compactDateTime.string(from: date)
+    static func compactDateTimeString(from date: Date, language: AppLanguage = L10n.current) -> String {
+        let formatter = language.isEnglish ? compactDateTimeEn : compactDateTimeZh
+        return formatter.string(from: date)
+    }
+
+    static func monthLabel(from date: Date, language: AppLanguage = L10n.current) -> String {
+        let formatter = language.isEnglish ? monthEn : monthZh
+        return formatter.string(from: date)
     }
 }
