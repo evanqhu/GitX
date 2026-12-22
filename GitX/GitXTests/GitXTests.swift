@@ -1069,3 +1069,154 @@ struct ChangeListTests {
         #expect(stashes[0].message.contains("Feature B WIP"))
     }
 }
+
+struct AppUpdateServiceTests {
+    @Test func parsesAndComparesSemanticVersions() throws {
+        let v011 = try #require(AppVersion("v0.1.1"))
+        let v011Plain = try #require(AppVersion("0.1.1"))
+        let v012 = try #require(AppVersion("v0.1.2"))
+        let v0110 = try #require(AppVersion("0.1.10"))
+        let v020Beta1 = try #require(AppVersion("0.2.0-beta.1"))
+        let v020Beta2 = try #require(AppVersion("0.2.0-beta.2"))
+        let v020 = try #require(AppVersion("0.2.0"))
+        let v12 = try #require(AppVersion("1.2"))
+        let v120 = try #require(AppVersion("1.2.0+build.42"))
+
+        #expect(v011 == v011Plain)
+        #expect(v011 < v012)
+        #expect(v012 < v0110)
+        #expect(v020Beta1 < v020Beta2)
+        #expect(v020Beta2 < v020)
+        #expect(v0110 < v020Beta1)
+        #expect(v12 == v120)
+        #expect(v011.normalizedString == "0.1.1")
+        #expect(v020Beta1.normalizedString == "0.2.0-beta.1")
+        #expect(AppVersion("not-a-version") == nil)
+        #expect(AppVersion("v") == nil)
+    }
+
+    @Test func parsesGitHubReleaseAndPrefersDMGAsset() throws {
+        let validSHA = "822508f74984d5baadfb43cbf400000000000000000000000000000000abcdef"
+        let json = """
+        {
+            "tag_name": "v0.1.2",
+            "name": "GitX v0.1.2",
+            "body": "- feat: auto updater\\n- fix: minor polish",
+            "html_url": "https://github.com/zcnovice/GitX/releases/tag/v0.1.2",
+            "published_at": "2026-12-22T08:00:00Z",
+            "draft": false,
+            "prerelease": false,
+            "assets": [
+                {
+                    "name": "GitX-v0.1.2.dmg.blockmap",
+                    "browser_download_url": "https://github.com/zcnovice/GitX/releases/download/v0.1.2/GitX-v0.1.2.dmg.blockmap",
+                    "size": 1024,
+                    "content_type": "application/octet-stream"
+                },
+                {
+                    "name": "GitX-v0.1.2.zip",
+                    "browser_download_url": "https://github.com/zcnovice/GitX/releases/download/v0.1.2/GitX-v0.1.2.zip",
+                    "size": 5200000,
+                    "content_type": "application/zip"
+                },
+                {
+                    "name": "GitX-v0.1.2.dmg",
+                    "browser_download_url": "https://github.com/zcnovice/GitX/releases/download/v0.1.2/GitX-v0.1.2.dmg",
+                    "size": 5431234,
+                    "content_type": "application/x-apple-diskimage",
+                    "digest": "sha256:\(validSHA)"
+                }
+            ]
+        }
+        """
+
+        let release = try AppUpdateService.parseRelease(data: Data(json.utf8))
+        #expect(release.tagName == "v0.1.2")
+        #expect(release.version == AppVersion("0.1.2"))
+        #expect(release.assetName == "GitX-v0.1.2.dmg")
+        #expect(release.isDMG == true)
+        #expect(release.assetSize == 5_431_234)
+        #expect(release.expectedSHA256 == validSHA)
+        #expect(release.publishedAt != nil)
+        #expect(release.notes.contains("auto updater"))
+    }
+
+    @Test func parsesSHA256DigestAndHashesTempFile() throws {
+        let validUpper = "2CF24DBA5FB0A30E26E83B2AC5B9E29E1B161E5C1FA7425E73043362938B9824"
+        let validLower = validUpper.lowercased()
+
+        #expect(AppUpdateService.parseSHA256Digest("sha256:\(validUpper)") == validLower)
+        #expect(AppUpdateService.parseSHA256Digest(validLower) == validLower)
+        #expect(AppUpdateService.parseSHA256Digest("md5:abcdef") == nil)
+        #expect(AppUpdateService.parseSHA256Digest("sha256:short") == nil)
+        #expect(AppUpdateService.parseSHA256Digest(nil) == nil)
+
+        let tempFile = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("GitXHashTest-\(UUID().uuidString).bin")
+        defer { try? FileManager.default.removeItem(at: tempFile) }
+        try Data("hello".utf8).write(to: tempFile)
+
+        let computed = try AppUpdateService.computeSHA256(of: tempFile)
+        #expect(computed == validLower)
+    }
+
+    @Test func evaluatesInstallTargetsSafely() throws {
+        let tempDir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("GitXTargetTest-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        // Writable normal .app directory -> autoReplace
+        let normalApp = tempDir.appendingPathComponent("GitX.app", isDirectory: true)
+        let normalDecision = AppUpdateService.evaluateInstallTarget(currentBundleURL: normalApp)
+        #expect(normalDecision == .autoReplace(targetAppURL: normalApp))
+
+        // DerivedData build -> manualOpenDMG
+        let derivedApp = URL(fileURLWithPath: "/Users/dev/Library/Developer/Xcode/DerivedData/GitX-abc/Build/Products/Debug/GitX.app")
+        let derivedDecision = AppUpdateService.evaluateInstallTarget(currentBundleURL: derivedApp)
+        if case .manualOpenDMG = derivedDecision {
+            #expect(true)
+        } else {
+            Issue.record("Expected manualOpenDMG for DerivedData path, got \(derivedDecision)")
+        }
+
+        // Read-only /Volumes DMG mount -> falls back cleanly (autoReplace to /Applications if writable, otherwise manualOpenDMG)
+        let volumeApp = URL(fileURLWithPath: "/Volumes/GitX/GitX.app")
+        let volumeDecision = AppUpdateService.evaluateInstallTarget(currentBundleURL: volumeApp)
+        if FileManager.default.isWritableFile(atPath: "/Applications") {
+            #expect(volumeDecision == .autoReplace(targetAppURL: URL(fileURLWithPath: "/Applications/GitX.app")))
+        } else if case .manualOpenDMG = volumeDecision {
+            #expect(true)
+        } else {
+            Issue.record("Unexpected decision for /Volumes path: \(volumeDecision)")
+        }
+    }
+
+    @Test @MainActor func persistsAndDecodesLegacyUpdateSettings() throws {
+        let tempDir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("GitXUpdateSettingsTest-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let persistence = RepoStorePersistence(baseDirectory: tempDir)
+        let legacyJSON = """
+        {
+            "themeMode": "light",
+            "autoRefreshEnabled": true
+        }
+        """
+        try Data(legacyJSON.utf8).write(to: tempDir.appendingPathComponent("settings.json"))
+
+        let decoded = persistence.loadSettings()
+        #expect(decoded.autoCheckUpdates == true)
+        #expect(decoded.skippedUpdateVersion == nil)
+
+        let store = AppStore(persistence: persistence)
+        store.setAutoCheckUpdates(false)
+        store.skipUpdateVersion("0.1.9")
+
+        let reloaded = persistence.loadSettings()
+        #expect(reloaded.autoCheckUpdates == false)
+        #expect(reloaded.skippedUpdateVersion == "0.1.9")
+    }
+}
