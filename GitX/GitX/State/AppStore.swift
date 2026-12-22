@@ -9,6 +9,14 @@ struct ToastItem: Identifiable, Equatable {
     let isError: Bool
 }
 
+struct ActiveTabDragState: Equatable {
+    let repoId: UUID
+    let sourceSessionId: UUID
+    var hoveredTargetSessionId: UUID?
+    var hoveredInsertBeforeRepoId: UUID?
+    var willTearOffToNewWindow: Bool = false
+}
+
 private final class WeakWindowBox {
     weak var window: NSWindow?
     var observer: NSObjectProtocol?
@@ -39,6 +47,7 @@ final class AppStore {
     let primarySession: WindowSession
     var windowSessions: [UUID: WindowSession] = [:]
     var activeWindowId: UUID?
+    var activeTabDrag: ActiveTabDragState? = nil
 
     private var workspaceCache: [UUID: RepositoryWorkspaceModel] = [:]
     private var windowRegistry: [UUID: WeakWindowBox] = [:]
@@ -160,7 +169,6 @@ final class AppStore {
             return
         }
 
-        window.identifier = NSUserInterfaceItemIdentifier("gitx-window-\(sessionId.uuidString)")
         let box = WeakWindowBox(window)
         box.observer = NotificationCenter.default.addObserver(
             forName: NSWindow.didBecomeKeyNotification,
@@ -176,8 +184,11 @@ final class AppStore {
         applyPendingOriginIfNeeded(for: sessionId, window: window)
     }
 
-    private func applyPendingOriginIfNeeded(for sessionId: UUID, window: NSWindow) {
-        guard let dropPoint = pendingWindowOrigins.removeValue(forKey: sessionId) else { return }
+    private func sessionId(for window: NSWindow) -> UUID? {
+        windowRegistry.first(where: { $0.value.window === window })?.key
+    }
+
+    private func clampedOrigin(for dropPoint: NSPoint, window: NSWindow) -> NSPoint {
         let frameSize = window.frame.size
         var origin = NSPoint(x: dropPoint.x - frameSize.width * 0.25, y: dropPoint.y - frameSize.height + 40)
         if let screen = NSScreen.screens.first(where: { $0.visibleFrame.contains(dropPoint) }) ?? NSScreen.main {
@@ -185,6 +196,19 @@ final class AppStore {
             origin.x = min(max(origin.x, visible.minX + 12), visible.maxX - frameSize.width - 12)
             origin.y = min(max(origin.y, visible.minY + 12), visible.maxY - frameSize.height - 12)
         }
+        return origin
+    }
+
+    private func applyPendingOriginIfNeeded(for sessionId: UUID, window: NSWindow) {
+        guard let dropPoint = pendingWindowOrigins.removeValue(forKey: sessionId) else { return }
+        let origin = clampedOrigin(for: dropPoint, window: window)
+        window.setFrameOrigin(origin)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    func moveWindow(for sessionId: UUID, toDropPoint dropPoint: NSPoint) {
+        guard let window = windowRegistry[sessionId]?.window else { return }
+        let origin = clampedOrigin(for: dropPoint, window: window)
         window.setFrameOrigin(origin)
         window.makeKeyAndOrderFront(nil)
     }
@@ -205,14 +229,25 @@ final class AppStore {
         }
     }
 
-    func windowSessionId(atScreenPoint point: NSPoint, excluding sourceSessionId: UUID) -> UUID? {
-        let prefix = "gitx-window-"
+    func frontmostWindowSessionId(atScreenPoint point: NSPoint) -> UUID? {
         guard let app = NSApp else { return nil }
         for window in app.orderedWindows {
             guard window.isVisible,
-                  let identifier = window.identifier?.rawValue,
-                  identifier.hasPrefix(prefix),
-                  let uuid = UUID(uuidString: String(identifier.dropFirst(prefix.count))),
+                  let uuid = sessionId(for: window),
+                  windowSessions[uuid] != nil,
+                  window.frame.contains(point) else {
+                continue
+            }
+            return uuid
+        }
+        return nil
+    }
+
+    func windowSessionId(atScreenPoint point: NSPoint, excluding sourceSessionId: UUID) -> UUID? {
+        guard let app = NSApp else { return nil }
+        for window in app.orderedWindows {
+            guard window.isVisible,
+                  let uuid = sessionId(for: window),
                   uuid != sourceSessionId,
                   windowSessions[uuid] != nil,
                   window.frame.contains(point) else {
@@ -346,20 +381,35 @@ final class AppStore {
         }
     }
 
-    func reorderTab(_ repoId: UUID, before targetRepoId: UUID, in session: WindowSession) {
-        guard repoId != targetRepoId,
-              let sourceIdx = session.openTabRepoIds.firstIndex(of: repoId),
-              let targetIdx = session.openTabRepoIds.firstIndex(of: targetRepoId) else {
+    func reorderTab(_ repoId: UUID, before targetRepoId: UUID?, in session: WindowSession) {
+        guard let sourceIdx = session.openTabRepoIds.firstIndex(of: repoId) else {
             return
         }
         let isSourcePinned = session.pinnedTabRepoIds.contains(repoId)
-        let isTargetPinned = session.pinnedTabRepoIds.contains(targetRepoId)
-        // Respect pinned group boundary
-        guard isSourcePinned == isTargetPinned else { return }
 
-        session.openTabRepoIds.remove(at: sourceIdx)
-        let insertIdx = sourceIdx < targetIdx ? targetIdx - 1 : targetIdx
-        session.openTabRepoIds.insert(repoId, at: max(0, min(insertIdx, session.openTabRepoIds.count)))
+        if let targetRepoId {
+            guard repoId != targetRepoId,
+                  let targetIdx = session.openTabRepoIds.firstIndex(of: targetRepoId) else {
+                return
+            }
+            let isTargetPinned = session.pinnedTabRepoIds.contains(targetRepoId)
+            // Respect pinned group boundary
+            guard isSourcePinned == isTargetPinned else { return }
+
+            session.openTabRepoIds.remove(at: sourceIdx)
+            let insertIdx = sourceIdx < targetIdx ? targetIdx - 1 : targetIdx
+            session.openTabRepoIds.insert(repoId, at: max(0, min(insertIdx, session.openTabRepoIds.count)))
+        } else {
+            // Move to end of the source's pinned or unpinned group
+            session.openTabRepoIds.remove(at: sourceIdx)
+            if isSourcePinned {
+                let lastPinnedIdx = session.openTabRepoIds.lastIndex(where: { session.pinnedTabRepoIds.contains($0) })
+                let insertIdx = lastPinnedIdx.map { $0 + 1 } ?? 0
+                session.openTabRepoIds.insert(repoId, at: max(0, min(insertIdx, session.openTabRepoIds.count)))
+            } else {
+                session.openTabRepoIds.append(repoId)
+            }
+        }
         if session.isPrimary {
             saveCatalog()
         }
@@ -378,9 +428,7 @@ final class AppStore {
 
         // Same-window reorder shortcut
         if sourceSessionId == targetSessionId {
-            if let targetRepoId {
-                reorderTab(repoId, before: targetRepoId, in: targetSession)
-            }
+            reorderTab(repoId, before: targetRepoId, in: targetSession)
             targetSession.selectedDestination = .repository(repoId)
             return
         }
