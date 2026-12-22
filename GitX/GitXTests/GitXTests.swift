@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 @testable import GitX
@@ -581,5 +582,112 @@ struct AppLanguageSettingsTests {
         #expect(DateDisplay.monthLabel(from: sampleDate, language: .en) == "Jan")
         #expect(DateDisplay.fullDateString(from: sampleDate, language: .zhHans).contains("年"))
         #expect(DateDisplay.fullDateString(from: sampleDate, language: .en).contains("2024"))
+    }
+}
+
+@MainActor
+struct RepoCustomIconTests {
+    private func makeTestPNG(width: Int, height: Int, color: NSColor, at url: URL) throws {
+        guard let bitmap = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: width,
+            pixelsHigh: height,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ), let context = NSGraphicsContext(bitmapImageRep: bitmap) else {
+            throw RepoIconError.encodingFailed
+        }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        color.setFill()
+        NSRect(x: 0, y: 0, width: width, height: height).fill()
+        context.flushGraphics()
+        NSGraphicsContext.restoreGraphicsState()
+        guard let data = bitmap.representation(using: .png, properties: [:]) else {
+            throw RepoIconError.encodingFailed
+        }
+        try data.write(to: url)
+    }
+
+    @Test func setsReplacesResetsAndCleansUpCustomRepositoryIcons() throws {
+        let tempDir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("GitXIconTest-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let persistence = RepoStorePersistence(baseDirectory: tempDir)
+
+        // Legacy repositories.json without `iconFileName` decodes cleanly with nil icon
+        let repoId = UUID()
+        let legacyCatalogJSON = """
+        {
+            "groups": [],
+            "repositories": [
+                {
+                    "id": "\(repoId.uuidString)",
+                    "name": "LegacyRepo",
+                    "path": "/tmp/legacy-repo",
+                    "accentIndex": 2,
+                    "addedAt": "2024-01-15T00:00:00Z",
+                    "isPinned": false
+                }
+            ]
+        }
+        """
+        try Data(legacyCatalogJSON.utf8).write(to: tempDir.appendingPathComponent("repositories.json"))
+        let store = AppStore(persistence: persistence)
+        #expect(store.repositories.count == 1)
+        #expect(store.repositories[0].iconFileName == nil)
+
+        // Prepare cached workspace model to verify live sync
+        let workspace = store.workspaceModel(for: store.repositories[0])
+        #expect(workspace.repository.iconFileName == nil)
+
+        // 1. Set large 512x384 icon -> resized to <= 256px max dimension and persisted
+        let src1 = tempDir.appendingPathComponent("src1.png")
+        try makeTestPNG(width: 512, height: 384, color: .systemBlue, at: src1)
+        store.setRepositoryIcon(for: repoId, from: src1)
+
+        let firstFileName = try #require(store.repositories[0].iconFileName)
+        let firstPath = try #require(store.iconPath(for: store.repositories[0]))
+        #expect(FileManager.default.fileExists(atPath: firstPath))
+        #expect(workspace.repository.iconFileName == firstFileName)
+        #expect(persistence.loadCatalog().repositories[0].iconFileName == firstFileName)
+
+        let cachedImage = try #require(RepoIconCache.shared.image(for: firstPath))
+        let rep = try #require(cachedImage.representations.first)
+        #expect(max(rep.pixelsWide, rep.pixelsHigh) == 256)
+        #expect(rep.pixelsWide == 256)
+        #expect(rep.pixelsHigh == 192)
+
+        // 2. Replace icon -> new filename created, old file removed
+        let src2 = tempDir.appendingPathComponent("src2.png")
+        try makeTestPNG(width: 128, height: 128, color: .systemOrange, at: src2)
+        store.setRepositoryIcon(for: repoId, from: src2)
+
+        let secondFileName = try #require(store.repositories[0].iconFileName)
+        let secondPath = try #require(store.iconPath(for: store.repositories[0]))
+        #expect(secondFileName != firstFileName)
+        #expect(!FileManager.default.fileExists(atPath: firstPath))
+        #expect(FileManager.default.fileExists(atPath: secondPath))
+        #expect(workspace.repository.iconFileName == secondFileName)
+
+        // 3. Reset icon -> clears iconFileName and deletes file
+        store.resetRepositoryIcon(for: repoId)
+        #expect(store.repositories[0].iconFileName == nil)
+        #expect(workspace.repository.iconFileName == nil)
+        #expect(!FileManager.default.fileExists(atPath: secondPath))
+
+        // 4. Removing repository deletes custom icon file on disk
+        store.setRepositoryIcon(for: repoId, from: src2)
+        let thirdPath = try #require(store.iconPath(for: store.repositories[0]))
+        #expect(FileManager.default.fileExists(atPath: thirdPath))
+        store.removeRepository(repoId)
+        #expect(!FileManager.default.fileExists(atPath: thirdPath))
     }
 }
