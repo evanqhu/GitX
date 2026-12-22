@@ -40,20 +40,21 @@ struct RepositoryWorkspaceView: View {
             }
 
             if model.statusSummary.isMissing {
-                VStack(spacing: 12) {
+                VStack(spacing: 14) {
                     Image(systemName: "folder.badge.questionmark")
-                        .font(.system(size: 38))
+                        .font(.system(size: 40))
                         .foregroundStyle(Color(hex: 0xF59E0B))
                     Text(lang.t("仓库已被移动或已删除", "Repository moved or deleted"))
-                        .font(.system(size: 17, weight: .bold))
+                        .font(.system(size: 18, weight: .bold, design: .rounded))
                     Text(repository.path)
                         .font(.system(size: 12, design: .monospaced))
                         .foregroundStyle(.secondary)
                     Button(lang.t("从列表移除记录", "Remove from List"), role: .destructive) {
                         store.removeRepository(repository.id)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(GlassDestructiveButtonStyle(filled: true, size: .large))
                 }
+                .glassCard(cornerRadius: 22, padding: 32)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 Group {
@@ -131,7 +132,7 @@ struct RepositoryWorkspaceView: View {
             // Row 1: Repo identity (flexible, truncates) + Unified Frosted Toolbar Groups (fixed single-line)
             HStack(spacing: 12) {
                 HStack(spacing: 10) {
-                    RepoAvatarBadge(name: repository.name, accentIndex: repository.accentIndex, size: 36, cornerRadius: 10, imagePath: store.iconPath(for: repository))
+                    RepoAvatarBadge(name: repository.name, accentIndex: repository.accentIndex, size: 40, cornerRadius: 11, imagePath: store.iconPath(for: repository))
                         .contextMenu {
                             Button(lang.t("设置项目图标...", "Set Project Icon...")) {
                                 store.chooseRepositoryIconPanel(for: repository.id)
@@ -176,19 +177,23 @@ struct RepositoryWorkspaceView: View {
                                     Label(lang.t("新建分支...", "New Branch..."), systemImage: "plus")
                                 }
                             } label: {
-                                HStack(spacing: 4) {
+                                HStack(spacing: 4.5) {
                                     Image(systemName: "arrow.triangle.branch")
-                                        .font(.system(size: 10, weight: .semibold))
+                                        .font(.system(size: 10.5, weight: .semibold))
                                     Text(model.statusSummary.currentBranch)
-                                        .font(.system(size: 11, weight: .semibold))
+                                        .font(.system(size: 11.5, weight: .semibold))
                                         .lineLimit(1)
                                     Image(systemName: "chevron.down")
-                                        .font(.system(size: 8, weight: .bold))
+                                        .font(.system(size: 8.5, weight: .bold))
                                 }
                                 .foregroundStyle(GitXTheme.accentColor(for: repository.accentIndex))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
                                 .background(GitXTheme.accentColor(for: repository.accentIndex).opacity(0.13), in: Capsule())
+                                .overlay {
+                                    Capsule()
+                                        .strokeBorder(GitXTheme.accentColor(for: repository.accentIndex).opacity(0.24), lineWidth: 1)
+                                }
                             }
                             .menuStyle(.borderlessButton)
                             .fixedSize()
@@ -309,28 +314,18 @@ struct RepositoryWorkspaceView: View {
                 )
 
                 if model.selectedTab == .changes || model.selectedTab == .history {
-                    Button {
-                        withAnimation(.spring(response: 0.25, dampingFraction: 0.86)) {
-                            store.showRepoRefDrawer.toggle()
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "sidebar.squares.leading")
-                                .font(.system(size: 11, weight: .semibold))
-                            Text(lang.t("分支栏", "Refs"))
-                                .font(.system(size: 11, weight: .semibold))
-                        }
-                        .foregroundStyle(store.showRepoRefDrawer ? Color(hex: 0x2563EB) : Color.secondary)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 5)
-                        .background(
-                            store.showRepoRefDrawer
-                                ? Color(hex: 0x3B82F6).opacity(scheme == .dark ? 0.22 : 0.12)
-                                : GitXTheme.subtleFill(scheme: scheme),
-                            in: Capsule()
+                    GlassFilterTogglePill(
+                        title: lang.t("分支栏", "Refs"),
+                        icon: "sidebar.squares.leading",
+                        isOn: Binding(
+                            get: { store.showRepoRefDrawer },
+                            set: { newVal in
+                                withAnimation(.spring(response: 0.25, dampingFraction: 0.86)) {
+                                    store.showRepoRefDrawer = newVal
+                                }
+                            }
                         )
-                    }
-                    .buttonStyle(.plain)
+                    )
                     .help(lang.t("显示/隐藏分支与贮藏侧栏 (⌥⌘B)", "Show/Hide Branches & Stashes Drawer (⌥⌘B)"))
                 }
 
@@ -400,8 +395,8 @@ private struct WorkspaceToolbarPillButton: View {
             }
             .fixedSize(horizontal: true, vertical: false)
             .foregroundStyle(isHovered ? Color.primary : Color.primary.opacity(0.84))
-            .padding(.horizontal, 10)
-            .frame(height: 28)
+            .padding(.horizontal, 11)
+            .frame(height: 30)
             .background {
                 if isHovered {
                     Capsule(style: .continuous)
@@ -450,9 +445,9 @@ private struct WorkspaceSplitActionButton<MenuContent: View>: View {
                     }
                 }
                 .fixedSize(horizontal: true, vertical: false)
-                .padding(.leading, 10)
+                .padding(.leading, 11)
                 .padding(.trailing, 4)
-                .frame(height: 28)
+                .frame(height: 30)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -464,7 +459,7 @@ private struct WorkspaceSplitActionButton<MenuContent: View>: View {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 8.5, weight: .bold))
                     .foregroundStyle(isHighlighted ? Color(hex: 0x2563EB) : Color.secondary)
-                    .frame(width: 18, height: 28)
+                    .frame(width: 19, height: 30)
                     .contentShape(Rectangle())
             }
             .menuStyle(.borderlessButton)
@@ -503,9 +498,9 @@ private struct WorkspaceIconPillButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 12, weight: .medium))
+                .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(isHovered ? Color.primary : Color.secondary)
-                .frame(width: 28, height: 28)
+                .frame(width: 30, height: 30)
                 .background {
                     if isHovered {
                         Circle()

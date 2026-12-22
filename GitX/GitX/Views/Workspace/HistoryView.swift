@@ -6,7 +6,7 @@ struct HistoryView: View {
     @Environment(\.appLanguage) private var lang
     @State private var resetTarget: (hash: String, mode: String, label: String)?
 
-    private let rowHeight: CGFloat = 30
+    private let rowHeight: CGFloat = 34
     private let laneSpacing: CGFloat = 14
 
     private enum BranchScopeOption: String, CaseIterable, Identifiable {
@@ -40,30 +40,34 @@ struct HistoryView: View {
                     label: { $0.title(in: lang) }
                 )
 
-                Toggle(lang.t("显示远程", "Show Remotes"), isOn: $model.historyIncludeRemotes)
-                    .toggleStyle(.checkbox)
-                    .font(.system(size: 11.5))
-                    .onChange(of: model.historyIncludeRemotes) { _, _ in
-                        Task { await model.loadHistory(reset: true) }
-                    }
+                GlassFilterTogglePill(
+                    title: lang.t("显示远程", "Show Remotes"),
+                    icon: "cloud",
+                    isOn: $model.historyIncludeRemotes
+                )
+                .onChange(of: model.historyIncludeRemotes) { _, _ in
+                    Task { await model.loadHistory(reset: true) }
+                }
 
-                Toggle(lang.t("拓扑排序", "Topo Order"), isOn: $model.historyTopoOrder)
-                    .toggleStyle(.checkbox)
-                    .font(.system(size: 11.5))
-                    .onChange(of: model.historyTopoOrder) { _, _ in
-                        Task { await model.loadHistory(reset: true) }
-                    }
+                GlassFilterTogglePill(
+                    title: lang.t("拓扑排序", "Topo Order"),
+                    icon: "point.3.connected.trianglepath.dotted",
+                    isOn: $model.historyTopoOrder
+                )
+                .onChange(of: model.historyTopoOrder) { _, _ in
+                    Task { await model.loadHistory(reset: true) }
+                }
 
                 Spacer()
 
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass")
-                        .font(.system(size: 11))
+                        .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                     TextField(lang.t("搜索提交信息...", "Search commit messages..."), text: $model.historySearchQuery)
                         .textFieldStyle(.plain)
                         .font(.system(size: 12))
-                        .frame(width: 210)
+                        .frame(width: 230)
                         .onSubmit {
                             Task { await model.loadHistory(reset: true) }
                         }
@@ -73,14 +77,14 @@ struct HistoryView: View {
                             Task { await model.loadHistory(reset: true) }
                         } label: {
                             Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 11))
+                                .font(.system(size: 11.5))
                                 .foregroundStyle(.tertiary)
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
+                .padding(.horizontal, 11)
+                .frame(height: 32)
                 .background(GitXTheme.cardSurface(scheme: scheme), in: Capsule())
                 .overlay { Capsule().strokeBorder(GitXTheme.cardBorder(scheme: scheme), lineWidth: 1) }
             }
@@ -154,14 +158,14 @@ struct HistoryView: View {
                 }
                 .glassCard(cornerRadius: 16, padding: 0)
                 .padding(.horizontal, 16)
-                .frame(minHeight: 220, idealHeight: 340)
+                .frame(minHeight: 240, idealHeight: 360)
 
                 // Bottom: Commit Detail & File Diff
                 commitDetailPane
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
                     .padding(.bottom, 14)
-                    .frame(minHeight: 200)
+                    .frame(minHeight: 220)
             }
         }
         .confirmationDialog(
@@ -194,7 +198,11 @@ struct HistoryView: View {
     private func commitRow(_ row: CommitGraphRow) -> some View {
         let isSelected = model.selectedCommit?.hash == row.commit.hash
 
-        return HStack(spacing: 0) {
+        return HistoryCommitRowHoverWrapper(
+            isSelected: isSelected,
+            accentColor: GitXTheme.accentColor(for: model.repository.accentIndex)
+        ) {
+            HStack(spacing: 0) {
             // Graph Canvas
             Canvas { context, size in
                 let midY = size.height / 2
@@ -289,8 +297,8 @@ struct HistoryView: View {
                 .frame(width: 84, alignment: .trailing)
                 .padding(.trailing, 14)
         }
+        }
         .frame(height: rowHeight)
-        .background(isSelected ? GitXTheme.accentColor(for: model.repository.accentIndex).opacity(0.14) : Color.clear)
         .contentShape(Rectangle())
         .onTapGesture {
             model.selectCommit(row.commit)
@@ -554,6 +562,9 @@ struct HistoryView: View {
                     }
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(Color(hex: 0xF06A4E))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Color(hex: 0xF06A4E).opacity(0.12), in: Capsule())
                     .buttonStyle(.plain)
                 }
                 Button(lang.t("完整视图", "Full View")) {
@@ -561,6 +572,9 @@ struct HistoryView: View {
                 }
                 .font(.system(size: 10.5, weight: .semibold))
                 .foregroundStyle(Color(hex: 0x3B82F6))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Color(hex: 0x3B82F6).opacity(0.12), in: Capsule())
                 .buttonStyle(.plain)
             }
 
@@ -580,13 +594,17 @@ struct HistoryView: View {
             Divider()
 
             // Quick single-line commit bar right inside History
-            HStack(spacing: 6) {
+            HStack(spacing: 7) {
                 TextField(lang.t("快捷提交摘要...", "Quick commit summary..."), text: $model.commitSummary)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 11.5))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .background(GitXTheme.subtleFill(scheme: scheme), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .font(.system(size: 12))
+                    .padding(.horizontal, 10)
+                    .frame(height: 30)
+                    .background(GitXTheme.subtleFill(scheme: scheme), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(GitXTheme.cardBorder(scheme: scheme), lineWidth: 1)
+                    }
                     .onSubmit {
                         if model.canCommit {
                             Task { await model.submitCommit() }
@@ -596,8 +614,7 @@ struct HistoryView: View {
                 Button(lang.t("提交", "Commit")) {
                     Task { await model.submitCommit() }
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+                .buttonStyle(GlassPrimaryButtonStyle(accentIndex: model.repository.accentIndex, size: .compact))
                 .disabled(!model.canCommit)
             }
         }
@@ -633,5 +650,24 @@ struct HistoryView: View {
         .onTapGesture {
             model.selectFile(file, staged: staged)
         }
+    }
+}
+
+private struct HistoryCommitRowHoverWrapper<Content: View>: View {
+    let isSelected: Bool
+    let accentColor: Color
+    @ViewBuilder let content: Content
+
+    @Environment(\.colorScheme) private var scheme
+    @State private var isHovered = false
+
+    var body: some View {
+        content
+            .background(
+                isSelected
+                    ? accentColor.opacity(0.14)
+                    : (isHovered ? GitXTheme.subtleFill(scheme: scheme).opacity(0.7) : Color.clear)
+            )
+            .onHover { isHovered = $0 }
     }
 }

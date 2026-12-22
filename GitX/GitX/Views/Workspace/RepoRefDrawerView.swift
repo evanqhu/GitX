@@ -96,7 +96,7 @@ struct RepoRefDrawerView: View {
             }
             .padding(10)
         }
-        .frame(width: 196)
+        .frame(width: 216)
         .glassCard(cornerRadius: 16, padding: 0)
     }
 
@@ -138,15 +138,13 @@ struct RepoRefDrawerView: View {
                 .buttonStyle(.plain)
 
                 if let onAdd {
-                    Button(action: onAdd) {
-                        Image(systemName: "plus")
-                            .font(.system(size: 9.5, weight: .bold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 18, height: 18)
-                            .background(GitXTheme.subtleFill(scheme: scheme), in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .help(addHelp ?? lang.t("新建", "New"))
+                    GlassCircleIconButton(
+                        symbol: "plus",
+                        size: 22,
+                        iconSize: 10,
+                        help: addHelp ?? lang.t("新建", "New"),
+                        action: onAdd
+                    )
                 }
             }
             .padding(.horizontal, 4)
@@ -161,34 +159,32 @@ struct RepoRefDrawerView: View {
     }
 
     private func branchRow(_ branch: GitBranch) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: branch.isCurrent ? "checkmark.circle.fill" : (branch.isRemote ? "cloud" : "arrow.triangle.branch"))
-                .font(.system(size: 10))
-                .foregroundStyle(branch.isCurrent ? Color(hex: 0x10B981) : (branch.isRemote ? Color(hex: 0x3B82F6) : Color.secondary))
-                .frame(width: 12)
-            Text(branch.name)
-                .font(.system(size: 11.5, weight: branch.isCurrent ? .bold : .regular))
-                .foregroundStyle(branch.isCurrent ? Color.primary : Color.primary.opacity(0.84))
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Spacer(minLength: 2)
-            if branch.ahead > 0 {
-                Text("↑\(branch.ahead)")
-                    .font(.system(size: 9, weight: .bold, design: .rounded))
-                    .foregroundStyle(Color(hex: 0x3B82F6))
+        DrawerHoverRow(isActive: branch.isCurrent) {
+            HStack(spacing: 6.5) {
+                Image(systemName: branch.isCurrent ? "checkmark.circle.fill" : (branch.isRemote ? "cloud" : "arrow.triangle.branch"))
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(branch.isCurrent ? Color(hex: 0x10B981) : (branch.isRemote ? Color(hex: 0x3B82F6) : Color.secondary))
+                    .frame(width: 13)
+                Text(branch.name)
+                    .font(.system(size: 12, weight: branch.isCurrent ? .bold : .regular))
+                    .foregroundStyle(branch.isCurrent ? Color.primary : Color.primary.opacity(0.84))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 2)
+                if branch.ahead > 0 {
+                    Text("↑\(branch.ahead)")
+                        .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(Color(hex: 0x3B82F6))
+                }
+                if branch.behind > 0 {
+                    Text("↓\(branch.behind)")
+                        .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(Color(hex: 0x8B5CF6))
+                }
             }
-            if branch.behind > 0 {
-                Text("↓\(branch.behind)")
-                    .font(.system(size: 9, weight: .bold, design: .rounded))
-                    .foregroundStyle(Color(hex: 0x8B5CF6))
-            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5.5)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(
-            branch.isCurrent ? Color(hex: 0x10B981).opacity(scheme == .dark ? 0.16 : 0.11) : Color.clear,
-            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-        )
         .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
         .onTapGesture(count: 2) {
             if !branch.isCurrent {
@@ -223,19 +219,21 @@ struct RepoRefDrawerView: View {
     }
 
     private func stashRow(_ stash: GitStash) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: "archivebox.fill")
-                .font(.system(size: 9.5))
-                .foregroundStyle(Color(hex: 0x8B5CF6))
-                .frame(width: 12)
-            Text(stash.message)
-                .font(.system(size: 11))
-                .foregroundStyle(Color.primary.opacity(0.84))
-                .lineLimit(1)
-            Spacer(minLength: 2)
+        DrawerHoverRow(isActive: false) {
+            HStack(spacing: 6.5) {
+                Image(systemName: "archivebox.fill")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Color(hex: 0x8B5CF6))
+                    .frame(width: 13)
+                Text(stash.message)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color.primary.opacity(0.84))
+                    .lineLimit(1)
+                Spacer(minLength: 2)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5.5)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
         .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
         .onTapGesture {
             model.branchesSubTab = .stashes
@@ -251,19 +249,21 @@ struct RepoRefDrawerView: View {
     }
 
     private func tagRow(_ tag: GitTag) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: "tag.fill")
-                .font(.system(size: 9.5))
-                .foregroundStyle(Color(hex: 0xF59E0B))
-                .frame(width: 12)
-            Text(tag.name)
-                .font(.system(size: 11))
-                .foregroundStyle(Color.primary.opacity(0.84))
-                .lineLimit(1)
-            Spacer(minLength: 2)
+        DrawerHoverRow(isActive: false) {
+            HStack(spacing: 6.5) {
+                Image(systemName: "tag.fill")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Color(hex: 0xF59E0B))
+                    .frame(width: 13)
+                Text(tag.name)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color.primary.opacity(0.84))
+                    .lineLimit(1)
+                Spacer(minLength: 2)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5.5)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
         .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
         .contextMenu {
             Button(lang.t("推送标签", "Push Tag")) { Task { await model.pushTag(tag.name) } }
@@ -271,5 +271,24 @@ struct RepoRefDrawerView: View {
             Divider()
             Button(lang.t("删除标签", "Delete Tag"), role: .destructive) { Task { await model.deleteTag(tag.name) } }
         }
+    }
+}
+
+private struct DrawerHoverRow<Content: View>: View {
+    let isActive: Bool
+    @ViewBuilder let content: Content
+
+    @Environment(\.colorScheme) private var scheme
+    @State private var isHovered = false
+
+    var body: some View {
+        content
+            .background(
+                isActive
+                    ? Color(hex: 0x10B981).opacity(scheme == .dark ? 0.16 : 0.11)
+                    : (isHovered ? GitXTheme.subtleFill(scheme: scheme) : Color.clear),
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+            )
+            .onHover { isHovered = $0 }
     }
 }

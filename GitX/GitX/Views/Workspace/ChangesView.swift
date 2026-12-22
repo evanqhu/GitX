@@ -11,26 +11,34 @@ struct ChangesView: View {
             // Left: File status lists + isolated Commit Composer
             VStack(spacing: 10) {
                 HStack(spacing: 8) {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 6) {
                         Image(systemName: "magnifyingglass")
-                            .font(.system(size: 11))
+                            .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
                         TextField(lang.t("过滤文件...", "Filter files..."), text: $model.fileFilterText)
                             .textFieldStyle(.plain)
-                            .font(.system(size: 11.5))
+                            .font(.system(size: 12))
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .background(GitXTheme.subtleFill(scheme: scheme), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .padding(.horizontal, 10)
+                    .frame(height: 30)
+                    .background(GitXTheme.cardSurface(scheme: scheme), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .strokeBorder(GitXTheme.cardBorder(scheme: scheme), lineWidth: 1)
+                    }
 
                     Button {
                         model.useTreeView.toggle()
                     } label: {
                         Image(systemName: model.useTreeView ? "list.bullet" : "folder")
-                            .font(.system(size: 11.5, weight: .medium))
+                            .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(.secondary)
-                            .frame(width: 26, height: 26)
-                            .background(GitXTheme.subtleFill(scheme: scheme), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            .frame(width: 30, height: 30)
+                            .background(GitXTheme.cardSurface(scheme: scheme), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .strokeBorder(GitXTheme.cardBorder(scheme: scheme), lineWidth: 1)
+                            }
                     }
                     .buttonStyle(.plain)
                     .help(model.useTreeView ? lang.t("切换为平铺列表", "Switch to Flat List") : lang.t("切换为目录树视图", "Switch to Tree View"))
@@ -69,7 +77,7 @@ struct ChangesView: View {
             .padding(.leading, 16)
             .padding(.trailing, 8)
             .padding(.bottom, 14)
-            .frame(minWidth: 280, idealWidth: 340, maxWidth: 460)
+            .frame(minWidth: 300, idealWidth: 360, maxWidth: 480)
 
             // Right: Native Virtualized Diff Viewer
             VStack(alignment: .leading, spacing: 0) {
@@ -154,8 +162,11 @@ struct ChangesView: View {
                 Spacer()
                 if !files.isEmpty {
                     Button(bulkTitle, action: bulkAction)
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(accent)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3.5)
+                        .background(accent.opacity(0.12), in: Capsule())
                         .buttonStyle(.plain)
                 }
             }
@@ -203,8 +214,16 @@ struct ChangesView: View {
         let isSelected = model.selectedFile?.path == file.path && model.selectedFileIsStaged == staged
         let kind = file.displayKind(forStaged: staged)
 
-        return HStack(spacing: 7) {
-            Button {
+        return ChangeFileRowView(
+            file: file,
+            kind: kind,
+            kindColor: badgeColor(for: kind),
+            staged: staged,
+            isSelected: isSelected,
+            accentColor: GitXTheme.accentColor(for: model.repository.accentIndex),
+            showDirectory: !file.directoryPath.isEmpty && !model.useTreeView,
+            indent: indent,
+            onToggleStage: {
                 Task {
                     if staged {
                         await model.unstageFile(file)
@@ -212,77 +231,17 @@ struct ChangesView: View {
                         await model.stageFile(file)
                     }
                 }
-            } label: {
-                Image(systemName: staged ? "checkmark.square.fill" : "square")
-                    .font(.system(size: 13))
-                    .foregroundStyle(staged ? Color(hex: 0x10B981) : .secondary)
-            }
-            .buttonStyle(.plain)
-            .help(staged ? lang.t("取消暂存", "Unstage") : lang.t("暂存文件", "Stage File"))
-
-            Text(kind.label)
-                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                .foregroundStyle(.white)
-                .frame(width: 16, height: 16)
-                .background(badgeColor(for: kind), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text(file.fileName)
-                    .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
-                    .lineLimit(1)
-                if !file.directoryPath.isEmpty && !model.useTreeView {
-                    Text(file.directoryPath)
-                        .font(.system(size: 9.5))
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
-                        .truncationMode(.head)
-                }
-            }
-
-            Spacer(minLength: 4)
-
-            if !staged {
-                Button {
-                    filePendingDiscard = file
-                } label: {
-                    Image(systemName: "arrow.uturn.backward")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(4)
-                }
-                .buttonStyle(.plain)
-                .help(file.isUntracked ? lang.t("移到废纸篓", "Move to Trash") : lang.t("丢弃改动", "Discard Changes"))
-            }
-        }
-        .padding(.leading, indent + 6)
-        .padding(.trailing, 6)
-        .padding(.vertical, 5)
-        .background {
-            if isSelected {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(GitXTheme.accentColor(for: model.repository.accentIndex).opacity(0.15))
-            }
-        }
-        .contentShape(Rectangle())
-        .onTapGesture {
-            model.selectFile(file, staged: staged)
-        }
-        .contextMenu {
-            Button(staged ? lang.t("取消暂存", "Unstage") : lang.t("暂存文件", "Stage File")) {
-                Task {
-                    if staged { await model.unstageFile(file) } else { await model.stageFile(file) }
-                }
-            }
-            if !staged {
-                Button(file.isUntracked ? lang.t("移到废纸篓", "Move to Trash") : lang.t("丢弃改动", "Discard Changes"), role: .destructive) {
-                    filePendingDiscard = file
-                }
-            }
-            Divider()
-            Button(lang.t("复制相对路径", "Copy Relative Path")) {
+            },
+            onDiscard: {
+                filePendingDiscard = file
+            },
+            onSelect: {
+                model.selectFile(file, staged: staged)
+            },
+            onCopyPath: {
                 model.copyToClipboard(file.path, label: lang.t("已复制路径", "Copied path"))
             }
-        }
+        )
     }
 
     private func badgeColor(for kind: GitChangeKind) -> Color {
@@ -336,21 +295,40 @@ private struct CommitComposerView: View {
             TextField(lang.t("摘要（如 feat(ui): 优化仓库卡片状态）", "Summary (e.g. feat(ui): refine repo card status)"), text: $model.commitSummary)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12.5, weight: .medium))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .background(GitXTheme.subtleFill(scheme: scheme), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .padding(.horizontal, 11)
+                .padding(.vertical, 8.5)
+                .background(GitXTheme.subtleFill(scheme: scheme), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(GitXTheme.cardBorder(scheme: scheme), lineWidth: 1)
+                }
                 .onSubmit {
                     if model.canCommit {
                         Task { await model.submitCommit() }
                     }
                 }
 
-            TextEditor(text: $model.commitBody)
-                .font(.system(size: 11.5))
-                .scrollContentBackground(.hidden)
-                .frame(height: 54)
-                .padding(6)
-                .background(GitXTheme.subtleFill(scheme: scheme), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            ZStack(alignment: .topLeading) {
+                TextEditor(text: $model.commitBody)
+                    .font(.system(size: 12))
+                    .scrollContentBackground(.hidden)
+                    .frame(height: 76)
+                    .padding(6)
+
+                if model.commitBody.isEmpty {
+                    Text(lang.t("详细描述（可选）", "Extended description (optional)"))
+                        .font(.system(size: 12))
+                        .foregroundStyle(.tertiary)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 10)
+                        .allowsHitTesting(false)
+                }
+            }
+            .background(GitXTheme.subtleFill(scheme: scheme), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(GitXTheme.cardBorder(scheme: scheme), lineWidth: 1)
+            }
 
             HStack(spacing: 12) {
                 Toggle("Amend", isOn: Binding(
@@ -358,11 +336,11 @@ private struct CommitComposerView: View {
                     set: { val in Task { await model.toggleAmend(val) } }
                 ))
                 .toggleStyle(.checkbox)
-                .font(.system(size: 11))
+                .font(.system(size: 11.5))
 
                 Toggle(lang.t("提交后推送", "Push after commit"), isOn: $model.pushAfterCommit)
                     .toggleStyle(.checkbox)
-                    .font(.system(size: 11))
+                    .font(.system(size: 11.5))
 
                 Spacer()
 
@@ -370,22 +348,99 @@ private struct CommitComposerView: View {
                     Task { await model.submitCommit() }
                 } label: {
                     Text(model.isAmend ? lang.t("修补提交", "Amend") : (model.pushAfterCommit ? lang.t("提交并推送", "Commit & Push") : lang.t("提交", "Commit")))
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 6)
-                        .background(
-                            model.canCommit
-                                ? AnyShapeStyle(GitXTheme.accentGradient(for: model.repository.accentIndex))
-                                : AnyShapeStyle(Color.secondary.opacity(0.35)),
-                            in: Capsule()
-                        )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(GlassPrimaryButtonStyle(accentIndex: model.repository.accentIndex, size: .regular))
                 .disabled(!model.canCommit)
                 .keyboardShortcut(.return, modifiers: .command)
             }
         }
-        .glassCard(cornerRadius: 14, padding: 12)
+        .glassCard(cornerRadius: 14, padding: 13)
+    }
+}
+
+private struct ChangeFileRowView: View {
+    let file: GitFileChange
+    let kind: GitChangeKind
+    let kindColor: Color
+    let staged: Bool
+    let isSelected: Bool
+    let accentColor: Color
+    let showDirectory: Bool
+    let indent: CGFloat
+    let onToggleStage: () -> Void
+    let onDiscard: () -> Void
+    let onSelect: () -> Void
+    let onCopyPath: () -> Void
+
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.appLanguage) private var lang
+    @State private var isHovered = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button(action: onToggleStage) {
+                Image(systemName: staged ? "checkmark.square.fill" : "square")
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(staged ? Color(hex: 0x10B981) : .secondary)
+            }
+            .buttonStyle(.plain)
+            .help(staged ? lang.t("取消暂存", "Unstage") : lang.t("暂存文件", "Stage File"))
+
+            Text(kind.label)
+                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                .foregroundStyle(.white)
+                .frame(width: 18, height: 18)
+                .background(kindColor, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 1.5) {
+                Text(file.fileName)
+                    .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
+                    .lineLimit(1)
+                if showDirectory {
+                    Text(file.directoryPath)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                }
+            }
+
+            Spacer(minLength: 4)
+
+            if !staged {
+                Button(action: onDiscard) {
+                    Image(systemName: "arrow.uturn.backward")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(isHovered ? .primary : .secondary)
+                        .frame(width: 24, height: 24)
+                        .background(isHovered ? GitXTheme.subtleFill(scheme: scheme) : Color.clear, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .help(file.isUntracked ? lang.t("移到废纸篓", "Move to Trash") : lang.t("丢弃改动", "Discard Changes"))
+            }
+        }
+        .padding(.leading, indent + 6)
+        .padding(.trailing, 6)
+        .padding(.vertical, 6.5)
+        .background {
+            if isSelected {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(accentColor.opacity(0.15))
+            } else if isHovered {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(GitXTheme.subtleFill(scheme: scheme))
+            }
+        }
+        .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
+        .onTapGesture(perform: onSelect)
+        .contextMenu {
+            Button(staged ? lang.t("取消暂存", "Unstage") : lang.t("暂存文件", "Stage File"), action: onToggleStage)
+            if !staged {
+                Button(file.isUntracked ? lang.t("移到废纸篓", "Move to Trash") : lang.t("丢弃改动", "Discard Changes"), role: .destructive, action: onDiscard)
+            }
+            Divider()
+            Button(lang.t("复制相对路径", "Copy Relative Path"), action: onCopyPath)
+        }
     }
 }

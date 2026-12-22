@@ -43,16 +43,22 @@ struct DiffView: View {
                         Text("+\(totalAdditions)")
                             .font(.system(size: 11, weight: .bold, design: .monospaced))
                             .foregroundStyle(Color(hex: 0x10B981))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2.5)
+                            .background(Color(hex: 0x10B981).opacity(0.13), in: Capsule())
                     }
                     if totalDeletions > 0 {
                         Text("-\(totalDeletions)")
                             .font(.system(size: 11, weight: .bold, design: .monospaced))
                             .foregroundStyle(Color(hex: 0xEF4444))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2.5)
+                            .background(Color(hex: 0xEF4444).opacity(0.13), in: Capsule())
                     }
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
-                Divider()
+                GlassHairlineDivider()
             }
 
             if isLoading {
@@ -98,8 +104,8 @@ private enum DiffTableRow {
         case .binaryNotice: return 48
         case .truncationNotice: return 28
         case .fileBanner: return 26
-        case .hunkHeader: return 30
-        case .codeLine: return 20
+        case .hunkHeader: return 34
+        case .codeLine: return 22
         }
     }
 
@@ -113,9 +119,9 @@ private enum DiffTableRow {
 
 private enum DiffRenderCache {
     static let maxDisplayLineLength = 1500
-    static let monoFont = NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular)
-    static let monoBoldFont = NSFont.monospacedSystemFont(ofSize: 11.0, weight: .semibold)
-    static let lineNumberFont = NSFont.monospacedSystemFont(ofSize: 10.5, weight: .regular)
+    static let monoFont = NSFont.monospacedSystemFont(ofSize: 12.0, weight: .regular)
+    static let monoBoldFont = NSFont.monospacedSystemFont(ofSize: 11.5, weight: .semibold)
+    static let lineNumberFont = NSFont.monospacedSystemFont(ofSize: 11.0, weight: .regular)
     static let uiFont = NSFont.systemFont(ofSize: 11.5, weight: .medium)
     static let charAdvance: CGFloat = {
         let sample = "MMMMMMMMMM" as NSString
@@ -523,7 +529,7 @@ private final class DiffLineCellView: NSTableCellView {
         palette.gutterDivider.setFill()
         NSRect(x: DiffRenderCache.gutterWidth - 10, y: 0, width: 1, height: bounds.height).fill()
 
-        let yText: CGFloat = 2.5
+        let yText: CGFloat = 3.5
 
         // Old & New line numbers (right-aligned in gutter)
         let numAttrs: [NSAttributedString.Key: Any] = [
@@ -659,27 +665,27 @@ private final class DiffHunkHeaderCellView: NSTableCellView {
     private func configureButton(_ btn: NSButton, tint: NSColor, action: Selector) {
         btn.isBordered = false
         btn.wantsLayer = true
-        btn.layer?.cornerRadius = 9
+        btn.layer?.cornerRadius = 12
         btn.layer?.backgroundColor = tint.withAlphaComponent(0.13).cgColor
-        btn.font = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
+        btn.font = NSFont.systemFont(ofSize: 11, weight: .semibold)
         btn.contentTintColor = tint
         btn.target = self
         btn.action = action
         btn.attributedTitle = NSAttributedString(
             string: "  \(btn.title)  ",
             attributes: [
-                .font: NSFont.systemFont(ofSize: 10.5, weight: .semibold),
+                .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
                 .foregroundColor: tint
             ]
         )
-        btn.heightAnchor.constraint(equalToConstant: 20).isActive = true
+        btn.heightAnchor.constraint(equalToConstant: 24).isActive = true
     }
 
     private func applyButtonTitle(_ btn: NSButton, title: String, tint: NSColor) {
         btn.attributedTitle = NSAttributedString(
             string: "  \(title)  ",
             attributes: [
-                .font: NSFont.systemFont(ofSize: 10.5, weight: .semibold),
+                .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
                 .foregroundColor: tint
             ]
         )
