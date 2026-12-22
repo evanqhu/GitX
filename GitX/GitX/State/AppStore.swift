@@ -71,6 +71,13 @@ final class AppStore {
 
     private let persistence: RepoStorePersistence
     private var toastTask: Task<Void, Never>?
+    nonisolated(unsafe) private var appActiveObserver: NSObjectProtocol?
+
+    deinit {
+        if let appActiveObserver {
+            NotificationCenter.default.removeObserver(appActiveObserver)
+        }
+    }
 
     init(persistence: RepoStorePersistence = .shared) {
         self.persistence = persistence
@@ -105,6 +112,31 @@ final class AppStore {
 
         if NSApp != nil {
             applyAppearance()
+            appActiveObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.didBecomeActiveNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self, self.settings.autoRefreshEnabled else { return }
+                    self.handleAppDidBecomeActive()
+                }
+            }
+        }
+    }
+
+    func handleAppDidBecomeActive() {
+        var visibleRepoIds = Set<UUID>()
+        for session in windowSessions.values {
+            if case let .repository(repoId) = session.selectedDestination {
+                visibleRepoIds.insert(repoId)
+            }
+        }
+        for repoId in visibleRepoIds {
+            guard let model = workspaceCache[repoId] else { continue }
+            Task {
+                await model.syncIfStale()
+            }
         }
     }
 
@@ -685,6 +717,17 @@ final class AppStore {
 
     func saveSettings() {
         persistence.saveSettings(settings)
+        syncWatchersWithSettings()
+    }
+
+    private func syncWatchersWithSettings() {
+        for model in workspaceCache.values {
+            if settings.autoRefreshEnabled {
+                model.startWatchingIfNeeded()
+            } else {
+                model.stopWatching()
+            }
+        }
     }
 
     // MARK: - Toast

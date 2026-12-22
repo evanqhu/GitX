@@ -189,6 +189,15 @@ struct HistoryView: View {
         .task {
             await model.loadHistoryIfNeeded()
         }
+        .task(id: model.repository.id) {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(60))
+                guard !Task.isCancelled else { break }
+                if NSApp?.isActive != false && !model.commits.isEmpty {
+                    model.rebuildLocalizedRelativeDates(for: lang)
+                }
+            }
+        }
     }
 
     private var graphColumnWidth: CGFloat {

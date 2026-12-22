@@ -164,6 +164,10 @@ final class RepositoryWorkspaceModel {
     private var diffLoadTask: Task<Void, Never>?
     private var commitSelectTask: Task<Void, Never>?
     private var commitFileDiffTask: Task<Void, Never>?
+    private var lastKnownRefsFingerprint: String?
+    private var lastAutoSyncAt: Date = .distantPast
+    private var pendingWatcherKinds: DirectoryChangeKind = []
+    private var isAutoSyncing: Bool = false
 
     init(repository: SavedRepository, appStore: AppStore) {
         self.repository = repository
@@ -176,17 +180,79 @@ final class RepositoryWorkspaceModel {
     func startWatchingIfNeeded() {
         guard appStore?.settings.autoRefreshEnabled == true else { return }
         guard watcher == nil, GitService.isGitRepository(at: repository.path) else { return }
-        watcher = DirectoryWatcher(path: repository.path) { [weak self] in
+        let gitDirPath = GitService.resolveGitDirectory(at: repository.path)
+        watcher = DirectoryWatcher(path: repository.path, gitDirPath: gitDirPath) { [weak self] kinds in
             Task { @MainActor [weak self] in
-                guard let self, !self.isBusy else { return }
-                await self.refreshStatusAndChanges()
+                await self?.handleWatcherEvent(kinds)
             }
         }
+    }
+
+    private func handleWatcherEvent(_ kinds: DirectoryChangeKind) async {
+        pendingWatcherKinds.formUnion(kinds)
+        guard !isBusy, !isAutoSyncing else { return }
+        await drainPendingWatcherEvents()
+    }
+
+    private func drainPendingWatcherEvents() async {
+        guard !isBusy, !isAutoSyncing, !pendingWatcherKinds.isEmpty else { return }
+        isAutoSyncing = true
+        defer { isAutoSyncing = false }
+
+        while !pendingWatcherKinds.isEmpty && !isBusy {
+            let kinds = pendingWatcherKinds
+            pendingWatcherKinds = []
+            await performExternalSync(includeGitMetadata: kinds.contains(.gitMetadata))
+        }
+    }
+
+    /// Lightweight freshness check used when returning to the app or switching back to an open tab.
+    func syncIfStale(force: Bool = false, cooldown: TimeInterval = 1.5) async {
+        guard hasLoadedInitial, !isBusy, !isAutoSyncing else { return }
+        if !force && Date().timeIntervalSince(lastAutoSyncAt) < cooldown {
+            return
+        }
+        isAutoSyncing = true
+        defer { isAutoSyncing = false }
+
+        await performExternalSync(includeGitMetadata: true)
+
+        if selectedTab == .history && !commits.isEmpty {
+            rebuildLocalizedRelativeDates(for: L10n.current)
+        }
+
+        if !pendingWatcherKinds.isEmpty && !isBusy {
+            let remaining = pendingWatcherKinds
+            pendingWatcherKinds = []
+            await performExternalSync(includeGitMetadata: remaining.contains(.gitMetadata))
+        }
+    }
+
+    private func performExternalSync(includeGitMetadata: Bool) async {
+        lastAutoSyncAt = Date()
+        await refreshStatusAndChanges()
+        guard !statusSummary.isMissing else { return }
+
+        let headChanged = statusSummary.lastCommitHash != nil && statusSummary.lastCommitHash != commits.first?.hash
+        guard includeGitMetadata || headChanged else { return }
+
+        let newFingerprint = await GitService.refsFingerprint(
+            at: repository.path,
+            currentBranch: statusSummary.currentBranch
+        )
+        guard newFingerprint != lastKnownRefsFingerprint else { return }
+        lastKnownRefsFingerprint = newFingerprint
+
+        if historyLoadedOnce || selectedTab == .history {
+            await loadHistory(reset: true, preserveSelection: true)
+        }
+        await loadBranchesAndMeta(force: true)
     }
 
     func stopWatching() {
         watcher?.stop()
         watcher = nil
+        pendingWatcherKinds = []
         diffLoadTask?.cancel()
         commitSelectTask?.cancel()
         commitFileDiffTask?.cancel()
@@ -255,10 +321,15 @@ final class RepositoryWorkspaceModel {
 
     // MARK: - Loading & Refresh
 
-    /// Loads once for a cached workspace instance; subsequent tab switches return immediately.
+    /// Loads once for a cached workspace instance; subsequent tab switches trigger a lightweight freshness check.
     func loadInitialIfNeeded() async {
         if hasLoadedInitial {
             startWatchingIfNeeded()
+            if appStore?.settings.autoRefreshEnabled == true {
+                Task { [weak self] in
+                    await self?.syncIfStale()
+                }
+            }
             return
         }
         await loadInitial()
@@ -274,6 +345,11 @@ final class RepositoryWorkspaceModel {
         if let fetchedBranches = try? await branchesTask {
             branches = fetchedBranches
         }
+        lastKnownRefsFingerprint = await GitService.refsFingerprint(
+            at: repository.path,
+            currentBranch: statusSummary.currentBranch
+        )
+        lastAutoSyncAt = Date()
         startWatchingIfNeeded()
         Task { [weak self] in
             await self?.loadRefDrawerMeta()
@@ -301,6 +377,13 @@ final class RepositoryWorkspaceModel {
         case .stats:
             await loadStats(force: true)
         }
+        if !statusSummary.isMissing {
+            lastKnownRefsFingerprint = await GitService.refsFingerprint(
+                at: repository.path,
+                currentBranch: statusSummary.currentBranch
+            )
+        }
+        lastAutoSyncAt = Date()
     }
 
     func refreshStatusAndChanges() async {
@@ -376,10 +459,22 @@ final class RepositoryWorkspaceModel {
         defer {
             isBusy = false
             busyMessage = ""
+            if !pendingWatcherKinds.isEmpty {
+                Task { [weak self] in
+                    await self?.drainPendingWatcherEvents()
+                }
+            }
         }
         do {
             try await operation()
             await refreshStatusAndChanges()
+            if !statusSummary.isMissing {
+                lastKnownRefsFingerprint = await GitService.refsFingerprint(
+                    at: repository.path,
+                    currentBranch: statusSummary.currentBranch
+                )
+            }
+            lastAutoSyncAt = Date()
             appStore?.showToast(L10n.t("\(label)完成", "\(label) completed"))
         } catch {
             errorMessage = error.localizedDescription
@@ -488,6 +583,11 @@ final class RepositoryWorkspaceModel {
         defer {
             isBusy = false
             busyMessage = ""
+            if !pendingWatcherKinds.isEmpty {
+                Task { [weak self] in
+                    await self?.drainPendingWatcherEvents()
+                }
+            }
         }
 
         do {
@@ -506,6 +606,13 @@ final class RepositoryWorkspaceModel {
             if historyLoadedOnce {
                 await loadHistory(reset: true)
             }
+            if !statusSummary.isMissing {
+                lastKnownRefsFingerprint = await GitService.refsFingerprint(
+                    at: repository.path,
+                    currentBranch: statusSummary.currentBranch
+                )
+            }
+            lastAutoSyncAt = Date()
             Task { await appStore?.loadGlobalStats(force: true) }
         } catch {
             errorMessage = error.localizedDescription
@@ -564,10 +671,13 @@ final class RepositoryWorkspaceModel {
         }
     }
 
-    func loadHistory(reset: Bool = false) async {
+    func loadHistory(reset: Bool = false, preserveSelection: Bool = false) async {
         if isLoadingHistory { return }
         isLoadingHistory = true
         defer { isLoadingHistory = false }
+
+        let previousCommitHash = reset ? selectedCommit?.hash : nil
+        let wasSelectingUncommitted = reset && isSelectingUncommittedInHistory
 
         let skip = reset ? 0 : commits.count
         let pageSize = 200
@@ -614,15 +724,36 @@ final class RepositoryWorkspaceModel {
             hasMoreCommits = fetched.count == pageSize
             historyLoadedOnce = true
 
-            if reset && !changes.isEmpty && isSelectingUncommittedInHistory {
-                selectUncommittedInHistory()
-            } else if reset, let first = commits.first {
-                selectCommit(first)
-            } else if reset {
-                isSelectingUncommittedInHistory = false
-                selectedCommit = nil
-                selectedCommitFiles = []
-                selectedCommitDiffFiles = []
+            if reset {
+                if preserveSelection {
+                    if wasSelectingUncommitted && !changes.isEmpty {
+                        selectUncommittedInHistory()
+                    } else if let previousCommitHash,
+                              let matching = commits.first(where: { $0.hash == previousCommitHash }) {
+                        // Refresh commit metadata (e.g. moved branch/tag badges) without disrupting files/diff pane.
+                        isSelectingUncommittedInHistory = false
+                        selectedCommit = matching
+                        if selectedCommitFiles.isEmpty {
+                            selectCommit(matching)
+                        }
+                    } else if let first = commits.first {
+                        selectCommit(first)
+                    } else {
+                        isSelectingUncommittedInHistory = false
+                        selectedCommit = nil
+                        selectedCommitFiles = []
+                        selectedCommitDiffFiles = []
+                    }
+                } else if !changes.isEmpty && wasSelectingUncommitted {
+                    selectUncommittedInHistory()
+                } else if let first = commits.first {
+                    selectCommit(first)
+                } else {
+                    isSelectingUncommittedInHistory = false
+                    selectedCommit = nil
+                    selectedCommitFiles = []
+                    selectedCommitDiffFiles = []
+                }
             }
         } catch {
             appStore?.showToast(L10n.t("加载历史失败：\(error.localizedDescription)", "Failed to load history: \(error.localizedDescription)"), isError: true)

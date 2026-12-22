@@ -73,6 +73,7 @@ struct RepositoryStatusSummary: Equatable, Sendable {
     var behindCount: Int
     var isMissing: Bool
     var isDetachedHead: Bool
+    var lastCommitHash: String?
     var lastCommitSubject: String?
     var lastCommitDate: Date?
     var remoteURL: String?
@@ -88,6 +89,7 @@ struct RepositoryStatusSummary: Equatable, Sendable {
         behindCount: Int = 0,
         isMissing: Bool = false,
         isDetachedHead: Bool = false,
+        lastCommitHash: String? = nil,
         lastCommitSubject: String? = nil,
         lastCommitDate: Date? = nil,
         remoteURL: String? = nil
@@ -102,6 +104,7 @@ struct RepositoryStatusSummary: Equatable, Sendable {
         self.behindCount = behindCount
         self.isMissing = isMissing
         self.isDetachedHead = isDetachedHead
+        self.lastCommitHash = lastCommitHash
         self.lastCommitSubject = lastCommitSubject
         self.lastCommitDate = lastCommitDate
         self.remoteURL = remoteURL

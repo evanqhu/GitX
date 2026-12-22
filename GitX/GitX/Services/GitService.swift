@@ -158,6 +158,44 @@ enum GitService {
         return FileManager.default.fileExists(atPath: gitPath)
     }
 
+    /// Resolves the actual `.git` directory path, including Git worktrees and submodules where `.git` is a pointer file.
+    static func resolveGitDirectory(at path: String) -> String? {
+        let gitPath = (path as NSString).appendingPathComponent(".git")
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: gitPath, isDirectory: &isDir) else {
+            return nil
+        }
+        if isDir.boolValue {
+            return URL(fileURLWithPath: gitPath).standardizedFileURL.path
+        }
+        guard let content = try? String(contentsOfFile: gitPath, encoding: .utf8) else {
+            return nil
+        }
+        for rawLine in content.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard line.lowercased().hasPrefix("gitdir:") else { continue }
+            let target = line.dropFirst("gitdir:".count).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !target.isEmpty else { continue }
+            if target.hasPrefix("/") {
+                return URL(fileURLWithPath: target).standardizedFileURL.path
+            }
+            return URL(fileURLWithPath: path).appendingPathComponent(target).standardizedFileURL.path
+        }
+        return nil
+    }
+
+    /// Returns a lightweight fingerprint covering HEAD, branches, remotes, tags, and stashes.
+    static func refsFingerprint(at path: String, currentBranch: String) async -> String {
+        guard let result = try? await GitRunner.shared.run(
+            args: ["show-ref", "--head"],
+            in: path,
+            allowFailure: true
+        ) else {
+            return currentBranch
+        }
+        return "\(currentBranch)\n\(result.stdout)"
+    }
+
     /// Runs a single `git status --porcelain=v2 --branch -z` together with `log -1` and `remote get-url origin`.
     static func workspaceSnapshot(at path: String) async -> (summary: RepositoryStatusSummary, changes: [GitFileChange]) {
         guard isGitRepository(at: path) else {
@@ -170,7 +208,7 @@ enum GitService {
                 allowFailure: true
             )
             async let lastCommitResult = GitRunner.shared.run(
-                args: ["log", "-1", "--format=%ct%x1f%s"],
+                args: ["log", "-1", "--format=%H%x1f%ct%x1f%s"],
                 in: path,
                 allowFailure: true
             )
@@ -200,16 +238,20 @@ enum GitService {
                 }
             }
 
+            var lastHash: String?
             var lastDate: Date?
             var lastSubject: String?
             if lastCommit.succeeded {
                 let text = lastCommit.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-                let pieces = text.split(separator: "\u{1f}", maxSplits: 1).map(String.init)
-                if let ts = pieces.first.flatMap(TimeInterval.init) {
+                let pieces = text.split(separator: "\u{1f}", maxSplits: 2).map(String.init)
+                if let hash = pieces.first, !hash.isEmpty {
+                    lastHash = hash
+                }
+                if pieces.count > 1, let ts = TimeInterval(pieces[1]) {
                     lastDate = Date(timeIntervalSince1970: ts)
                 }
-                if pieces.count > 1 {
-                    lastSubject = pieces[1]
+                if pieces.count > 2 {
+                    lastSubject = pieces[2]
                 }
             }
 
@@ -226,6 +268,7 @@ enum GitService {
                 behindCount: parsed.behind,
                 isMissing: false,
                 isDetachedHead: parsed.isDetachedHead,
+                lastCommitHash: lastHash,
                 lastCommitSubject: lastSubject,
                 lastCommitDate: lastDate,
                 remoteURL: (remoteURL?.isEmpty == false) ? remoteURL : nil
