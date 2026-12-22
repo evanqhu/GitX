@@ -527,3 +527,59 @@ struct MultiWindowTabTransferTests {
         #expect(sidebarDecoded?.repoId == r3.id)
     }
 }
+
+@MainActor
+struct AppLanguageSettingsTests {
+    @Test func switchesPersistsAndDecodesLegacySettings() throws {
+        let tempDir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("GitXLangTest-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            L10n.current = .zhHans
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let persistence = RepoStorePersistence(baseDirectory: tempDir)
+
+        // Default language is Simplified Chinese
+        let initialStore = AppStore(persistence: persistence)
+        #expect(initialStore.settings.language == .zhHans)
+        #expect(L10n.current == .zhHans)
+
+        // Switch to English and verify persistence + L10n sync
+        initialStore.setLanguage(.en)
+        #expect(initialStore.settings.language == .en)
+        #expect(L10n.current == .en)
+        #expect(persistence.loadSettings().language == .en)
+
+        // Switch back to Chinese and verify persistence + L10n sync
+        initialStore.setLanguage(.zhHans)
+        #expect(initialStore.settings.language == .zhHans)
+        #expect(L10n.current == .zhHans)
+        #expect(persistence.loadSettings().language == .zhHans)
+
+        // Legacy settings.json without `language` field decodes cleanly without losing existing prefs
+        let legacyJSON = """
+        {
+            "themeMode": "dark",
+            "autoRefreshEnabled": false,
+            "showCompactDashboard": true
+        }
+        """
+        let settingsURL = tempDir.appendingPathComponent("settings.json")
+        try Data(legacyJSON.utf8).write(to: settingsURL)
+
+        let decodedLegacy = persistence.loadSettings()
+        #expect(decodedLegacy.themeMode == .dark)
+        #expect(decodedLegacy.autoRefreshEnabled == false)
+        #expect(decodedLegacy.showCompactDashboard == true)
+        #expect(decodedLegacy.language == .zhHans)
+
+        // DateDisplay emits localized month and full date strings
+        let sampleDate = Date(timeIntervalSince1970: 1_705_276_800) // 2024-01-15 UTC
+        #expect(DateDisplay.monthLabel(from: sampleDate, language: .zhHans).contains("月"))
+        #expect(DateDisplay.monthLabel(from: sampleDate, language: .en) == "Jan")
+        #expect(DateDisplay.fullDateString(from: sampleDate, language: .zhHans).contains("年"))
+        #expect(DateDisplay.fullDateString(from: sampleDate, language: .en).contains("2024"))
+    }
+}
