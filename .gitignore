@@ -24,3 +24,23 @@ build/
 # Swift Package Manager
 .swiftpm/
 Package.resolved
+
+# Local packaging & release artifacts
+doc/GitX/
+*.dmg
+*.pkg
+*.app
+*.xcarchive
+
+# Secrets, keys & local env
+.env
+.env.*
+*.p8
+*.p12
+*.pem
+*.key
+*.keystore
+*.jks
+id_rsa
+*.mobileprovision
+*.provisionprofile

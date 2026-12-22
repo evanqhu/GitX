@@ -1,0 +1,185 @@
+# GitX
+
+<p align="center">
+  <strong>A lightweight, modern native macOS Git client built with SwiftUI &amp; AppKit.</strong><br/>
+  A fast, low-memory, frosted-glass alternative to Sourcetree.
+</p>
+
+<p align="center">
+  <img alt="Platform" src="https://img.shields.io/badge/platform-macOS%2015.5%2B-0A84FF?style=flat-square&logo=apple">
+  <img alt="Swift" src="https://img.shields.io/badge/Swift-5%20%7C%20SwiftUI%20%2B%20AppKit-F05138?style=flat-square&logo=swift">
+  <img alt="License" src="https://img.shields.io/badge/license-MIT-22C55E?style=flat-square">
+</p>
+
+<p align="center">
+  <strong>English</strong> | <a href="README.zh-CN.md">简体中文</a>
+</p>
+
+<p align="center">
+  <img src="docs/images/gitx-ui.jpg" alt="GitX Modern Frosted-Glass macOS Interface" width="100%">
+</p>
+
+---
+
+## Why GitX?
+
+Existing macOS Git clients like Sourcetree often suffer from dated interfaces and heavy memory consumption when multiple repositories stay open. **GitX** is engineered from the ground up with native SwiftUI, targeted AppKit virtualization, and the system `git` CLI to stay fast, crisp, and effortless.
+
+### 1. Ultra-Low Memory Footprint (~76–100 MB vs. Sourcetree's 1.43 GB)
+
+In side-by-side daily usage, GitX uses roughly **10×–18× less RAM** than Sourcetree (typically ~76 MB to just over 100 MB):
+
+<table>
+  <tr>
+    <th align="center">GitX (Native SwiftUI + AppKit)</th>
+    <th align="center">Sourcetree</th>
+  </tr>
+  <tr>
+    <td align="center">
+      <img src="docs/images/memory-gitx.png" alt="GitX Memory Usage: 76 MB" width="400"><br/>
+      <strong>76 MB</strong>
+    </td>
+    <td align="center">
+      <img src="docs/images/memory-sourcetree.png" alt="Sourcetree Memory Usage: 1.43 GB" width="400"><br/>
+      <strong>1.43 GB</strong>
+    </td>
+  </tr>
+</table>
+
+### 2. Modern Native macOS Interface
+
+GitX replaces cluttered legacy panels with a refined **frosted-glass design system**, ambient canvas accents, seamless Light / Dark / System themes (`⇧⌘D`), crisp typography, custom per-repository icons, and an uncluttered workspace layout that feels right at home on modern macOS.
+
+### At a Glance: GitX vs. Sourcetree
+
+| Feature | GitX | Sourcetree |
+| :--- | :--- | :--- |
+| **Memory Usage** | **~76–100 MB** (measured at 76 MB) | **1.43 GB** in the same workload |
+| **UI & Theming** | Modern frosted-glass UI, ambient accents, Light/Dark/System themes, custom repo icons | Legacy desktop layout |
+| **Multi-Window & Tabs** | Pinned tabs, `⌃Tab` MRU switch, drag-to-tear-off windows & cross-window tab transfer | Standard window tabs |
+| **Diff Rendering** | AppKit `NSTableView`-virtualized diff view, inline word highlights, fast large-file truncation | Standard diff viewer |
+| **Built-in Analytics** | Global & per-repo 53-week Contribution Heatmap, streaks, trends, contributors & hot files | Not built-in |
+| **AI Commit Messages** | Built-in support for Ollama (local), OpenAI, DeepSeek & custom compatible APIs | Not built-in |
+| **Real-Time Sync** | Smart `FSEvents` classification (worktree vs. `.git` metadata), preserves selection | Basic polling / refresh |
+| **Sourcetree Migration** | One-click import of repositories & folder groups from `browser.plist` | — |
+| **Bilingual UI** | Instant runtime switch between English & Simplified Chinese | System-level only |
+
+---
+
+## Core Features
+
+- **One-Click Sourcetree Migration & Organization**: Import existing repositories and folder groups directly from `~/Library/Application Support/SourceTree/browser.plist`, batch-scan folders, clone from URLs, organize with drag-and-drop sidebar groups, assign custom repo icons, and jump anywhere with the `⌘K` Quick Switcher.
+- **Browser-Grade Multi-Tab & Multi-Window**: Keep active repositories pinned in the top tab bar, bounce between recent projects with `⌃Tab`, step across tabs with `⇧⌘[` / `⇧⌘]`, drag any tab out to tear off a standalone window, or drop tabs across windows with live highlight feedback.
+- **Visual Commit Graph & Full Git Workflow**:
+  - Interactive topological multi-branch commit graph with a pinned real-time **Working Copy (WIP)** row.
+  - Collapsible Branch / Stash / Tag drawer (`⌥⌘B`).
+  - File-level and **hunk-level** stage, unstage, and discard with inline word-level diff highlights.
+  - Virtualized `NSTableView` diff viewer built for large files, plus fast truncation previews for oversized untracked files.
+  - Amend, Cherry-pick, Revert, Reset, Merge, Pull (with optional rebase), Push (with tags / force-with-lease), Fetch (prune), and one-click **Fetch All** (`⇧⌘F`).
+- **Smart Real-Time Refresh (`FSEvents`)**: Native macOS `FSEvents` watcher that separates worktree edits from `.git` metadata updates, ignores transient `.lock` / `objects/` churn, automatically syncs external CLI/IDE commits, and preserves your active commit selection.
+- **Contribution Analytics & Insights**: Dedicated Global and per-repository dashboards powered by a single-`Canvas` 53-week Contribution Heatmap, current & longest streaks, 12-week commit trends, contributor breakdowns, and hot-file churn rankings.
+- **Built-in AI Commit Assistant**: Optional LLM integration supporting **Ollama (local)**, **OpenAI**, **DeepSeek**, and any custom OpenAI-compatible API endpoint to generate clean Conventional Commits messages straight from your staged diff.
+- **100% Native System `git` Compatibility**: Runs non-sandboxed and delegates Git operations to your system `git` CLI — seamlessly honoring existing SSH keys/agents, GPG signing, `~/.gitconfig`, Git Hooks, and Git LFS.
+- **Instant Bilingual UI**: Switch between English and Simplified Chinese on the fly in Settings (`⌘,`) with full persistence.
+
+---
+
+## Keyboard Shortcuts
+
+| Shortcut | Action |
+| :--- | :--- |
+| `⌘K` | Quick Switch Repository |
+| `⌃Tab` | Switch to Previous (MRU) Repository |
+| `⇧⌘[` / `⇧⌘]` | Previous / Next Open Tab |
+| `⇧⌘W` | Close Current Repository Tab |
+| `⌘1` / `⌘2` | Global Overview / Statistics |
+| `⌥1` / `⌥2` / `⌥3` / `⌥4` | Changes / History / Branches & Stashes / Repository Stats |
+| `⌘\` | Toggle Sidebar |
+| `⌥⌘B` | Show / Hide Branch Drawer |
+| `⇧⌘D` | Toggle Dark / Light Mode |
+| `⌘N` | New Window |
+| `⇧⌘O` | Add Local Repository |
+| `⇧⌘N` | Clone from URL |
+| `⌘R` | Refresh All Repositories |
+| `⇧⌘F` | Fetch All Repositories |
+| `⌘,` | Open Settings |
+
+---
+
+## Requirements & Installation
+
+### System Requirements
+
+- **macOS 15.5** or later
+- System `git` installed (pre-installed with Xcode Command Line Tools)
+- **Xcode 16+** (only required when building from source)
+
+### Option 1: Install from GitHub Releases (Recommended)
+
+1. Download the latest `GitX-v*.dmg` from the [Releases](https://github.com/zcnovice/GitX/releases) page.
+2. Open the `.dmg` and drag **GitX.app** into your `/Applications` folder.
+3. Because open-source builds may be distributed without Apple Developer ID notarization, if macOS displays *"cannot be verified"* or *"is damaged"* on first launch, remove the quarantine attribute and relaunch:
+
+```bash
+xattr -cr /Applications/GitX.app
+```
+
+### Option 2: Build from Source
+
+```bash
+git clone https://github.com/zcnovice/GitX.git
+cd GitX
+open GitX/GitX.xcodeproj
+```
+
+Select the **GitX** scheme in Xcode and press `⌘R` to build and run.
+
+Or build and run unit tests from the terminal:
+
+```bash
+xcodebuild test -project GitX/GitX.xcodeproj -scheme GitX
+```
+
+> **Note on App Sandbox**: GitX intentionally disables App Sandbox so it can invoke system `git`, read `~/.ssh` and `~/.gitconfig`, and execute repository Git Hooks without restriction.
+
+---
+
+## Project Structure
+
+```text
+GitX/
+├── GitX/
+│   ├── Assets.xcassets/       # AppIcon and AccentColor
+│   ├── DesignSystem/          # Theme.swift (frosted-glass tokens & reusable controls)
+│   ├── Models/                # AppSettings, ContributionStats, GitBranch, GitCommit, GitDiff, GitFileChange, Repository
+│   ├── Services/              # GitRunner, GitService, DiffParser, CommitGraphLayout, DirectoryWatcher,
+│   │                          # StatsService, AICommitService, SourcetreeImporter, RepoStorePersistence,
+│   │                          # RepoIconCache, Localization
+│   ├── State/                 # AppStore, WindowSession, RepositoryWorkspaceModel
+│   ├── Views/
+│   │   ├── Dashboard/         # GlobalDashboardView
+│   │   ├── Settings/          # SettingsView
+│   │   ├── Sheets/            # CloneRepoSheet, QuickSwitcherOverlay, RepoActionSheets, ScanReposSheet, SourcetreeImportSheet
+│   │   ├── Sidebar/           # SidebarView
+│   │   ├── Stats/             # ContributionHeatmapView, StatsDashboardView
+│   │   ├── Workspace/         # ActiveRepoTabBar, BranchesStashesView, ChangesView, DiffView, HistoryView,
+│   │   │                      # RepoRefDrawerView, RepositoryWorkspaceView
+│   │   └── MainView.swift
+│   ├── ContentView.swift
+│   ├── GitX.entitlements
+│   └── GitXApp.swift
+├── GitXTests/                 # Unit and integration tests
+├── GitXUITests/               # UI tests
+└── GitX.xcodeproj
+```
+
+---
+
+## Documentation & Contributing
+
+- [Changelog](CHANGELOG.md) — version history and recent improvements.
+- [Contributing Guide](CONTRIBUTING.md) — build setup, coding guidelines, and pull request checklist.
+
+## License
+
+This project is licensed under the **MIT License** — Copyright (c) 2026 zcnovice. See the [LICENSE](LICENSE) file for full details.

@@ -1,0 +1,184 @@
+# GitX
+
+<p align="center">
+  <strong>基于 SwiftUI &amp; AppKit 原生打造的轻量、现代化 macOS Git 客户端。</strong><br/>
+  更快、更省内存、毛玻璃视觉质感的 Sourcetree 替代方案。
+</p>
+
+<p align="center">
+  <img alt="Platform" src="https://img.shields.io/badge/platform-macOS%2015.5%2B-0A84FF?style=flat-square&logo=apple">
+  <img alt="Swift" src="https://img.shields.io/badge/Swift-5%20%7C%20SwiftUI%20%2B%20AppKit-F05138?style=flat-square&logo=swift">
+  <img alt="License" src="https://img.shields.io/badge/license-MIT-22C55E?style=flat-square">
+</p>
+
+<p align="center">
+  <a href="README.md">English</a> | <strong>简体中文</strong>
+</p>
+
+<p align="center">
+  <img src="docs/images/gitx-ui.jpg" alt="GitX 现代化毛玻璃 macOS 界面预览" width="100%">
+</p>
+
+---
+
+## 为什么选择 GitX？
+
+Sourcetree 等传统 macOS Git 客户端普遍存在界面老旧、多仓库驻留时内存暴涨的问题。**GitX** 从零基于原生 SwiftUI、关键路径 AppKit 虚拟化以及系统 `git` CLI 构建，兼顾极速响应、低内存占用与现代桌面视觉体验。
+
+### 1. 极致低内存占用（约 76–100+ MB vs. Sourcetree 1.43 GB）
+
+在真实日常多仓库使用场景下，GitX 的内存占用通常仅在 **76 MB～100 多 MB** 左右，相比 Sourcetree 降低约 **10～18 倍**：
+
+<table>
+  <tr>
+    <th align="center">GitX（原生 SwiftUI + AppKit）</th>
+    <th align="center">Sourcetree</th>
+  </tr>
+  <tr>
+    <td align="center">
+      <img src="docs/images/memory-gitx.png" alt="GitX 内存占用：76 MB" width="400"><br/>
+      <strong>76 MB</strong>
+    </td>
+    <td align="center">
+      <img src="docs/images/memory-sourcetree.png" alt="Sourcetree 内存占用：1.43 GB" width="400"><br/>
+      <strong>1.43 GB</strong>
+    </td>
+  </tr>
+</table>
+
+### 2. 更现代的 macOS 原生界面
+
+GitX 告别拥挤陈旧的传统多栏界面，采用全新的**毛玻璃设计系统（Frosted Glass）**、柔和环境光配色、浅色 / 深色 / 跟随系统三模式主题（`⇧⌘D`）、自定义仓库图标以及清晰的排版层次，天然融入现代 macOS 桌面审美。
+
+### 核心能力对比：GitX vs. Sourcetree
+
+| 对比维度 | GitX | Sourcetree |
+| :--- | :--- | :--- |
+| **内存占用** | **约 76–100+ MB**（实测 76 MB） | 同等场景下高达 **1.43 GB** |
+| **界面与主题** | 现代毛玻璃视觉、环境光背景、浅色/深色/系统主题、自定义仓库图标 | 传统桌面界面 |
+| **多窗口与标签** | 标签固定置顶、`⌃Tab` 秒切最近项目、拖拽撕离独立窗口与跨窗口移入 | 常规窗口标签页 |
+| **Diff 渲染性能** | AppKit `NSTableView` 虚拟化大文件 Diff、行内词级高亮、大未跟踪文件快速截断预览 | 常规 Diff 视图 |
+| **数据统计洞察** | 内置全局与单仓库 53 周提交热力图、连续提交天数、周趋势、贡献者与热点文件排行 | 无内置统计看板 |
+| **AI 提交信息** | 内置支持 Ollama 本地模型、OpenAI、DeepSeek 及自定义兼容接口生成规范提交信息 | 无内置能力 |
+| **实时自动刷新** | 原生 `FSEvents` 分类监听（工作区 vs. `.git` 元数据），自动同步外部提交并保留选区 | 基础刷新机制 |
+| **Sourcetree 迁移** | 一键读取 `browser.plist` 导入已有仓库及分组结构 | — |
+| **中英文双语** | 应用内实时切换简体中文 / English | 仅跟随系统 |
+
+---
+
+## 核心特性
+
+- **一键迁移 Sourcetree 与高效仓库管理**：支持直接从 `~/Library/Application Support/SourceTree/browser.plist` 导入已有仓库与文件夹分组；提供批量目录扫描、URL 克隆、侧边栏拖拽分组、自定义项目图标以及 `⌘K` 全局快速切换。
+- **浏览器级多标签与多窗口工作流**：顶部活跃标签栏支持固定置顶、`⌃Tab` 秒切最近仓库、`⇧⌘[` / `⇧⌘]` 切换相邻标签，还支持将标签直接**拖拽撕离为新窗口**或**跨窗口拖拽移入**（带目标窗口高亮提示）。
+- **可视化提交图谱与完整 Git 工作流**：
+  - 拓扑多分支提交图谱，内置实时置顶的**工作区未提交改动（WIP）**行。
+  - 可折叠的分支 / 贮藏 / 标签侧边栏（`⌥⌘B`）。
+  - 支持文件级与 **Hunk 代码块级** 暂存、取消暂存与丢弃改动，提供行内词级高亮。
+  - 基于 AppKit `NSTableView` 虚拟化的 Diff 渲染器，大文件滚动流畅；超大未跟踪文件自动快速截断预览。
+  - 支持 Amend、Cherry-pick、Revert、Reset、Merge、Pull（可选 Rebase）、Push（可选推送标签 / Force-with-lease）、Fetch（自动 prune）以及一键 **Fetch All**（`⇧⌘F`）。
+- **智能实时刷新（`FSEvents`）**：基于 macOS 原生 `FSEvents` 区分工作区文件变更与 `.git` 元数据变动，自动过滤 `.lock`、`objects/` 等瞬态噪声；在终端或 IDE 完成外部提交后自动同步并保留当前选中的提交记录。
+- **数据统计与提交热力图**：全局总览与单仓库统计看板，内置单 `Canvas` 绘制的 53 周贡献热力图、当前/最长连续提交天数、近 12 周提交趋势、贡献者分布及高频变更热点文件排行。
+- **内置 AI 提交信息助手**：可选接入 **Ollama（本地）**、**OpenAI**、**DeepSeek** 或任意兼容 OpenAI 格式的自定义接口，根据已暂存的 Diff 一键生成规范的 Conventional Commits 提交信息。
+- **100% 兼容系统原生 `git`**：采用非沙盒架构直接调用系统 `git` CLI，无缝沿用你本机的 SSH 密钥/代理、GPG 签名、`~/.gitconfig`、Git Hooks 与 Git LFS 配置。
+- **中英文双语实时切换**：在设置窗口（`⌘,`）中一键切换简体中文 / English，即切即生效并自动持久化。
+
+---
+
+## 常用快捷键
+
+| 快捷键 | 功能 |
+| :--- | :--- |
+| `⌘K` | 快速切换仓库 |
+| `⌃Tab` | 切换上一个最近访问的仓库 |
+| `⇧⌘[` / `⇧⌘]` | 上一个 / 下一个活跃标签 |
+| `⇧⌘W` | 关闭当前仓库标签 |
+| `⌘1` / `⌘2` | 全局总览 / 数据统计 |
+| `⌥1` / `⌥2` / `⌥3` / `⌥4` | 文件状态 / 提交历史 / 分支贮藏 / 仓库统计 |
+| `⌘\` | 显示 / 隐藏侧边栏 |
+| `⌥⌘B` | 显示 / 隐藏分支栏 |
+| `⇧⌘D` | 切换深色 / 浅色模式 |
+| `⌘N` | 新建窗口 |
+| `⇧⌘O` | 添加本地仓库 |
+| `⇧⌘N` | 从 URL 克隆仓库 |
+| `⌘R` | 刷新所有仓库状态 |
+| `⇧⌘F` | 一键全部 Fetch |
+| `⌘,` | 打开设置 |
+
+---
+
+## 运行环境与安装
+
+### 环境要求
+
+- **macOS 15.5** 及以上版本
+- 系统已安装 `git`（随 Xcode Command Line Tools 自动提供）
+- **Xcode 16+**（仅在从源码编译时需要）
+
+### 方式一：下载安装包（推荐）
+
+1. 前往 [GitHub Releases](https://github.com/zcnovice/GitX/releases) 下载最新版本的 `GitX-v*.dmg`。
+2. 打开 `.dmg`，将 **GitX.app** 拖入 `/Applications`（应用程序）目录。
+3. 由于开源安装包可能未经过苹果开发者账号公证（Notarization），首次打开若系统提示“无法验证开发者”或“应用已损坏”，在终端执行以下命令解除隔离属性即可正常打开：
+
+```bash
+xattr -cr /Applications/GitX.app
+```
+
+### 方式二：从源码编译运行
+
+```bash
+git clone https://github.com/zcnovice/GitX.git
+cd GitX
+open GitX/GitX.xcodeproj
+```
+
+在 Xcode 中选择 **GitX** Scheme，按 `⌘R` 编译并运行。
+
+也可以通过命令行运行单元与集成测试：
+
+```bash
+xcodebuild test -project GitX/GitX.xcodeproj -scheme GitX
+```
+
+> **关于 App Sandbox**：GitX 有意关闭了 App Sandbox，以便直接调用系统 `git`、读取 `~/.ssh` 与 `~/.gitconfig` 并完整执行仓库 Git Hooks。
+
+---
+
+## 目录结构
+
+```text
+GitX/
+├── GitX/
+│   ├── Assets.xcassets/       # 应用图标 AppIcon 与强调色
+│   ├── DesignSystem/          # Theme.swift（毛玻璃设计系统令牌与通用组件）
+│   ├── Models/                # AppSettings、ContributionStats、GitBranch、GitCommit、GitDiff、GitFileChange、Repository
+│   ├── Services/              # GitRunner、GitService、DiffParser、CommitGraphLayout、DirectoryWatcher、
+│   │                          # StatsService、AICommitService、SourcetreeImporter、RepoStorePersistence、
+│   │                          # RepoIconCache、Localization
+│   ├── State/                 # AppStore、WindowSession、RepositoryWorkspaceModel
+│   ├── Views/
+│   │   ├── Dashboard/         # GlobalDashboardView（全局总览）
+│   │   ├── Settings/          # SettingsView（设置窗口）
+│   │   ├── Sheets/            # 克隆、扫描、快速切换、Sourcetree 导入及各类操作弹窗
+│   │   ├── Sidebar/           # SidebarView（分组侧边栏）
+│   │   ├── Stats/             # ContributionHeatmapView、StatsDashboardView（统计与热力图）
+│   │   ├── Workspace/         # 活跃标签栏、分支贮藏、文件状态、Diff、提交历史、分支抽屉与工作区主视图
+│   │   └── MainView.swift
+│   ├── ContentView.swift
+│   ├── GitX.entitlements
+│   └── GitXApp.swift
+├── GitXTests/                 # 单元与端到端集成测试
+├── GitXUITests/               # UI 测试
+└── GitX.xcodeproj
+```
+
+---
+
+## 更新日志与参与贡献
+
+- [更新日志 (CHANGELOG.md)](CHANGELOG.md) — 查看版本演进与最新特性。
+- [贡献指南 (CONTRIBUTING.md)](CONTRIBUTING.md) — 了解构建步骤、提交规范与 PR 检查清单。
+
+## 开源协议
+
+本项目基于 **MIT License** 开源，版权所有 © 2026 zcnovice。完整条款请参阅 [LICENSE](LICENSE)。
