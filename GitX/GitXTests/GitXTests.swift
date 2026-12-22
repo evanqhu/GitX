@@ -1068,6 +1068,113 @@ struct ChangeListTests {
         #expect(stashes.count == 1)
         #expect(stashes[0].message.contains("Feature B WIP"))
     }
+
+    @Test func generatesUnifiedPatchForTrackedAndUntrackedFiles() async throws {
+        let tempBase = FileManager.default.temporaryDirectory
+            .appendingPathComponent("GitXPatchTest-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempBase, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempBase) }
+
+        let repoPath = tempBase.path
+        _ = try await GitRunner.shared.run(args: ["init", "-b", "main"], in: repoPath)
+        _ = try await GitRunner.shared.run(args: ["config", "user.name", "Tester"], in: repoPath)
+        _ = try await GitRunner.shared.run(args: ["config", "user.email", "tester@example.com"], in: repoPath)
+
+        try "hello\n".write(to: tempBase.appendingPathComponent("tracked.txt"), atomically: true, encoding: .utf8)
+        _ = try await GitRunner.shared.run(args: ["add", "tracked.txt"], in: repoPath)
+        _ = try await GitRunner.shared.run(args: ["commit", "-m", "initial"], in: repoPath)
+
+        try "hello world\n".write(to: tempBase.appendingPathComponent("tracked.txt"), atomically: true, encoding: .utf8)
+        try "brand new\nline 2\n".write(to: tempBase.appendingPathComponent("added.txt"), atomically: true, encoding: .utf8)
+
+        let working = try await GitService.workingChanges(at: repoPath)
+        let patch = try await GitService.generatePatch(at: repoPath, files: working.changes)
+
+        #expect(patch.contains("diff --git a/tracked.txt b/tracked.txt"))
+        #expect(patch.contains("-hello"))
+        #expect(patch.contains("+hello world"))
+        #expect(patch.contains("diff --git a/added.txt b/added.txt"))
+        #expect(patch.contains("new file mode 100644"))
+        #expect(patch.contains("+brand new"))
+        #expect(patch.contains("+line 2"))
+        #expect(patch.hasSuffix("\n"))
+    }
+
+    @Test @MainActor func exclusiveChangelistSelectionAndDraftMessageSync() async throws {
+        let tempBase = FileManager.default.temporaryDirectory
+            .appendingPathComponent("GitXChangeListWorkflow-\(UUID().uuidString)", isDirectory: true)
+        let repoURL = tempBase.appendingPathComponent("repo", isDirectory: true)
+        let storeURL = tempBase.appendingPathComponent("store", isDirectory: true)
+        try FileManager.default.createDirectory(at: repoURL, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: storeURL, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempBase) }
+
+        let repoPath = repoURL.path
+        _ = try await GitRunner.shared.run(args: ["init", "-b", "main"], in: repoPath)
+        _ = try await GitRunner.shared.run(args: ["config", "user.name", "Tester"], in: repoPath)
+        _ = try await GitRunner.shared.run(args: ["config", "user.email", "tester@example.com"], in: repoPath)
+
+        try "dev: true\n".write(to: repoURL.appendingPathComponent("application-dev.yml"), atomically: true, encoding: .utf8)
+        try "class Service {}\n".write(to: repoURL.appendingPathComponent("Service.java"), atomically: true, encoding: .utf8)
+        _ = try await GitRunner.shared.run(args: ["add", "."], in: repoPath)
+        _ = try await GitRunner.shared.run(args: ["commit", "-m", "initial"], in: repoPath)
+
+        try "dev: local-debug\n".write(to: repoURL.appendingPathComponent("application-dev.yml"), atomically: true, encoding: .utf8)
+        try "class Service { void run() {} }\n".write(to: repoURL.appendingPathComponent("Service.java"), atomically: true, encoding: .utf8)
+
+        let store = AppStore(persistence: RepoStorePersistence(baseDirectory: storeURL))
+        let repo = SavedRepository(name: "Demo", path: repoPath)
+        let model = RepositoryWorkspaceModel(repository: repo, appStore: store)
+        defer { model.stopWatching() }
+
+        await model.loadInitial()
+        #expect(model.changes.count == 2)
+
+        // Create "需求一" moving Service.java -> exclusively selects 需求一 & prefills commitSummary
+        model.createChangeList(
+            name: "需求一",
+            comment: "",
+            accentIndex: 1,
+            setActive: false,
+            excludeFromCommit: false,
+            initialPaths: ["Service.java"]
+        )
+        #expect(model.selectedFilesForChangeListCommit.map(\.path) == ["Service.java"])
+        #expect(model.selectedCommitChangeList?.name == "需求一")
+        #expect(model.commitSummary == "需求一")
+
+        // Customize draft for 需求一, then exclusively select default changelist -> saves draft & bumps focus token
+        model.commitSummary = "feat(service): 实现需求一"
+        model.commitBody = "- 新增 run 方法"
+        let focusBefore = model.commitComposerFocusToken
+        let defaultSection = try #require(model.changeListSections.first { $0.list.isDefault })
+        let featureSection = try #require(model.changeListSections.first { $0.list.name == "需求一" })
+
+        model.selectOnlyChangeListForCommit(defaultSection, focusComposer: true)
+        #expect(model.commitComposerFocusToken == focusBefore + 1)
+        #expect(model.selectedFilesForChangeListCommit.map(\.path) == ["application-dev.yml"])
+        #expect(model.selectedCommitChangeList?.isDefault == true)
+        #expect(model.commitSummary == "")
+
+        // Switching back to 需求一 restores its draft
+        model.selectOnlyChangeListForCommit(featureSection, focusComposer: true)
+        #expect(model.selectedFilesForChangeListCommit.map(\.path) == ["Service.java"])
+        #expect(model.commitSummary == "feat(service): 实现需求一")
+        #expect(model.commitBody == "- 新增 run 方法")
+
+        // Creating a changelist with a multi-line comment prefills summary + body
+        model.createChangeList(
+            name: "需求二",
+            comment: "fix(config): 调整配置\n详细说明",
+            accentIndex: 3,
+            setActive: false,
+            excludeFromCommit: false,
+            initialPaths: ["application-dev.yml"]
+        )
+        #expect(model.selectedCommitChangeList?.name == "需求二")
+        #expect(model.commitSummary == "fix(config): 调整配置")
+        #expect(model.commitBody == "详细说明")
+    }
 }
 
 struct AppUpdateServiceTests {
