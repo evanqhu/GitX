@@ -177,6 +177,37 @@ struct SettingsView: View {
 
                 cardDivider
 
+                // Changes View Mode Row
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(lang.t("文件状态视图", "Changes View Mode"))
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(.primary)
+                        Text(lang.t("选择 Git 原生暂存区或文件级变更列表分组", "Choose Git staging area or file-level changelists"))
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Spacer(minLength: 8)
+
+                    GlassPillSegmentedControl(
+                        options: ChangesViewMode.allCases,
+                        selection: Binding(
+                            get: { store.settings.changesViewMode },
+                            set: { newMode in
+                                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                                    store.setChangesViewMode(newMode)
+                                }
+                            }
+                        ),
+                        label: { $0.title(in: lang) },
+                        icon: { $0.icon }
+                    )
+                    .fixedSize()
+                }
+
+                cardDivider
+
                 // Auto Refresh Row
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {

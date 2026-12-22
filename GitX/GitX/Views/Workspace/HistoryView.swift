@@ -5,6 +5,8 @@ struct HistoryView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.appLanguage) private var lang
     @State private var resetTarget: (hash: String, mode: String, label: String)?
+    @State private var hoveredInlineDropListId: UUID?
+    @State private var hoveredInlineDropUnversioned = false
 
     private let rowHeight: CGFloat = 34
     private let laneSpacing: CGFloat = 14
@@ -410,11 +412,32 @@ struct HistoryView: View {
                 Text(lang.t("未提交改动", "Uncommitted Changes"))
                     .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(.primary)
-                if stagedCount > 0 {
-                    StatusBadgePill(text: lang.t("已暂存 \(stagedCount)", "Staged \(stagedCount)"), tint: Color(hex: 0x10B981))
-                }
-                if unstagedCount > 0 {
-                    StatusBadgePill(text: lang.t("未暂存 \(unstagedCount)", "Unstaged \(unstagedCount)"), tint: Color(hex: 0xF59E0B))
+                if model.changesViewMode == .changelists {
+                    if model.modifiedChangesCount > 0 {
+                        StatusBadgePill(
+                            text: lang.t("更改 \(model.modifiedChangesCount)", "Modified \(model.modifiedChangesCount)"),
+                            tint: GitXTheme.changeKindColor(.modified, scheme: scheme)
+                        )
+                    }
+                    if model.addedChangesCount > 0 {
+                        StatusBadgePill(
+                            text: lang.t("新增 \(model.addedChangesCount)", "Added \(model.addedChangesCount)"),
+                            tint: GitXTheme.changeKindColor(.untracked, scheme: scheme)
+                        )
+                    }
+                    if model.deletedChangesCount > 0 {
+                        StatusBadgePill(
+                            text: lang.t("删除 \(model.deletedChangesCount)", "Deleted \(model.deletedChangesCount)"),
+                            tint: GitXTheme.changeKindColor(.deleted, scheme: scheme)
+                        )
+                    }
+                } else {
+                    if stagedCount > 0 {
+                        StatusBadgePill(text: lang.t("已暂存 \(stagedCount)", "Staged \(stagedCount)"), tint: Color(hex: 0x10B981))
+                    }
+                    if unstagedCount > 0 {
+                        StatusBadgePill(text: lang.t("未暂存 \(unstagedCount)", "Unstaged \(unstagedCount)"), tint: Color(hex: 0xF59E0B))
+                    }
                 }
                 Spacer(minLength: 8)
             }
@@ -534,7 +557,7 @@ struct HistoryView: View {
                     files: model.activeDiffFiles,
                     isLoading: model.isLoadingDiff,
                     headerTitle: file.path,
-                    mode: model.selectedFileIsStaged ? .staged : (file.isUntracked ? .readOnly : .unstaged),
+                    mode: model.changesViewMode == .changelists ? .readOnly : (model.selectedFileIsStaged ? .staged : (file.isUntracked ? .readOnly : .unstaged)),
                     onStageHunk: { diffFile, hunk in
                         Task { await model.stageHunk(file: diffFile, hunk: hunk) }
                     },
@@ -560,42 +583,149 @@ struct HistoryView: View {
     }
 
     private var inlineUncommittedPane: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(lang.t("未提交改动 (\(model.changes.count))", "Uncommitted Changes (\(model.changes.count))"))
-                    .font(.system(size: 12.5, weight: .bold))
-                Spacer()
-                if !model.unstagedFiles.isEmpty {
-                    Button(lang.t("全部暂存", "Stage All")) {
-                        Task { await model.stageAll() }
+        let isChangeListMode = model.changesViewMode == .changelists
+        let repoAccent = GitXTheme.accentColor(for: model.repository.accentIndex)
+
+        return VStack(alignment: .leading, spacing: 8) {
+            VStack(spacing: 7) {
+                HStack(spacing: 6) {
+                    Text(lang.t("未提交改动 (\(model.changes.count))", "Uncommitted Changes (\(model.changes.count))"))
+                        .font(.system(size: 12.5, weight: .bold))
+                        .lineLimit(1)
+
+                    Spacer(minLength: 4)
+
+                    Button {
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            model.setUseTreeView(!model.useTreeView)
+                        }
+                    } label: {
+                        Image(systemName: model.useTreeView ? "list.bullet" : "folder.fill")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(model.useTreeView ? repoAccent : .secondary)
+                            .frame(width: 22, height: 22)
+                            .background(
+                                model.useTreeView
+                                    ? repoAccent.opacity(scheme == .dark ? 0.22 : 0.13)
+                                    : GitXTheme.subtleFill(scheme: scheme),
+                                in: Circle()
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help(model.useTreeView ? lang.t("切换为平铺列表", "Switch to Flat List") : lang.t("切换为目录树视图", "Switch to Tree View"))
+
+                    if isChangeListMode {
+                        Button {
+                            model.moveAfterCreatePaths = []
+                            model.showCreateChangeListSheet = true
+                        } label: {
+                            Image(systemName: "plus")
+                                .font(.system(size: 10.5, weight: .bold))
+                                .foregroundStyle(repoAccent)
+                                .frame(width: 22, height: 22)
+                                .background(repoAccent.opacity(0.12), in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(lang.t("新建变更列表", "New Changelist"))
+                    } else if !model.unstagedFiles.isEmpty {
+                        Button(lang.t("全部暂存", "Stage All")) {
+                            Task { await model.stageAll() }
+                        }
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(Color(hex: 0xF06A4E))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color(hex: 0xF06A4E).opacity(0.12), in: Capsule())
+                        .buttonStyle(.plain)
+                    }
+
+                    Button(lang.t("完整视图", "Full View")) {
+                        model.selectedTab = .changes
                     }
                     .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(Color(hex: 0xF06A4E))
+                    .foregroundStyle(Color(hex: 0x3B82F6))
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
-                    .background(Color(hex: 0xF06A4E).opacity(0.12), in: Capsule())
+                    .background(Color(hex: 0x3B82F6).opacity(0.12), in: Capsule())
                     .buttonStyle(.plain)
                 }
-                Button(lang.t("完整视图", "Full View")) {
-                    model.selectedTab = .changes
-                }
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(Color(hex: 0x3B82F6))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(Color(hex: 0x3B82F6).opacity(0.12), in: Capsule())
-                .buttonStyle(.plain)
+
+                GlassPillSegmentedControl(
+                    options: ChangesViewMode.allCases,
+                    selection: Binding(
+                        get: { model.changesViewMode },
+                        set: { newMode in
+                            withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                                model.setChangesViewMode(newMode)
+                            }
+                        }
+                    ),
+                    label: { $0.title(in: lang) },
+                    icon: { $0.icon },
+                    fullWidth: true,
+                    compact: true
+                )
             }
 
             Divider()
 
             ScrollView {
-                LazyVStack(spacing: 2) {
-                    ForEach(model.stagedFiles) { file in
-                        inlineChangeRow(file, staged: true)
-                    }
-                    ForEach(model.unstagedFiles) { file in
-                        inlineChangeRow(file, staged: false)
+                LazyVStack(alignment: .leading, spacing: isChangeListMode ? 6 : 2) {
+                    if isChangeListMode {
+                        ForEach(model.changeListSections) { section in
+                            inlineChangeListSection(section)
+                        }
+                        if !model.allUnversionedFiles.isEmpty || hoveredInlineDropUnversioned {
+                            inlineUnversionedSection
+                        }
+                    } else if model.useTreeView {
+                        if !model.stagedFiles.isEmpty {
+                            Text(lang.t("已暂存 (\(model.stagedFiles.count))", "Staged (\(model.stagedFiles.count))"))
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(Color(hex: 0x10B981))
+                                .padding(.horizontal, 6)
+                                .padding(.top, 2)
+                            ForEach(model.allStagedTreeRows) { row in
+                                if row.isDirectory {
+                                    inlineTreeDirectoryRow(
+                                        row,
+                                        accent: Color(hex: 0x10B981),
+                                        isProtected: false,
+                                        showCheckbox: false,
+                                        otherLists: []
+                                    )
+                                } else if let file = row.change {
+                                    inlineChangeRow(file, staged: true, indent: CGFloat(row.depth * 13), showDirectory: false)
+                                }
+                            }
+                        }
+                        if !model.unstagedFiles.isEmpty {
+                            Text(lang.t("未暂存 (\(model.unstagedFiles.count))", "Unstaged (\(model.unstagedFiles.count))"))
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(Color(hex: 0xF06A4E))
+                                .padding(.horizontal, 6)
+                                .padding(.top, model.stagedFiles.isEmpty ? 2 : 6)
+                            ForEach(model.allUnstagedTreeRows) { row in
+                                if row.isDirectory {
+                                    inlineTreeDirectoryRow(
+                                        row,
+                                        accent: Color(hex: 0xF06A4E),
+                                        isProtected: false,
+                                        showCheckbox: false,
+                                        otherLists: []
+                                    )
+                                } else if let file = row.change {
+                                    inlineChangeRow(file, staged: false, indent: CGFloat(row.depth * 13), showDirectory: false)
+                                }
+                            }
+                        }
+                    } else {
+                        ForEach(model.stagedFiles) { file in
+                            inlineChangeRow(file, staged: true)
+                        }
+                        ForEach(model.unstagedFiles) { file in
+                            inlineChangeRow(file, staged: false)
+                        }
                     }
                 }
             }
@@ -604,7 +734,13 @@ struct HistoryView: View {
 
             // Quick single-line commit bar right inside History
             HStack(spacing: 7) {
-                TextField(lang.t("快捷提交摘要...", "Quick commit summary..."), text: $model.commitSummary)
+                let placeholder = isChangeListMode
+                    ? lang.t(
+                        "快捷提交摘要（已选 \(model.selectedFilesForChangeListCommit.count) 个文件）...",
+                        "Quick commit summary (\(model.selectedFilesForChangeListCommit.count) selected)..."
+                    )
+                    : lang.t("快捷提交摘要...", "Quick commit summary...")
+                TextField(placeholder, text: $model.commitSummary)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12))
                     .padding(.horizontal, 10)
@@ -629,8 +765,624 @@ struct HistoryView: View {
         }
     }
 
-    private func inlineChangeRow(_ file: GitFileChange, staged: Bool) -> some View {
+    private func inlineChangeListSection(_ section: ChangeListSection) -> some View {
+        let list = section.list
+        let accent = GitXTheme.accentColor(for: list.accentIndex)
+        let isDropTargeted = hoveredInlineDropListId == list.id
+        let checkState = model.checkState(for: section)
+        let displayName = list.displayName(in: lang)
+        let checkSymbol: String = {
+            switch checkState {
+            case .all: return "checkmark.square.fill"
+            case .partial: return "minus.square.fill"
+            case .none: return "square"
+            }
+        }()
+
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 5) {
+                Button {
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        model.toggleChangeListCollapsed(id: list.id)
+                    }
+                } label: {
+                    Image(systemName: list.isCollapsed ? "chevron.right" : "chevron.down")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 12, height: 12)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                if list.isExcludedFromCommit {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Color(hex: 0xF29F3D))
+                        .frame(width: 13, height: 13)
+                } else {
+                    Button {
+                        model.toggleChangeListCommitSelection(section)
+                    } label: {
+                        Image(systemName: checkSymbol)
+                            .font(.system(size: 12))
+                            .foregroundStyle(checkState == .none ? .secondary : accent)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(section.allActiveFiles.isEmpty)
+                }
+
+                Circle()
+                    .fill(accent)
+                    .frame(width: 7, height: 7)
+
+                Text(displayName)
+                    .font(.system(size: 11, weight: .semibold))
+                    .lineLimit(1)
+
+                Text(lang.t("\(section.allActiveFiles.count) 个文件", "\(section.allActiveFiles.count) file(s)"))
+                    .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(accent)
+                    .padding(.horizontal, 5.5)
+                    .padding(.vertical, 0.5)
+                    .background(accent.opacity(0.13), in: Capsule())
+
+                if list.isActive {
+                    Text(lang.t("激活", "Active"))
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(accent)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 0.5)
+                        .background(accent.opacity(scheme == .dark ? 0.22 : 0.12), in: Capsule())
+                }
+
+                if list.isExcludedFromCommit {
+                    Text(lang.t("不提交", "Protected"))
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(Color(hex: 0xF29F3D))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 0.5)
+                        .background(Color(hex: 0xF29F3D).opacity(scheme == .dark ? 0.20 : 0.12), in: Capsule())
+                }
+
+                Spacer(minLength: 4)
+
+                Menu {
+                    if !list.isActive {
+                        Button {
+                            model.setActiveChangeList(id: list.id)
+                        } label: {
+                            Label(lang.t("设为激活列表", "Set as Active"), systemImage: "bolt.circle")
+                        }
+                    }
+
+                    Button {
+                        Task { await model.stashChangeList(section) }
+                    } label: {
+                        Label(lang.t("贮藏此列表", "Stash Changelist"), systemImage: "archivebox")
+                    }
+                    .disabled(section.allActiveFiles.isEmpty)
+
+                    Button {
+                        model.toggleChangeListProtection(id: list.id)
+                    } label: {
+                        Label(
+                            list.isExcludedFromCommit
+                                ? lang.t("关闭不提交保护", "Disable Commit Protection")
+                                : lang.t("开启不提交保护", "Protect from Commit"),
+                            systemImage: list.isExcludedFromCommit ? "lock.open" : "lock"
+                        )
+                    }
+
+                    Button {
+                        model.editingChangeList = list
+                    } label: {
+                        Label(lang.t("编辑列表...", "Edit List..."), systemImage: "pencil")
+                    }
+
+                    if !list.isDefault {
+                        Divider()
+                        Button(role: .destructive) {
+                            model.deleteChangeList(id: list.id)
+                        } label: {
+                            Label(lang.t("删除变更列表", "Delete Changelist"), systemImage: "trash")
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 18, height: 18)
+                        .background(GitXTheme.subtleFill(scheme: scheme), in: Circle())
+                        .contentShape(Circle())
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3.5)
+
+            if !list.isCollapsed {
+                if section.allActiveFiles.isEmpty {
+                    let emptyText: String = {
+                        if list.isExcludedFromCommit && section.rememberedCleanCount > 0 {
+                            return lang.t(
+                                "当前无改动，已记住 \(section.rememberedCleanCount) 个保护路径",
+                                "No changes · \(section.rememberedCleanCount) protected path(s) remembered"
+                            )
+                        }
+                        return lang.t("拖入文件归类到此列表", "Drag files here")
+                    }()
+                    Text(emptyText)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.tertiary)
+                        .padding(.leading, 24)
+                        .padding(.vertical, 3)
+                } else if model.useTreeView {
+                    ForEach(section.allTreeRows) { row in
+                        if row.isDirectory {
+                            inlineTreeDirectoryRow(
+                                row,
+                                accent: accent,
+                                isProtected: list.isExcludedFromCommit,
+                                showCheckbox: true,
+                                otherLists: model.changeListState.lists.filter { $0.id != list.id }
+                            )
+                        } else if let file = row.change {
+                            inlineChangeListFileRow(
+                                file,
+                                in: list,
+                                accent: accent,
+                                indent: CGFloat(row.depth * 13),
+                                showDirectory: false
+                            )
+                        }
+                    }
+                } else {
+                    ForEach(section.allActiveFiles) { file in
+                        inlineChangeListFileRow(file, in: list, accent: accent)
+                    }
+                }
+            }
+        }
+        .padding(.vertical, 4)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(isDropTargeted ? accent.opacity(scheme == .dark ? 0.14 : 0.08) : GitXTheme.subtleFill(scheme: scheme).opacity(0.5))
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(isDropTargeted ? accent : GitXTheme.cardBorder(scheme: scheme).opacity(0.7), lineWidth: isDropTargeted ? 1.5 : 0.75)
+                .allowsHitTesting(false)
+        }
+        .dropDestination(for: String.self) { droppedPaths, _ in
+            guard !droppedPaths.isEmpty else { return false }
+            model.moveFiles(droppedPaths, to: list.id)
+            return true
+        } isTargeted: { targeted in
+            withAnimation(.easeOut(duration: 0.14)) {
+                if targeted {
+                    hoveredInlineDropListId = list.id
+                } else if hoveredInlineDropListId == list.id {
+                    hoveredInlineDropListId = nil
+                }
+            }
+        }
+    }
+
+    private func inlineChangeListFileRow(
+        _ file: GitFileChange,
+        in list: ChangeList,
+        accent: Color,
+        indent: CGFloat = 0,
+        showDirectory: Bool = true
+    ) -> some View {
+        let isSelected = model.selectedFile?.path == file.path
+        let isChecked = !list.isExcludedFromCommit && model.selectedCommitPaths.contains(file.path)
+        let otherLists = model.changeListState.lists.filter { $0.id != list.id }
+        let kind: GitChangeKind = {
+            if file.isConflicted { return .unmerged }
+            if file.isUntracked { return .untracked }
+            return file.indexKind ?? file.workTreeKind ?? .modified
+        }()
+        let kindColor = GitXTheme.changeKindColor(kind, scheme: scheme)
+
+        return HStack(spacing: 6) {
+            if list.isExcludedFromCommit {
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(Color(hex: 0xF29F3D).opacity(0.85))
+                    .frame(width: 12, height: 12)
+            } else {
+                Button {
+                    model.toggleFileCommitSelection(file.path, in: list)
+                } label: {
+                    Image(systemName: isChecked ? "checkmark.square.fill" : "square")
+                        .font(.system(size: 12))
+                        .foregroundStyle(isChecked ? accent : .secondary)
+                }
+                .buttonStyle(.plain)
+            }
+
+            Text(kind.label)
+                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                .foregroundStyle(.white)
+                .frame(width: 15.5, height: 15.5)
+                .background(kindColor, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+
+            HStack(spacing: 5) {
+                Text(file.fileName)
+                    .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                    .foregroundStyle(GitXTheme.changeFileNameColor(kind, scheme: scheme, isProtected: list.isExcludedFromCommit))
+                    .strikethrough(kind == .deleted)
+                    .lineLimit(1)
+                    .layoutPriority(1)
+                if showDirectory && !file.directoryPath.isEmpty {
+                    Text(file.directoryPath)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
+            Spacer(minLength: 2)
+        }
+        .padding(.leading, 16 + indent)
+        .padding(.trailing, 6)
+        .padding(.vertical, 3.5)
+        .background(isSelected ? GitXTheme.accentColor(for: model.repository.accentIndex).opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .contentShape(Rectangle())
+        .onTapGesture {
+            model.selectFile(file, staged: false)
+        }
+        .draggable(file.path)
+        .contextMenu {
+            if !list.isExcludedFromCommit {
+                Button(isChecked ? lang.t("取消勾选提交", "Exclude from Commit") : lang.t("勾选加入提交", "Include in Commit")) {
+                    model.toggleFileCommitSelection(file.path, in: list)
+                }
+            }
+            Menu(lang.t("移动到变更列表", "Move to Changelist")) {
+                ForEach(otherLists) { target in
+                    Button {
+                        model.moveFiles([file.path], to: target.id)
+                    } label: {
+                        Label(
+                            target.displayName(in: lang),
+                            systemImage: target.isExcludedFromCommit ? "lock.fill" : "list.bullet.rectangle.portrait"
+                        )
+                    }
+                }
+                if file.isUntracked {
+                    Divider()
+                    Button {
+                        model.moveFilesToUnversioned([file.path])
+                    } label: {
+                        Label(lang.t("移回新增 / 未跟踪", "Move Back to New / Unversioned"), systemImage: "arrow.uturn.down.circle")
+                    }
+                }
+                if !otherLists.isEmpty {
+                    Divider()
+                }
+                Button {
+                    model.moveAfterCreatePaths = [file.path]
+                    model.showCreateChangeListSheet = true
+                } label: {
+                    Label(lang.t("新建变更列表并移动...", "New Changelist and Move..."), systemImage: "plus")
+                }
+            }
+        }
+    }
+
+    private var inlineUnversionedSection: some View {
+        let accent = GitXTheme.changeKindColor(.untracked, scheme: scheme)
+        let checkState = model.unversionedCheckState()
+        let checkSymbol: String = {
+            switch checkState {
+            case .all: return "checkmark.square.fill"
+            case .partial: return "minus.square.fill"
+            case .none: return "square"
+            }
+        }()
+
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 5) {
+                Button {
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        model.isUnversionedCollapsed.toggle()
+                    }
+                } label: {
+                    Image(systemName: model.isUnversionedCollapsed ? "chevron.right" : "chevron.down")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 12, height: 12)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    model.toggleUnversionedSelection()
+                } label: {
+                    Image(systemName: checkSymbol)
+                        .font(.system(size: 12))
+                        .foregroundStyle(checkState == .none ? .secondary : accent)
+                }
+                .buttonStyle(.plain)
+                .disabled(model.allUnversionedFiles.isEmpty)
+
+                Circle()
+                    .fill(accent)
+                    .frame(width: 7, height: 7)
+
+                Text(lang.t("新增 / 未跟踪", "New / Unversioned"))
+                    .font(.system(size: 11, weight: .semibold))
+                    .lineLimit(1)
+
+                Text(lang.t("\(model.allUnversionedFiles.count) 个文件", "\(model.allUnversionedFiles.count) file(s)"))
+                    .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(accent)
+                    .padding(.horizontal, 5.5)
+                    .padding(.vertical, 0.5)
+                    .background(accent.opacity(0.13), in: Capsule())
+
+                Spacer(minLength: 4)
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3.5)
+
+            if !model.isUnversionedCollapsed {
+                if model.allUnversionedFiles.isEmpty {
+                    Text(lang.t("拖入未跟踪文件", "Drop untracked files here"))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.tertiary)
+                        .padding(.leading, 24)
+                        .padding(.vertical, 3)
+                } else if model.useTreeView {
+                    ForEach(model.allUnversionedTreeRows) { row in
+                        if row.isDirectory {
+                            inlineTreeDirectoryRow(
+                                row,
+                                accent: accent,
+                                isProtected: false,
+                                showCheckbox: true,
+                                otherLists: model.changeListState.lists.filter { !$0.isDefault }
+                            )
+                        } else if let file = row.change {
+                            inlineUnversionedFileRow(
+                                file,
+                                accent: accent,
+                                indent: CGFloat(row.depth * 13),
+                                showDirectory: false
+                            )
+                        }
+                    }
+                } else {
+                    ForEach(model.allUnversionedFiles) { file in
+                        inlineUnversionedFileRow(file, accent: accent)
+                    }
+                }
+            }
+        }
+        .padding(.vertical, 4)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(hoveredInlineDropUnversioned ? accent.opacity(scheme == .dark ? 0.14 : 0.08) : GitXTheme.subtleFill(scheme: scheme).opacity(0.5))
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(hoveredInlineDropUnversioned ? accent : GitXTheme.cardBorder(scheme: scheme).opacity(0.7), lineWidth: hoveredInlineDropUnversioned ? 1.5 : 0.75)
+                .allowsHitTesting(false)
+        }
+        .dropDestination(for: String.self) { droppedPaths, _ in
+            let untrackedSet = Set(model.changes.filter(\.isUntracked).map(\.path))
+            let validPaths = droppedPaths.filter { untrackedSet.contains($0) }
+            guard !validPaths.isEmpty else { return false }
+            model.moveFilesToUnversioned(validPaths)
+            return true
+        } isTargeted: { targeted in
+            withAnimation(.easeOut(duration: 0.14)) {
+                hoveredInlineDropUnversioned = targeted
+            }
+        }
+    }
+
+    private func inlineTreeDirectoryRow(
+        _ row: FlatFileTreeRow,
+        accent: Color,
+        isProtected: Bool,
+        showCheckbox: Bool,
+        otherLists: [ChangeList]
+    ) -> some View {
+        let dirCheckState = model.checkState(forFilePaths: row.descendantFilePaths, isProtected: isProtected)
+        let dirCheckSymbol: String = {
+            switch dirCheckState {
+            case .all: return "checkmark.square.fill"
+            case .partial: return "minus.square.fill"
+            case .none: return "square"
+            }
+        }()
+
+        return HStack(spacing: 5) {
+            Button {
+                withAnimation(.easeOut(duration: 0.14)) {
+                    model.toggleTreeDirectoryCollapsed(row.collapseKey)
+                }
+            } label: {
+                Image(systemName: row.isCollapsed ? "chevron.right" : "chevron.down")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 11, height: 12)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if showCheckbox {
+                if isProtected {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(Color(hex: 0xF29F3D).opacity(0.85))
+                        .frame(width: 12, height: 12)
+                } else {
+                    Button {
+                        model.toggleFilesCommitSelection(row.descendantFilePaths, isProtected: isProtected)
+                    } label: {
+                        Image(systemName: dirCheckSymbol)
+                            .font(.system(size: 12))
+                            .foregroundStyle(dirCheckState == .none ? .secondary : accent)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            Image(systemName: "folder.fill")
+                .font(.system(size: 10.5))
+                .foregroundStyle(accent.opacity(0.85))
+
+            Text(row.name)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(isProtected ? .secondary : .primary)
+                .lineLimit(1)
+
+            Text("\(row.descendantFilePaths.count)")
+                .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                .foregroundStyle(.tertiary)
+
+            Spacer(minLength: 2)
+        }
+        .padding(.leading, CGFloat(row.depth * 13 + 12))
+        .padding(.trailing, 6)
+        .padding(.vertical, 2.5)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            withAnimation(.easeOut(duration: 0.14)) {
+                model.toggleTreeDirectoryCollapsed(row.collapseKey)
+            }
+        }
+        .contextMenu {
+            if showCheckbox && !isProtected {
+                Button(dirCheckState == .all ? lang.t("取消勾选此目录", "Uncheck Directory") : lang.t("勾选此目录下全部文件", "Check Directory")) {
+                    model.toggleFilesCommitSelection(row.descendantFilePaths, isProtected: isProtected)
+                }
+            }
+            if model.changesViewMode == .changelists {
+                Menu(lang.t("将此目录 \(row.descendantFilePaths.count) 个文件移动到", "Move \(row.descendantFilePaths.count) File(s) to")) {
+                    ForEach(otherLists) { target in
+                        Button {
+                            model.moveFiles(row.descendantFilePaths, to: target.id)
+                        } label: {
+                            Label(
+                                target.displayName(in: lang),
+                                systemImage: target.isExcludedFromCommit ? "lock.fill" : "list.bullet.rectangle.portrait"
+                            )
+                        }
+                    }
+                    if !otherLists.isEmpty {
+                        Divider()
+                    }
+                    Button {
+                        model.moveAfterCreatePaths = row.descendantFilePaths
+                        model.showCreateChangeListSheet = true
+                    } label: {
+                        Label(lang.t("新建变更列表并移动...", "New Changelist and Move..."), systemImage: "plus")
+                    }
+                }
+            }
+        }
+    }
+
+    private func inlineUnversionedFileRow(
+        _ file: GitFileChange,
+        accent: Color,
+        indent: CGFloat = 0,
+        showDirectory: Bool = true
+    ) -> some View {
+        let isSelected = model.selectedFile?.path == file.path
+        let isChecked = model.selectedCommitPaths.contains(file.path)
+
+        return HStack(spacing: 6) {
+            Button {
+                model.toggleUnversionedFileSelection(file.path)
+            } label: {
+                Image(systemName: isChecked ? "checkmark.square.fill" : "square")
+                    .font(.system(size: 12))
+                    .foregroundStyle(isChecked ? accent : .secondary)
+            }
+            .buttonStyle(.plain)
+
+            Text(GitChangeKind.untracked.label)
+                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                .foregroundStyle(.white)
+                .frame(width: 15.5, height: 15.5)
+                .background(accent, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+
+            HStack(spacing: 5) {
+                Text(file.fileName)
+                    .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                    .foregroundStyle(GitXTheme.changeFileNameColor(.untracked, scheme: scheme))
+                    .lineLimit(1)
+                    .layoutPriority(1)
+                if showDirectory && !file.directoryPath.isEmpty {
+                    Text(file.directoryPath)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
+            Spacer(minLength: 2)
+        }
+        .padding(.leading, 16 + indent)
+        .padding(.trailing, 6)
+        .padding(.vertical, 3.5)
+        .background(isSelected ? GitXTheme.accentColor(for: model.repository.accentIndex).opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .contentShape(Rectangle())
+        .onTapGesture {
+            model.selectFile(file, staged: false)
+        }
+        .draggable(file.path)
+        .contextMenu {
+            Button(isChecked ? lang.t("取消勾选提交", "Exclude from Commit") : lang.t("勾选加入提交", "Include in Commit")) {
+                model.toggleUnversionedFileSelection(file.path)
+            }
+            Button {
+                Task { await model.stageFile(file) }
+            } label: {
+                Label(lang.t("加入版本控制并移入「更改」", "Add to Version Control (Move to Changes)"), systemImage: "plus.circle")
+            }
+            Menu(lang.t("移动到变更列表", "Move to Changelist")) {
+                ForEach(model.changeListState.lists.filter { !$0.isDefault }) { target in
+                    Button {
+                        model.moveFiles([file.path], to: target.id)
+                    } label: {
+                        Label(
+                            target.displayName(in: lang),
+                            systemImage: target.isExcludedFromCommit ? "lock.fill" : "list.bullet.rectangle.portrait"
+                        )
+                    }
+                }
+                if model.changeListState.lists.contains(where: { !$0.isDefault }) {
+                    Divider()
+                }
+                Button {
+                    model.moveAfterCreatePaths = [file.path]
+                    model.showCreateChangeListSheet = true
+                } label: {
+                    Label(lang.t("新建变更列表并移动...", "New Changelist and Move..."), systemImage: "plus")
+                }
+            }
+        }
+    }
+
+    private func inlineChangeRow(
+        _ file: GitFileChange,
+        staged: Bool,
+        indent: CGFloat = 0,
+        showDirectory: Bool = true
+    ) -> some View {
         let isSelected = model.selectedFile?.path == file.path && model.selectedFileIsStaged == staged
+        let kind = file.displayKind(forStaged: staged)
+        let kindColor = GitXTheme.changeKindColor(kind, scheme: scheme)
+
         return HStack(spacing: 6) {
             Button {
                 Task {
@@ -643,16 +1395,34 @@ struct HistoryView: View {
             }
             .buttonStyle(.plain)
 
-            Text(file.path)
-                .font(.system(size: 11.5))
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Spacer()
+            Text(kind.label)
+                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                .foregroundStyle(.white)
+                .frame(width: 15.5, height: 15.5)
+                .background(kindColor, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+
+            HStack(spacing: 5) {
+                Text(file.fileName)
+                    .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                    .foregroundStyle(GitXTheme.changeFileNameColor(kind, scheme: scheme))
+                    .strikethrough(kind == .deleted)
+                    .lineLimit(1)
+                    .layoutPriority(1)
+                if showDirectory && !file.directoryPath.isEmpty {
+                    Text(file.directoryPath)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
+            Spacer(minLength: 2)
             if staged {
                 StatusBadgePill(text: lang.t("已暂存", "Staged"), tint: Color(hex: 0x10B981))
             }
         }
-        .padding(.horizontal, 6)
+        .padding(.leading, 6 + indent)
+        .padding(.trailing, 6)
         .padding(.vertical, 4)
         .background(isSelected ? Color(hex: 0xF06A4E).opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
         .contentShape(Rectangle())

@@ -61,6 +61,23 @@ enum GitXTheme {
         }
     }
 
+    // Semantic colors for file changes (IDEA-inspired clarity adapted to GitX light & dark glass theme)
+    static func changeKindColor(_ kind: GitChangeKind, scheme: ColorScheme) -> Color {
+        switch kind {
+        case .modified: return scheme == .dark ? Color(hex: 0x60A5FA) : Color(hex: 0x2563EB)
+        case .added: return scheme == .dark ? Color(hex: 0x34D399) : Color(hex: 0x059669)
+        case .untracked: return scheme == .dark ? Color(hex: 0x34D399) : Color(hex: 0x10B981)
+        case .deleted: return scheme == .dark ? Color(hex: 0x9CA3AF) : Color(hex: 0x6B7280)
+        case .renamed, .copied: return scheme == .dark ? Color(hex: 0x2DD4BF) : Color(hex: 0x0D9488)
+        case .unmerged: return Color(hex: 0xEF4444)
+        }
+    }
+
+    static func changeFileNameColor(_ kind: GitChangeKind, scheme: ColorScheme, isProtected: Bool = false) -> Color {
+        let base = changeKindColor(kind, scheme: scheme)
+        return isProtected ? base.opacity(0.65) : base
+    }
+
     static func canvasBackground(scheme: ColorScheme) -> Color {
         scheme == .dark ? Color(hex: 0x0C0E14) : Color(hex: 0xF6F7FB)
     }
@@ -198,18 +215,20 @@ struct GlassPillSegmentedControl<Option: Hashable & Identifiable>: View {
     let label: (Option) -> String
     var icon: ((Option) -> String)? = nil
     var fullWidth: Bool = false
+    var compact: Bool = false
 
     @Namespace private var namespace
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: compact ? 2 : 4) {
             ForEach(options) { option in
                 GlassSegmentedOptionButton(
                     title: label(option),
                     icon: icon?(option),
                     isSelected: selection == option,
                     fullWidth: fullWidth,
+                    compact: compact,
                     namespace: namespace
                 ) {
                     withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
@@ -218,7 +237,7 @@ struct GlassPillSegmentedControl<Option: Hashable & Identifiable>: View {
                 }
             }
         }
-        .padding(4)
+        .padding(compact ? 2.5 : 4)
         .background {
             Capsule(style: .continuous)
                 .fill(scheme == .dark ? Color.white.opacity(0.07) : Color.black.opacity(0.045))
@@ -235,6 +254,7 @@ private struct GlassSegmentedOptionButton: View {
     let icon: String?
     let isSelected: Bool
     let fullWidth: Bool
+    let compact: Bool
     let namespace: Namespace.ID
     let action: () -> Void
 
@@ -243,19 +263,19 @@ private struct GlassSegmentedOptionButton: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 5.5) {
+            HStack(spacing: compact ? 3.5 : 5.5) {
                 if let icon {
                     Image(systemName: icon)
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.system(size: compact ? 9.5 : 11.5, weight: .semibold))
                 }
                 Text(title)
-                    .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                    .font(.system(size: compact ? 10.5 : 12, weight: isSelected ? .semibold : .medium))
                     .lineLimit(1)
             }
             .foregroundStyle(isSelected ? (scheme == .dark ? Color.white : Color.primary) : (isHovered ? Color.primary.opacity(0.85) : Color.secondary))
             .frame(maxWidth: fullWidth ? .infinity : nil)
-            .padding(.horizontal, 12.5)
-            .padding(.vertical, 6.5)
+            .padding(.horizontal, compact ? 8 : 12.5)
+            .padding(.vertical, compact ? 3.5 : 6.5)
             .background {
                 if isSelected {
                     Capsule(style: .continuous)

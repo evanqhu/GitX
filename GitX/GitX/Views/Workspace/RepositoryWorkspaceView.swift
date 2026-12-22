@@ -110,6 +110,17 @@ struct RepositoryWorkspaceView: View {
         .sheet(isPresented: $model.showRepoSettingsSheet) {
             RepoSettingsSheet(model: model)
         }
+        .sheet(isPresented: $model.showCreateChangeListSheet, onDismiss: {
+            model.moveAfterCreatePaths = []
+        }) {
+            ChangeListSheet(
+                model: model,
+                initialPaths: model.moveAfterCreatePaths
+            )
+        }
+        .sheet(item: $model.editingChangeList) { list in
+            ChangeListSheet(model: model, editingList: list)
+        }
         .confirmationDialog(
             lang.t("确认使用 --force-with-lease 强制推送？", "Confirm force push with --force-with-lease?"),
             isPresented: $confirmForcePush,
