@@ -373,6 +373,107 @@ enum GitService {
         return result.stdout
     }
 
+    static func hasHeadCommit(at path: String) async -> Bool {
+        guard let result = try? await GitRunner.shared.run(
+            args: ["rev-parse", "--verify", "HEAD"],
+            in: path,
+            allowFailure: true
+        ) else {
+            return false
+        }
+        return result.succeeded
+    }
+
+    static func diffAgainstHead(at path: String, file: GitFileChange) async throws -> [DiffFile] {
+        if file.isUntracked {
+            return await Task.detached(priority: .userInitiated) {
+                diffUntracked(at: path, filePath: file.path)
+            }.value
+        }
+
+        let hasHead = await hasHeadCommit(at: path)
+        if hasHead {
+            let result = try await GitRunner.shared.run(
+                args: ["diff", "HEAD", "--no-color", "--unified=3", "--", file.path],
+                in: path,
+                allowFailure: true
+            )
+            let raw = result.stdout
+            if !raw.isEmpty {
+                return await Task.detached(priority: .userInitiated) {
+                    DiffParser.parse(diffText: raw)
+                }.value
+            }
+            return []
+        }
+
+        // Unborn branch (no HEAD yet): prefer cached diff, otherwise preview file content as added.
+        let cachedResult = try await GitRunner.shared.run(
+            args: ["diff", "--cached", "--no-color", "--unified=3", "--", file.path],
+            in: path,
+            allowFailure: true
+        )
+        let cachedRaw = cachedResult.stdout
+        if !cachedRaw.isEmpty {
+            return await Task.detached(priority: .userInitiated) {
+                DiffParser.parse(diffText: cachedRaw)
+            }.value
+        }
+        return await Task.detached(priority: .userInitiated) {
+            diffUntracked(at: path, filePath: file.path)
+        }.value
+    }
+
+    static func diffRawForFiles(at path: String, files: [GitFileChange], maxChars: Int = 12_000) async throws -> String {
+        guard !files.isEmpty else { return "" }
+        let trackedPaths = files.filter { !$0.isUntracked }.map(\.path)
+        let untrackedFiles = files.filter(\.isUntracked)
+
+        var chunks: [String] = []
+        if !trackedPaths.isEmpty {
+            let hasHead = await hasHeadCommit(at: path)
+            var args = ["diff"]
+            args.append(hasHead ? "HEAD" : "--cached")
+            args.append(contentsOf: ["--no-color", "--"])
+            args.append(contentsOf: trackedPaths)
+            let result = try await GitRunner.shared.run(args: args, in: path, allowFailure: true)
+            let text = result.stdout.trimmingCharacters(in: .newlines)
+            if !text.isEmpty {
+                chunks.append(text)
+            }
+        }
+
+        if !untrackedFiles.isEmpty {
+            let perFileLimit = max(1_000, maxChars / max(1, files.count))
+            let untrackedText = await Task.detached(priority: .userInitiated) { () -> String in
+                var sections: [String] = []
+                for file in untrackedFiles {
+                    let fullURL = URL(fileURLWithPath: path).appendingPathComponent(file.path)
+                    guard let handle = try? FileHandle(forReadingFrom: fullURL) else { continue }
+                    defer { try? handle.close() }
+                    guard let data = try? handle.read(upToCount: min(64 * 1024, perFileLimit * 4)) else { continue }
+                    if data.prefix(4096).contains(0) { continue }
+                    let content = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
+                    var lines = content.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+                    if lines.last == "" { lines.removeLast() }
+                    let addedLines = lines.map { "+\($0)" }.joined(separator: "\n")
+                    let header = "diff --git a/\(file.path) b/\(file.path)\nnew file mode 100644\n--- /dev/null\n+++ b/\(file.path)\n@@ -0,0 +1,\(lines.count) @@\n"
+                    sections.append(header + addedLines)
+                }
+                return sections.joined(separator: "\n")
+            }.value
+            if !untrackedText.isEmpty {
+                chunks.append(untrackedText)
+            }
+        }
+
+        let combined = chunks.joined(separator: "\n")
+        if combined.count > maxChars {
+            return String(combined.prefix(maxChars)) + L10n.t("\n... (diff 已截断)", "\n... (diff truncated)")
+        }
+        return combined
+    }
+
     static func stageFile(at path: String, filePath: String) async throws {
         try await GitRunner.shared.run(args: ["add", "--", filePath], in: path)
     }
@@ -446,6 +547,119 @@ enum GitService {
             args.append("--amend")
         }
         try await GitRunner.shared.run(args: args, in: path)
+    }
+
+    static func commitSelectedFiles(
+        at path: String,
+        files: [GitFileChange],
+        message: String,
+        amend: Bool = false
+    ) async throws {
+        if amend && files.isEmpty {
+            try await GitRunner.shared.run(args: ["commit", "--amend", "--only", "-m", message], in: path)
+            return
+        }
+        guard !files.isEmpty else {
+            throw GitError.commandFailed(
+                args: ["commit"],
+                exitCode: 1,
+                stderr: L10n.t("请先勾选至少一个待提交的文件。", "Please check at least one file to commit.")
+            )
+        }
+
+        // Prevent partial --only commits during an active merge resolution.
+        if let gitDir = resolveGitDirectory(at: path) {
+            let mergeHeadPath = (gitDir as NSString).appendingPathComponent("MERGE_HEAD")
+            if FileManager.default.fileExists(atPath: mergeHeadPath) {
+                throw GitError.commandFailed(
+                    args: ["commit"],
+                    exitCode: 1,
+                    stderr: L10n.t(
+                        "合并冲突解决阶段不支持按变更列表部分提交，请切换到「暂存区」完整提交。",
+                        "Partial changelist commit is not supported during a merge. Please switch to Staging to complete the merge commit."
+                    )
+                )
+            }
+        }
+
+        var commitPaths: [String] = []
+        var seenPaths = Set<String>()
+        for file in files {
+            if let oldPath = file.oldPath, !oldPath.isEmpty, seenPaths.insert(oldPath).inserted {
+                commitPaths.append(oldPath)
+            }
+            if seenPaths.insert(file.path).inserted {
+                commitPaths.append(file.path)
+            }
+        }
+        let untrackedPaths = files.filter(\.isUntracked).map(\.path)
+        let hasHead = await hasHeadCommit(at: path)
+
+        if hasHead {
+            var addedUntracked = false
+            if !untrackedPaths.isEmpty {
+                try await GitRunner.shared.run(args: ["add", "--"] + untrackedPaths, in: path)
+                addedUntracked = true
+            }
+
+            var args = ["commit"]
+            if amend { args.append("--amend") }
+            args.append(contentsOf: ["--only", "-m", message, "--"])
+            args.append(contentsOf: commitPaths)
+
+            do {
+                try await GitRunner.shared.run(args: args, in: path)
+            } catch {
+                if addedUntracked {
+                    _ = try? await GitRunner.shared.run(
+                        args: ["reset", "HEAD", "--"] + untrackedPaths,
+                        in: path,
+                        allowFailure: true
+                    )
+                }
+                throw error
+            }
+        } else {
+            // Unborn branch: preserve any previously staged files outside this selection.
+            let stagedRes = try? await GitRunner.shared.run(
+                args: ["diff", "--cached", "--name-only", "-z"],
+                in: path,
+                allowFailure: true
+            )
+            let previouslyStaged = (stagedRes?.stdout ?? "")
+                .split(separator: "\0", omittingEmptySubsequences: true)
+                .map(String.init)
+            let otherStaged = previouslyStaged.filter { !seenPaths.contains($0) }
+
+            if !otherStaged.isEmpty {
+                _ = try? await GitRunner.shared.run(
+                    args: ["rm", "--cached", "--"] + otherStaged,
+                    in: path,
+                    allowFailure: true
+                )
+            }
+
+            do {
+                try await GitRunner.shared.run(args: ["add", "--"] + commitPaths, in: path)
+                try await GitRunner.shared.run(args: ["commit", "-m", message], in: path)
+                if !otherStaged.isEmpty {
+                    _ = try? await GitRunner.shared.run(
+                        args: ["add", "--"] + otherStaged,
+                        in: path,
+                        allowFailure: true
+                    )
+                }
+            } catch {
+                if !otherStaged.isEmpty {
+                    _ = try? await GitRunner.shared.run(
+                        args: ["add", "--"] + otherStaged,
+                        in: path,
+                        allowFailure: true
+                    )
+                }
+                throw error
+            }
+        }
     }
 
     static func lastCommitMessage(at path: String) async -> (subject: String, body: String) {
@@ -790,6 +1004,25 @@ enum GitService {
         if !trimmed.isEmpty {
             args.append(contentsOf: ["-m", trimmed])
         }
+        try await GitRunner.shared.run(args: args, in: path)
+    }
+
+    static func stashFiles(
+        at path: String,
+        filePaths: [String],
+        message: String,
+        includeUntracked: Bool = true
+    ) async throws {
+        let uniquePaths = Array(Set(filePaths)).sorted()
+        guard !uniquePaths.isEmpty else { return }
+        var args = ["stash", "push"]
+        if includeUntracked { args.append("-u") }
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            args.append(contentsOf: ["-m", trimmed])
+        }
+        args.append("--")
+        args.append(contentsOf: uniquePaths)
         try await GitRunner.shared.run(args: args, in: path)
     }
 

@@ -14,6 +14,7 @@ final class RepoStorePersistence: Sendable {
     private var catalogURL: URL { baseDirectory.appendingPathComponent("repositories.json") }
     private var settingsURL: URL { baseDirectory.appendingPathComponent("settings.json") }
     private var iconsDirectory: URL { baseDirectory.appendingPathComponent("repo-icons", isDirectory: true) }
+    private var changelistsDirectory: URL { baseDirectory.appendingPathComponent("changelists", isDirectory: true) }
 
     init(baseDirectory: URL? = nil) {
         if let baseDirectory {
@@ -105,6 +106,44 @@ final class RepoStorePersistence: Sendable {
         RepoIconCache.shared.remove(for: path)
         if FileManager.default.fileExists(atPath: path) {
             try? FileManager.default.removeItem(atPath: path)
+        }
+    }
+
+    // MARK: - Per-Repository Changelists
+
+    private func changeListURL(for repoId: UUID) -> URL {
+        changelistsDirectory.appendingPathComponent("\(repoId.uuidString).json")
+    }
+
+    func loadChangeListState(for repoId: UUID) -> RepoChangeListState {
+        let url = changeListURL(for: repoId)
+        guard let data = try? Data(contentsOf: url) else {
+            return .initialDefault()
+        }
+        guard let decoded = try? JSONDecoder().decode(RepoChangeListState.self, from: data) else {
+            return .initialDefault()
+        }
+        return ChangeListReconciler.normalize(decoded)
+    }
+
+    func saveChangeListState(_ state: RepoChangeListState, for repoId: UUID) {
+        do {
+            if !FileManager.default.fileExists(atPath: changelistsDirectory.path) {
+                try FileManager.default.createDirectory(at: changelistsDirectory, withIntermediateDirectories: true)
+            }
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            let data = try encoder.encode(ChangeListReconciler.normalize(state))
+            try data.write(to: changeListURL(for: repoId), options: .atomic)
+        } catch {
+            NSLog("GitX RepoStorePersistence saveChangeListState error: \(error.localizedDescription)")
+        }
+    }
+
+    func deleteChangeListState(for repoId: UUID) {
+        let url = changeListURL(for: repoId)
+        if FileManager.default.fileExists(atPath: url.path) {
+            try? FileManager.default.removeItem(at: url)
         }
     }
 }

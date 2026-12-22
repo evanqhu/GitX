@@ -16,7 +16,7 @@ enum GitChangeKind: String, Codable, Hashable, Sendable {
         case .deleted: return "D"
         case .renamed: return "R"
         case .copied: return "C"
-        case .untracked: return "?"
+        case .untracked: return "+"
         case .unmerged: return "!"
         }
     }
@@ -28,7 +28,7 @@ enum GitChangeKind: String, Codable, Hashable, Sendable {
         case .deleted: return L10n.t("已删除", "Deleted")
         case .renamed: return L10n.t("已重命名", "Renamed")
         case .copied: return L10n.t("已复制", "Copied")
-        case .untracked: return L10n.t("未跟踪", "Untracked")
+        case .untracked: return L10n.t("新增（未跟踪）", "New (Untracked)")
         case .unmerged: return L10n.t("冲突", "Conflicted")
         }
     }

@@ -92,19 +92,25 @@ struct AppSettings: Codable, Equatable, Sendable {
     var showCompactDashboard: Bool = false
     var autoRefreshEnabled: Bool = true
     var language: AppLanguage = .zhHans
+    var changesViewMode: ChangesViewMode = .changelists
+    var useChangesTreeView: Bool = false
 
     init(
         themeMode: AppThemeMode = .system,
         aiConfig: AIConfig = AIConfig(),
         showCompactDashboard: Bool = false,
         autoRefreshEnabled: Bool = true,
-        language: AppLanguage = .zhHans
+        language: AppLanguage = .zhHans,
+        changesViewMode: ChangesViewMode = .changelists,
+        useChangesTreeView: Bool = false
     ) {
         self.themeMode = themeMode
         self.aiConfig = aiConfig
         self.showCompactDashboard = showCompactDashboard
         self.autoRefreshEnabled = autoRefreshEnabled
         self.language = language
+        self.changesViewMode = changesViewMode
+        self.useChangesTreeView = useChangesTreeView
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -113,6 +119,8 @@ struct AppSettings: Codable, Equatable, Sendable {
         case showCompactDashboard
         case autoRefreshEnabled
         case language
+        case changesViewMode
+        case useChangesTreeView
     }
 
     init(from decoder: Decoder) throws {
@@ -122,5 +130,7 @@ struct AppSettings: Codable, Equatable, Sendable {
         self.showCompactDashboard = try container.decodeIfPresent(Bool.self, forKey: .showCompactDashboard) ?? false
         self.autoRefreshEnabled = try container.decodeIfPresent(Bool.self, forKey: .autoRefreshEnabled) ?? true
         self.language = try container.decodeIfPresent(AppLanguage.self, forKey: .language) ?? .zhHans
+        self.changesViewMode = try container.decodeIfPresent(ChangesViewMode.self, forKey: .changesViewMode) ?? .changelists
+        self.useChangesTreeView = try container.decodeIfPresent(Bool.self, forKey: .useChangesTreeView) ?? false
     }
 }
