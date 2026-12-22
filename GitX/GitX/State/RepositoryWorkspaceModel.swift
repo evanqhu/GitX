@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Observation
+import UniformTypeIdentifiers
 
 enum WorkspaceTab: String, CaseIterable, Identifiable, Sendable {
     case changes = "文件状态"
@@ -158,9 +159,12 @@ final class RepositoryWorkspaceModel {
     // Commit Composer
     var commitSummary: String = ""
     var commitBody: String = ""
+    var commitComposerFocusToken: Int = 0
     var isAmend: Bool = false
     var pushAfterCommit: Bool = false
     var isGeneratingAI: Bool = false
+    private var draftMessagesByChangeList: [UUID: (summary: String, body: String)] = [:]
+    private var activeDraftChangeListId: UUID? = nil
 
     // History & Graph
     var commits: [GitCommit] = []
@@ -355,6 +359,27 @@ final class RepositoryWorkspaceModel {
         }
     }
 
+    /// Returns the single non-protected changelist if all currently checked files belong exclusively to it.
+    var selectedCommitChangeList: ChangeList? {
+        let selected = selectedFilesForChangeListCommit
+        guard !selected.isEmpty else { return nil }
+        let selectedSet = Set(selected.map(\.path))
+        var matched: ChangeList?
+        var coveredCount = 0
+        for list in changeListState.lists where !list.isExcludedFromCommit {
+            let hits = list.filePaths.reduce(into: 0) { count, path in
+                if selectedSet.contains(path) { count += 1 }
+            }
+            if hits > 0 {
+                if matched != nil { return nil }
+                matched = list
+                coveredCount = hits
+            }
+        }
+        guard let matched, coveredCount == selectedSet.count else { return nil }
+        return matched
+    }
+
     func setUseTreeView(_ enabled: Bool) {
         guard useTreeView != enabled else { return }
         appStore?.setUseChangesTreeView(enabled)
@@ -395,6 +420,7 @@ final class RepositoryWorkspaceModel {
             selectedCommitPaths.formUnion(paths)
             manuallyUncheckedPaths.subtract(paths)
         }
+        syncCommitComposerForCurrentSelection()
     }
 
     func checkState(for section: ChangeListSection) -> ChangeListCheckState {
@@ -921,6 +947,7 @@ final class RepositoryWorkspaceModel {
 
         do {
             let usingChangeLists = changesViewMode == .changelists
+            let committedListId = usingChangeLists ? selectedCommitChangeList?.id : nil
             let committedFiles = usingChangeLists ? selectedFilesForChangeListCommit : []
             if usingChangeLists {
                 try await GitService.commitSelectedFiles(
@@ -932,6 +959,10 @@ final class RepositoryWorkspaceModel {
                 let committedPaths = Set(committedFiles.map(\.path))
                 selectedCommitPaths.subtract(committedPaths)
                 manuallyUncheckedPaths.subtract(committedPaths)
+                if let committedListId {
+                    draftMessagesByChangeList.removeValue(forKey: committedListId)
+                }
+                activeDraftChangeListId = nil
             } else {
                 try await GitService.commit(at: repository.path, message: fullMessage, amend: amend)
             }
@@ -1030,12 +1061,22 @@ final class RepositoryWorkspaceModel {
         changeListState = ChangeListReconciler.normalize(updated)
         if excludeFromCommit {
             selectedCommitPaths.subtract(initialPaths)
+        } else if !initialPaths.isEmpty {
+            let initialSet = Set(initialPaths)
+            let allCurrentPaths = Set(changes.map(\.path))
+            let otherPaths = allCurrentPaths.subtracting(initialSet)
+            selectedCommitPaths = initialSet.intersection(allCurrentPaths)
+            manuallyUncheckedPaths.formUnion(otherPaths)
+            manuallyUncheckedPaths.subtract(initialSet)
         } else if setActive {
             selectedCommitPaths.formUnion(initialPaths)
             manuallyUncheckedPaths.subtract(initialPaths)
         }
         persistChangeListState()
         rebuildChangeListSectionsOnly()
+        if !excludeFromCommit && !initialPaths.isEmpty {
+            syncCommitComposerForCurrentSelection()
+        }
         appStore?.showToast(L10n.t("已创建变更列表「\(trimmedName)」", "Created changelist \"\(trimmedName)\""))
     }
 
@@ -1076,9 +1117,14 @@ final class RepositoryWorkspaceModel {
         guard let target = changeListState.lists.first(where: { $0.id == id }), !target.isDefault else { return }
         let displayName = target.displayName(in: L10n.current)
         let updated = ChangeListReconciler.deleteList(listId: id, in: changeListState)
+        draftMessagesByChangeList.removeValue(forKey: id)
+        if activeDraftChangeListId == id {
+            activeDraftChangeListId = nil
+        }
         changeListState = ChangeListReconciler.reconcile(state: updated, currentChanges: changes)
         persistChangeListState()
         rebuildChangeListSectionsOnly()
+        syncCommitComposerForCurrentSelection()
         appStore?.showToast(L10n.t("已删除变更列表「\(displayName)」", "Deleted changelist \"\(displayName)\""))
     }
 
@@ -1091,6 +1137,15 @@ final class RepositoryWorkspaceModel {
     func toggleChangeListCollapsed(id: UUID) {
         guard let idx = changeListState.lists.firstIndex(where: { $0.id == id }) else { return }
         changeListState.lists[idx].isCollapsed.toggle()
+        persistChangeListState()
+        rebuildChangeListSectionsOnly()
+    }
+
+    func setAllChangeListsCollapsed(_ collapsed: Bool) {
+        for idx in changeListState.lists.indices {
+            changeListState.lists[idx].isCollapsed = collapsed
+        }
+        isUnversionedCollapsed = collapsed
         persistChangeListState()
         rebuildChangeListSectionsOnly()
     }
@@ -1151,6 +1206,7 @@ final class RepositoryWorkspaceModel {
             selectedCommitPaths.insert(path)
             manuallyUncheckedPaths.remove(path)
         }
+        syncCommitComposerForCurrentSelection()
     }
 
     func toggleChangeListCommitSelection(_ section: ChangeListSection) {
@@ -1165,6 +1221,168 @@ final class RepositoryWorkspaceModel {
             selectedCommitPaths.formUnion(paths)
             manuallyUncheckedPaths.subtract(paths)
         }
+        syncCommitComposerForCurrentSelection()
+    }
+
+    func selectOnlyChangeListForCommit(_ section: ChangeListSection, focusComposer: Bool = false) {
+        guard !section.list.isExcludedFromCommit else { return }
+        let targetPaths = Set(section.allActiveFiles.map(\.path))
+        guard !targetPaths.isEmpty else { return }
+
+        let allCurrentPaths = Set(changes.map(\.path))
+        let otherPaths = allCurrentPaths.subtracting(targetPaths)
+        selectedCommitPaths = targetPaths
+        manuallyUncheckedPaths.formUnion(otherPaths)
+        manuallyUncheckedPaths.subtract(targetPaths)
+
+        syncCommitComposerForCurrentSelection()
+        if focusComposer {
+            commitComposerFocusToken &+= 1
+        }
+    }
+
+    func selectOnlyFilesForCommit(_ paths: [String], focusComposer: Bool = false) {
+        let protectedPaths = Set(
+            changeListState.lists
+                .filter(\.isExcludedFromCommit)
+                .flatMap(\.filePaths)
+        )
+        let currentPaths = Set(changes.map(\.path))
+        let targetPaths = Set(paths).intersection(currentPaths).subtracting(protectedPaths)
+        guard !targetPaths.isEmpty else { return }
+
+        let otherPaths = currentPaths.subtracting(targetPaths)
+        selectedCommitPaths = targetPaths
+        manuallyUncheckedPaths.formUnion(otherPaths)
+        manuallyUncheckedPaths.subtract(targetPaths)
+
+        syncCommitComposerForCurrentSelection()
+        if focusComposer {
+            commitComposerFocusToken &+= 1
+        }
+    }
+
+    private func syncCommitComposerForCurrentSelection() {
+        guard let target = selectedCommitChangeList else {
+            if let activeId = activeDraftChangeListId {
+                saveCommitDraft(for: activeId)
+            }
+            return
+        }
+
+        if let activeId = activeDraftChangeListId {
+            if activeId == target.id {
+                return
+            }
+            saveCommitDraft(for: activeId)
+        }
+
+        activeDraftChangeListId = target.id
+
+        if let saved = draftMessagesByChangeList[target.id],
+           (!saved.summary.isEmpty || !saved.body.isEmpty) {
+            commitSummary = saved.summary
+            commitBody = saved.body
+            return
+        }
+
+        let trimmedComment = target.comment.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedComment.isEmpty {
+            let parts = trimmedComment.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+            commitSummary = parts.first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? trimmedComment
+            commitBody = parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespacesAndNewlines) : ""
+            return
+        }
+
+        if !target.isDefault {
+            commitSummary = target.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            commitBody = ""
+        } else {
+            commitSummary = ""
+            commitBody = ""
+        }
+    }
+
+    private func saveCommitDraft(for listId: UUID) {
+        let summary = commitSummary.trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = commitBody.trimmingCharacters(in: .whitespacesAndNewlines)
+        if summary.isEmpty && body.isEmpty {
+            draftMessagesByChangeList.removeValue(forKey: listId)
+        } else {
+            draftMessagesByChangeList[listId] = (commitSummary, commitBody)
+        }
+    }
+
+    // MARK: - Patch & Source File Actions
+
+    func copyPatchToClipboard(for files: [GitFileChange]) async {
+        guard !files.isEmpty else { return }
+        do {
+            let patch = try await GitService.generatePatch(at: repository.path, files: files)
+            guard !patch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                appStore?.showToast(L10n.t("所选文件没有可生成的补丁内容", "No patch content available for selected files"), isError: true)
+                return
+            }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(patch, forType: .string)
+            appStore?.showToast(
+                L10n.t("已复制 \(files.count) 个文件的补丁到剪贴板", "Copied patch for \(files.count) file(s) to clipboard")
+            )
+        } catch {
+            appStore?.showToast(error.localizedDescription, isError: true)
+        }
+    }
+
+    func exportPatch(for files: [GitFileChange], defaultName: String) async {
+        guard !files.isEmpty else { return }
+        do {
+            let patch = try await GitService.generatePatch(at: repository.path, files: files)
+            guard !patch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                appStore?.showToast(L10n.t("所选文件没有可导出的补丁内容", "No patch content available to export"), isError: true)
+                return
+            }
+            let sanitized = defaultName
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .replacingOccurrences(of: "/", with: "-")
+                .replacingOccurrences(of: ":", with: "-")
+            let baseName = sanitized.isEmpty ? "changes" : sanitized
+
+            let panel = NSSavePanel()
+            panel.title = L10n.t("从本地更改创建补丁", "Create Patch from Local Changes")
+            panel.nameFieldStringValue = baseName.hasSuffix(".patch") ? baseName : "\(baseName).patch"
+            panel.canCreateDirectories = true
+            panel.isExtensionHidden = false
+            if let patchType = UTType(filenameExtension: "patch") {
+                panel.allowedContentTypes = [patchType, .plainText]
+            } else {
+                panel.allowedContentTypes = [.plainText]
+            }
+            guard panel.runModal() == .OK, let destinationURL = panel.url else { return }
+            try patch.write(to: destinationURL, atomically: true, encoding: .utf8)
+            appStore?.showToast(
+                L10n.t("已保存补丁：\(destinationURL.lastPathComponent)", "Saved patch: \(destinationURL.lastPathComponent)")
+            )
+        } catch {
+            appStore?.showToast(error.localizedDescription, isError: true)
+        }
+    }
+
+    func openSourceFile(_ file: GitFileChange) {
+        let fullURL = URL(fileURLWithPath: repository.path).appendingPathComponent(file.path)
+        guard FileManager.default.fileExists(atPath: fullURL.path) else {
+            appStore?.showToast(L10n.t("文件已不存在或已被删除", "File does not exist or has been deleted"), isError: true)
+            return
+        }
+        NSWorkspace.shared.open(fullURL)
+    }
+
+    func revealSourceFileInFinder(_ file: GitFileChange) {
+        let fullURL = URL(fileURLWithPath: repository.path).appendingPathComponent(file.path)
+        guard FileManager.default.fileExists(atPath: fullURL.path) else {
+            appStore?.showToast(L10n.t("文件已不存在或已被删除", "File does not exist or has been deleted"), isError: true)
+            return
+        }
+        NSWorkspace.shared.activateFileViewerSelecting([fullURL])
     }
 
     func stashChangeList(_ section: ChangeListSection) async {
@@ -1223,6 +1441,7 @@ final class RepositoryWorkspaceModel {
             selectedCommitPaths.formUnion(paths)
             manuallyUncheckedPaths.subtract(paths)
         }
+        syncCommitComposerForCurrentSelection()
     }
 
     func toggleUnversionedFileSelection(_ path: String) {
@@ -1233,6 +1452,7 @@ final class RepositoryWorkspaceModel {
             selectedCommitPaths.insert(path)
             manuallyUncheckedPaths.remove(path)
         }
+        syncCommitComposerForCurrentSelection()
     }
 
     func moveFilesToUnversioned(_ paths: [String]) {
