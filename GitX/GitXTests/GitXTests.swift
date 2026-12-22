@@ -691,3 +691,117 @@ struct RepoCustomIconTests {
         #expect(!FileManager.default.fileExists(atPath: thirdPath))
     }
 }
+
+@MainActor
+struct WorkspaceAutoRefreshTests {
+    @Test func classifiesDirectoryWatcherPathsAccurately() {
+        let root = "/tmp/sample-repo"
+        let externalGitDir = "/tmp/main-repo/.git/worktrees/sample-repo"
+
+        // Ignored noise files
+        #expect(DirectoryWatcher.classify(paths: [
+            "\(root)/.DS_Store",
+            "\(root)/.git/index.lock",
+            "\(root)/.git/HEAD.lock",
+            "\(root)/.git/objects/ab/123456",
+            "\(root)/.git/fsmonitor--daemon/cookies/1"
+        ]).isEmpty)
+
+        // Worktree files & index
+        #expect(DirectoryWatcher.classify(paths: [
+            "\(root)/Sources/App.swift"
+        ]) == .worktree)
+        #expect(DirectoryWatcher.classify(paths: [
+            "\(root)/.git/index"
+        ]) == .worktree)
+
+        // Git metadata / refs
+        #expect(DirectoryWatcher.classify(paths: [
+            "\(root)/.git/HEAD"
+        ]) == .gitMetadata)
+        #expect(DirectoryWatcher.classify(paths: [
+            "\(root)/.git/refs/heads/main"
+        ]) == .gitMetadata)
+        #expect(DirectoryWatcher.classify(paths: [
+            "\(root)/.git/packed-refs"
+        ]) == .gitMetadata)
+        #expect(DirectoryWatcher.classify(paths: [
+            "\(root)/.git/logs/HEAD"
+        ]) == .gitMetadata)
+
+        // External worktree gitDir
+        #expect(DirectoryWatcher.classify(
+            paths: ["\(externalGitDir)/refs/heads/feat"],
+            gitDirPath: externalGitDir
+        ) == .gitMetadata)
+        #expect(DirectoryWatcher.classify(
+            paths: ["\(externalGitDir)/index.lock"],
+            gitDirPath: externalGitDir
+        ).isEmpty)
+
+        // Mixed paths merge cleanly into both flags
+        #expect(DirectoryWatcher.classify(paths: [
+            "\(root)/README.md",
+            "\(root)/.git/refs/heads/main"
+        ]) == [.worktree, .gitMetadata])
+    }
+
+    @Test func syncsExternalCommitAndPreservesSelectedCommit() async throws {
+        let tempBase = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("GitXAutoRefresh-\(UUID().uuidString)", isDirectory: true)
+        let repoURL = tempBase.appendingPathComponent("repo", isDirectory: true)
+        let storeURL = tempBase.appendingPathComponent("store", isDirectory: true)
+        try FileManager.default.createDirectory(at: repoURL, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: storeURL, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempBase) }
+
+        let repoPath = repoURL.path
+        _ = try await GitRunner.shared.run(args: ["init", "-b", "main"], in: repoPath)
+        _ = try await GitRunner.shared.run(args: ["config", "user.name", "Tester"], in: repoPath)
+        _ = try await GitRunner.shared.run(args: ["config", "user.email", "tester@example.com"], in: repoPath)
+
+        // Commit 1
+        try "v1\n".write(to: repoURL.appendingPathComponent("file.txt"), atomically: true, encoding: .utf8)
+        _ = try await GitRunner.shared.run(args: ["add", "file.txt"], in: repoPath)
+        _ = try await GitRunner.shared.run(args: ["commit", "-m", "first commit"], in: repoPath)
+
+        // Commit 2
+        try "v2\n".write(to: repoURL.appendingPathComponent("file.txt"), atomically: true, encoding: .utf8)
+        _ = try await GitRunner.shared.run(args: ["add", "file.txt"], in: repoPath)
+        _ = try await GitRunner.shared.run(args: ["commit", "-m", "second commit"], in: repoPath)
+
+        let persistence = RepoStorePersistence(baseDirectory: storeURL)
+        let store = AppStore(persistence: persistence)
+        let savedRepo = SavedRepository(name: "AutoRefreshRepo", path: repoPath)
+        let model = RepositoryWorkspaceModel(repository: savedRepo, appStore: store)
+        defer { model.stopWatching() }
+
+        await model.loadInitial()
+        #expect(model.commits.count == 2)
+        #expect(GitService.resolveGitDirectory(at: repoPath)?.hasSuffix("/.git") == true)
+
+        // Explicitly select the older first commit so we can verify selection preservation.
+        let olderCommit = try #require(model.commits.last)
+        #expect(olderCommit.subject == "first commit")
+        model.selectCommit(olderCommit)
+        #expect(model.selectedCommit?.hash == olderCommit.hash)
+
+        // Simulate external terminal commit + new branch outside GitX.
+        try "v3\n".write(to: repoURL.appendingPathComponent("file.txt"), atomically: true, encoding: .utf8)
+        _ = try await GitRunner.shared.run(args: ["add", "file.txt"], in: repoPath)
+        _ = try await GitRunner.shared.run(args: ["commit", "-m", "third external commit"], in: repoPath)
+        _ = try await GitRunner.shared.run(args: ["branch", "feat/external"], in: repoPath)
+
+        // Force sync detects external commit & branch while preserving selected commit.
+        await model.syncIfStale(force: true)
+        #expect(model.commits.count == 3)
+        #expect(model.commits.first?.subject == "third external commit")
+        #expect(model.branches.contains { $0.name == "feat/external" })
+        #expect(model.selectedCommit?.hash == olderCommit.hash)
+
+        // Immediate non-forced sync hits cooldown and keeps state intact.
+        await model.syncIfStale(force: false, cooldown: 60)
+        #expect(model.commits.count == 3)
+        #expect(model.selectedCommit?.hash == olderCommit.hash)
+    }
+}
