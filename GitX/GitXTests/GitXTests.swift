@@ -1543,3 +1543,325 @@ struct BranchDrawerRefreshTests {
         #expect(model.localBranches.first(where: { $0.name == "main" })?.ahead == 0)
     }
 }
+
+// MARK: - Git Worktree Tests
+
+struct GitWorktreeParserTests {
+    @Test func parsesPorcelainZWithAllWorktreeStates() {
+        let raw = [
+            "worktree /Users/dev/GitX",
+            "HEAD 1111111111111111111111111111111111111111",
+            "branch refs/heads/main",
+            "",
+            "worktree /Users/dev/my projects/GitX 中文工作树",
+            "HEAD 2222222222222222222222222222222222222222",
+            "branch refs/heads/feat/worktree-ui",
+            "locked building release",
+            "",
+            "worktree /Users/dev/GitX-detached",
+            "HEAD 3333333333333333333333333333333333333333",
+            "detached",
+            "locked",
+            "prunable gitdir file points to non-existent location",
+            "",
+            "worktree /Users/dev/GitX-bare",
+            "HEAD 0000000000000000000000000000000000000000",
+            "bare",
+            "prunable",
+            ""
+        ].joined(separator: "\0") + "\0"
+
+        let parsed = GitService.parseWorktreeListPorcelain(
+            raw,
+            currentRepoPath: "/Users/dev/my projects/GitX 中文工作树",
+            existsCheck: { !$0.contains("detached") }
+        )
+
+        #expect(parsed.count == 4)
+
+        // Main worktree
+        #expect(parsed[0].path == "/Users/dev/GitX")
+        #expect(parsed[0].branch == "main")
+        #expect(parsed[0].isMain == true)
+        #expect(parsed[0].isCurrent == false)
+        #expect(parsed[0].shortHash == "1111111")
+        #expect(parsed[0].existsOnDisk == true)
+
+        // Linked worktree with spaces, Chinese characters, and lock reason
+        #expect(parsed[1].path == "/Users/dev/my projects/GitX 中文工作树")
+        #expect(parsed[1].branch == "feat/worktree-ui")
+        #expect(parsed[1].isMain == false)
+        #expect(parsed[1].isCurrent == true)
+        #expect(parsed[1].isLocked == true)
+        #expect(parsed[1].lockReason == "building release")
+        #expect(parsed[1].isPrunable == false)
+
+        // Detached, locked without reason, prunable with reason
+        #expect(parsed[2].branch == nil)
+        #expect(parsed[2].isDetached == true)
+        #expect(parsed[2].isLocked == true)
+        #expect(parsed[2].lockReason == nil)
+        #expect(parsed[2].isPrunable == true)
+        #expect(parsed[2].prunableReason == "gitdir file points to non-existent location")
+        #expect(parsed[2].existsOnDisk == false)
+
+        // Bare with zero HEAD and prunable without reason
+        #expect(parsed[3].isBare == true)
+        #expect(parsed[3].headHash == "")
+        #expect(parsed[3].isPrunable == true)
+        #expect(parsed[3].prunableReason == nil)
+    }
+
+    @Test func derivesSanitizedSuggestedWorktreePaths() {
+        #expect(WorktreePathHelper.sanitizedBranchSlug("feat/worktree-ui") == "feat-worktree-ui")
+        #expect(WorktreePathHelper.sanitizedBranchSlug("  fix: a / b * c  ") == "fix-a-b-c")
+        #expect(WorktreePathHelper.sanitizedBranchSlug("///...") == "")
+
+        let suggested = WorktreePathHelper.suggestedPath(
+            mainRepoPath: "/Users/dev/Code/GitX",
+            branchOrLabel: "feat/worktree-ui"
+        )
+        #expect(suggested == "/Users/dev/Code/GitX-feat-worktree-ui")
+
+        let fallback = WorktreePathHelper.suggestedPath(
+            mainRepoPath: "/Users/dev/Code/GitX",
+            branchOrLabel: "///"
+        )
+        #expect(fallback == "/Users/dev/Code/GitX-worktree")
+    }
+
+    @Test func classifiesGitCommonDirEventsForLinkedWorktrees() {
+        let commonDir = "/tmp/main-repo/.git"
+        let wtGitDir = "/tmp/main-repo/.git/worktrees/feat-wt"
+
+        #expect(DirectoryWatcher.classify(
+            paths: ["\(commonDir)/refs/heads/main"],
+            gitDirPath: wtGitDir,
+            gitCommonDirPath: commonDir
+        ) == .gitMetadata)
+
+        #expect(DirectoryWatcher.classify(
+            paths: ["\(commonDir)/packed-refs"],
+            gitDirPath: wtGitDir,
+            gitCommonDirPath: commonDir
+        ) == .gitMetadata)
+
+        #expect(DirectoryWatcher.classify(
+            paths: ["\(wtGitDir)/locked"],
+            gitDirPath: wtGitDir,
+            gitCommonDirPath: commonDir
+        ) == .gitMetadata)
+
+        #expect(DirectoryWatcher.classify(
+            paths: ["\(commonDir)/worktrees/feat-wt/HEAD"],
+            gitDirPath: wtGitDir,
+            gitCommonDirPath: commonDir
+        ) == .gitMetadata)
+
+        #expect(DirectoryWatcher.classify(
+            paths: ["\(commonDir)/objects/ab/123456", "\(wtGitDir)/index.lock"],
+            gitDirPath: wtGitDir,
+            gitCommonDirPath: commonDir
+        ).isEmpty)
+    }
+}
+
+@MainActor
+struct AppStoreWorktreeHierarchyTests {
+    @Test func decodesLegacySavedRepositoryWithoutParentRepositoryId() throws {
+        let legacyJSON = """
+        {
+            "id": "11111111-1111-1111-1111-111111111111",
+            "name": "GitX",
+            "path": "/tmp/GitX",
+            "accentIndex": 2,
+            "addedAt": "2026-01-01T00:00:00Z",
+            "isPinned": true
+        }
+        """
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let repo = try decoder.decode(SavedRepository.self, from: Data(legacyJSON.utf8))
+        #expect(repo.name == "GitX")
+        #expect(repo.isPinned == true)
+        #expect(repo.parentRepositoryId == nil)
+        #expect(repo.isLinkedWorktree == false)
+    }
+
+    @Test func managesSchemeAHierarchyStatsDeduplicationAndCascadeCleanup() async throws {
+        let tempDir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("GitXWorktreeStore-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let persistence = RepoStorePersistence(baseDirectory: tempDir)
+        let store = AppStore(persistence: persistence)
+
+        let parent = SavedRepository(
+            name: "MainRepo",
+            path: tempDir.appendingPathComponent("MainRepo").path,
+            iconFileName: "custom-parent.png"
+        )
+        store.repositories = [parent]
+        store.statusSummaries[parent.id] = RepositoryStatusSummary(
+            currentBranch: "main",
+            unstagedCount: 1
+        )
+
+        let wt = GitWorktree(
+            path: tempDir.appendingPathComponent("MainRepo-feat").path,
+            headHash: "abcdef1234567890",
+            branch: "feat/wt",
+            isMain: false,
+            isCurrent: false,
+            isDetached: false,
+            isBare: false,
+            isLocked: false,
+            lockReason: nil,
+            isPrunable: false,
+            prunableReason: nil
+        )
+
+        // Open linked worktree registers under parent (Scheme A)
+        let sameWindowResult = await store.openWorktree(wt, from: parent, inNewWindow: false)
+        #expect(sameWindowResult == nil)
+        #expect(store.repositories.count == 2)
+        #expect(store.topLevelRepositories.count == 1)
+        let children = store.childWorktrees(for: parent.id)
+        #expect(children.count == 1)
+        let child = children[0]
+        #expect(child.parentRepositoryId == parent.id)
+        #expect(child.isLinkedWorktree == true)
+        #expect(store.activeSession.selectedDestination == .repository(child.id))
+
+        // Deduplicates repeat open; inNewWindow creates a secondary session
+        let newSessionId = await store.openWorktree(wt, from: parent, inNewWindow: true)
+        #expect(newSessionId != nil)
+        #expect(store.repositories.count == 2)
+        if let newSessionId {
+            store.unregisterSecondarySession(newSessionId)
+        }
+
+        // Child inherits parent icon
+        #expect(store.iconPath(for: child) == store.iconPath(for: parent))
+
+        // Deduplicated counts & filteredRepositories exclude linked worktrees
+        store.statusSummaries[child.id] = RepositoryStatusSummary(
+            currentBranch: "feat/wt",
+            unstagedCount: 3,
+            aheadCount: 2
+        )
+        #expect(store.count(for: .all) == 1)
+        #expect(store.dirtyCount == 1)
+        #expect(store.unpushedCount == 0)
+        #expect(store.filteredRepositories.map(\.id) == [parent.id])
+
+        // updateWorktreePath keeps hierarchy intact
+        let movedPath = tempDir.appendingPathComponent("MainRepo-feat-moved").path
+        store.updateWorktreePath(from: wt.path, to: movedPath)
+        #expect(WorktreePathHelper.canonicalPath(store.childWorktrees(for: parent.id)[0].path) == WorktreePathHelper.canonicalPath(movedPath))
+
+        // removeLinkedWorktreeRecord cleans child and switches active tab back to parent
+        store.removeLinkedWorktreeRecord(atPath: movedPath, fallbackMainPath: parent.path)
+        #expect(store.repositories.count == 1)
+        #expect(store.childWorktrees(for: parent.id).isEmpty)
+        #expect(store.activeSession.selectedDestination == .repository(parent.id))
+
+        // Cascade delete when removing parent repository
+        _ = await store.openWorktree(wt, from: parent, inNewWindow: false)
+        #expect(store.repositories.count == 2)
+        store.removeRepository(parent.id)
+        #expect(store.repositories.isEmpty)
+        #expect(store.activeSession.openTabRepoIds.isEmpty)
+        #expect(store.activeSession.selectedDestination == .dashboard)
+    }
+}
+
+@MainActor
+struct GitWorktreeIntegrationTests {
+    @Test func endToEndWorktreeLifecycleWithRealGitRepo() async throws {
+        let tempBase = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("GitXWorktreeE2E-\(UUID().uuidString)", isDirectory: true)
+        let mainURL = tempBase.appendingPathComponent("MainRepo", isDirectory: true)
+        let featURL = tempBase.appendingPathComponent("MainRepo-feat-demo", isDirectory: true)
+        let movedFeatURL = tempBase.appendingPathComponent("MainRepo-feat-moved", isDirectory: true)
+        let detachedURL = tempBase.appendingPathComponent("MainRepo-detached", isDirectory: true)
+
+        try FileManager.default.createDirectory(at: mainURL, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempBase) }
+
+        let mainPath = mainURL.path
+        _ = try await GitRunner.shared.run(args: ["init", "-b", "main"], in: mainPath)
+        _ = try await GitRunner.shared.run(args: ["config", "user.name", "Tester"], in: mainPath)
+        _ = try await GitRunner.shared.run(args: ["config", "user.email", "tester@example.com"], in: mainPath)
+
+        try "hello\n".write(to: mainURL.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
+        _ = try await GitRunner.shared.run(args: ["add", "."], in: mainPath)
+        _ = try await GitRunner.shared.run(args: ["commit", "-m", "initial"], in: mainPath)
+
+        // Add new-branch worktree & detached worktree
+        try await GitService.addWorktree(
+            at: mainPath,
+            destinationPath: featURL.path,
+            mode: .newBranch(name: "feat/demo", startPoint: nil)
+        )
+        try await GitService.addWorktree(
+            at: mainPath,
+            destinationPath: detachedURL.path,
+            mode: .detachedHead(startPoint: "HEAD")
+        )
+
+        var list = try await GitService.worktrees(at: mainPath)
+        #expect(list.count == 3)
+        #expect(list[0].isMain == true && list[0].isCurrent == true)
+        #expect(list.contains { $0.branch == "feat/demo" && !$0.isMain })
+        #expect(list.contains { $0.isDetached && !$0.isMain })
+
+        // resolveGitCommonDirectory returns main .git for both main & linked worktree
+        let mainCommon = GitService.resolveGitCommonDirectory(at: mainPath)
+        let featCommon = GitService.resolveGitCommonDirectory(at: featURL.path)
+        #expect(mainCommon != nil)
+        #expect(mainCommon == featCommon)
+
+        // Dirty file quick status
+        try "dirty\n".write(to: featURL.appendingPathComponent("dirty.txt"), atomically: true, encoding: .utf8)
+        let dirtyStatus = await GitService.worktreeQuickStatus(at: featURL.path)
+        #expect(dirtyStatus?.dirtyCount == 1)
+
+        // Lock with reason & unlock
+        try await GitService.lockWorktree(at: mainPath, worktreePath: featURL.path, reason: "testing lock")
+        list = try await GitService.worktrees(at: mainPath)
+        let lockedEntry = try #require(list.first { $0.branch == "feat/demo" })
+        #expect(lockedEntry.isLocked == true)
+        #expect(lockedEntry.lockReason == "testing lock")
+
+        try await GitService.unlockWorktree(at: mainPath, worktreePath: featURL.path)
+        list = try await GitService.worktrees(at: mainPath)
+        #expect(list.first { $0.branch == "feat/demo" }?.isLocked == false)
+
+        // Move worktree
+        try await GitService.moveWorktree(at: mainPath, fromPath: featURL.path, toPath: movedFeatURL.path)
+        list = try await GitService.worktrees(at: mainPath)
+        #expect(list.contains {
+            WorktreePathHelper.canonicalPath($0.path) == WorktreePathHelper.canonicalPath(movedFeatURL.path)
+        })
+
+        // Manually remove detached worktree directory to trigger prunable -> prune
+        try FileManager.default.removeItem(at: detachedURL)
+        list = try await GitService.worktrees(at: mainPath)
+        #expect(list.first { $0.isDetached }?.isPrunable == true)
+
+        try await GitService.pruneWorktrees(at: mainPath)
+        list = try await GitService.worktrees(at: mainPath)
+        #expect(list.count == 2)
+
+        // Force remove dirty moved worktree and delete its branch
+        try await GitService.removeWorktree(at: mainPath, worktreePath: movedFeatURL.path, force: true)
+        try await GitService.deleteBranch(at: mainPath, name: "feat/demo", force: true)
+
+        list = try await GitService.worktrees(at: mainPath)
+        #expect(list.count == 1)
+        let branches = try await GitService.branches(at: mainPath)
+        #expect(!branches.contains { $0.name == "feat/demo" })
+    }
+}
