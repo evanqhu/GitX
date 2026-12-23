@@ -5,6 +5,7 @@ struct HistoryView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.appLanguage) private var lang
     @State private var resetTarget: (hash: String, mode: String, label: String)?
+    @State private var confirmDialog: GlassConfirmDialogData?
     @State private var hoveredInlineDropListId: UUID?
     @State private var hoveredInlineDropUnversioned = false
 
@@ -211,6 +212,9 @@ struct HistoryView: View {
         }
         .task {
             await model.loadHistoryIfNeeded()
+        }
+        .sheet(item: $confirmDialog) { data in
+            GlassConfirmSheet(data: data)
         }
         .task(id: model.repository.id) {
             while !Task.isCancelled {
@@ -540,44 +544,89 @@ struct HistoryView: View {
 
                     Divider()
 
-                    Text(lang.t("变更文件 (\(model.selectedCommitFiles.count))", "Changed Files (\(model.selectedCommitFiles.count))"))
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                    HStack(spacing: 6) {
+                        GlassPillSegmentedControl(
+                            options: CommitDetailFilesTab.allCases,
+                            selection: Binding(
+                                get: { model.commitDetailFilesTab },
+                                set: { model.setCommitDetailFilesTab($0) }
+                            ),
+                            label: { tab in
+                                tab == .changedFiles
+                                    ? lang.t("本次变更 (\(model.selectedCommitFiles.count))", "Changed (\(model.selectedCommitFiles.count))")
+                                    : lang.t("完整文件树", "File Tree")
+                            },
+                            fullWidth: true,
+                            compact: true
+                        )
+                    }
 
-                    ScrollView {
-                        LazyVStack(spacing: 2) {
-                            ForEach(model.selectedCommitFiles) { file in
-                                let isSelected = model.selectedCommitFilePath == file.path
-                                HStack(spacing: 6) {
-                                    Text(file.status)
-                                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                                        .foregroundStyle(file.status == "A" ? Color(hex: 0x10B981) : (file.status == "D" ? Color(hex: 0xEF4444) : Color(hex: 0xF59E0B)))
-                                        .frame(width: 14)
-                                    Text(file.path)
-                                        .font(.system(size: 11.5))
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
-                                    Spacer()
-                                    if file.additions > 0 {
-                                        Text("+\(file.additions)")
-                                            .font(.system(size: 10, design: .monospaced))
-                                            .foregroundStyle(Color(hex: 0x10B981))
+                    if model.commitDetailFilesTab == .changedFiles {
+                        ScrollView {
+                            LazyVStack(spacing: 2) {
+                                ForEach(model.selectedCommitFiles) { file in
+                                    let isSelected = model.selectedCommitFilePath == file.path
+                                    HStack(spacing: 6) {
+                                        Text(file.status)
+                                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                            .foregroundStyle(file.status == "A" ? Color(hex: 0x10B981) : (file.status == "D" ? Color(hex: 0xEF4444) : Color(hex: 0xF59E0B)))
+                                            .frame(width: 14)
+                                        Text(file.path)
+                                            .font(.system(size: 11.5))
+                                            .lineLimit(1)
+                                            .truncationMode(.middle)
+                                        Spacer()
+                                        if file.additions > 0 {
+                                            Text("+\(file.additions)")
+                                                .font(.system(size: 10, design: .monospaced))
+                                                .foregroundStyle(Color(hex: 0x10B981))
+                                        }
+                                        if file.deletions > 0 {
+                                            Text("-\(file.deletions)")
+                                                .font(.system(size: 10, design: .monospaced))
+                                                .foregroundStyle(Color(hex: 0xEF4444))
+                                        }
                                     }
-                                    if file.deletions > 0 {
-                                        Text("-\(file.deletions)")
-                                            .font(.system(size: 10, design: .monospaced))
-                                            .foregroundStyle(Color(hex: 0xEF4444))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 5)
+                                    .background(isSelected ? GitXTheme.accentColor(for: model.repository.accentIndex).opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                    .contentShape(Rectangle())
+                                    .onTapGesture {
+                                        model.selectCommitFile(file.path)
                                     }
-                                }
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 5)
-                                .background(isSelected ? GitXTheme.accentColor(for: model.repository.accentIndex).opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                                .contentShape(Rectangle())
-                                .onTapGesture {
-                                    model.selectCommitFile(file.path)
+                                    .contextMenu {
+                                        let targetPathForHistory = file.status == "D" ? (file.oldPath ?? file.path) : file.path
+                                        Button(lang.t("查看文件历史", "View File History")) {
+                                            model.openFileHistory(path: targetPathForHistory, revision: commit.hash)
+                                        }
+                                        if file.status != "D" {
+                                            Button(lang.t("查看逐行追溯 (Blame)", "View Blame")) {
+                                                model.openFileBlame(path: file.path, revision: commit.hash)
+                                            }
+                                            Button(lang.t("在完整文件树中查看", "Reveal in File Tree")) {
+                                                model.revealFileInCommitTree(file.path)
+                                            }
+                                            Divider()
+                                            Button(lang.t("导出此版本...", "Export This Version...")) {
+                                                Task { await model.exportHistoricalFile(revision: commit.hash, filePath: file.path) }
+                                            }
+                                            Button(lang.t("恢复到此版本...", "Restore to This Version...")) {
+                                                requestRestoreHistoricalFile(commit: commit, filePath: file.path)
+                                            }
+                                        }
+                                        Divider()
+                                        Button(lang.t("在 Finder 中显示", "Reveal in Finder")) {
+                                            model.revealRelativePathInFinder(file.path)
+                                        }
+                                        Button(lang.t("复制相对路径", "Copy Relative Path")) {
+                                            model.copyToClipboard(file.path, label: lang.t("已复制路径", "Copied path"))
+                                        }
+                                    }
                                 }
                             }
                         }
+                    } else {
+                        commitFileTreePane(for: commit)
                     }
                 } else {
                     Text(lang.t("选择上方任意提交查看详情", "Select a commit above to inspect details"))
@@ -609,16 +658,36 @@ struct HistoryView: View {
                         },
                         onDiscardHunk: { diffFile, hunk in
                             Task { await model.discardHunk(file: diffFile, hunk: hunk) }
+                        },
+                        onShowFileHistory: file.isUntracked ? nil : {
+                            model.openFileHistory(path: file.path)
+                        },
+                        onShowBlame: file.isUntracked ? nil : {
+                            model.openFileBlame(path: file.path)
                         }
                     )
                     .padding(.leading, 8)
                     .frame(minWidth: WorkspaceLayoutMetrics.historyDetailRightMinWidth)
                 }
+            } else if let commit = model.selectedCommit, model.commitDetailFilesTab == .fullTree {
+                historicalTreePreviewPane(for: commit)
+                    .padding(.leading, 8)
+                    .frame(minWidth: WorkspaceLayoutMetrics.historyDetailRightMinWidth)
             } else {
+                let activeStat = model.selectedCommitFiles.first { $0.path == model.selectedCommitFilePath }
                 DiffView(
                     files: model.selectedCommitDiffFiles,
                     headerTitle: model.selectedCommitFilePath,
-                    mode: .readOnly
+                    mode: .readOnly,
+                    onShowFileHistory: (model.selectedCommit != nil && model.selectedCommitFilePath != nil) ? {
+                        guard let commit = model.selectedCommit, let path = model.selectedCommitFilePath else { return }
+                        let target = activeStat?.status == "D" ? (activeStat?.oldPath ?? path) : path
+                        model.openFileHistory(path: target, revision: commit.hash)
+                    } : nil,
+                    onShowBlame: (model.selectedCommit != nil && model.selectedCommitFilePath != nil && activeStat?.status != "D") ? {
+                        guard let commit = model.selectedCommit, let path = model.selectedCommitFilePath else { return }
+                        model.openFileBlame(path: path, revision: commit.hash)
+                    } : nil
                 )
                 .padding(.leading, 8)
                 .frame(minWidth: WorkspaceLayoutMetrics.historyDetailRightMinWidth)
@@ -1115,6 +1184,19 @@ struct HistoryView: View {
                     Label(lang.t("新建变更列表并移动...", "New Changelist and Move..."), systemImage: "plus")
                 }
             }
+            if !file.isUntracked {
+                Divider()
+                Button {
+                    model.openFileHistory(path: file.path)
+                } label: {
+                    Label(lang.t("查看文件历史", "View File History"), systemImage: "clock.arrow.circlepath")
+                }
+                Button {
+                    model.openFileBlame(path: file.path)
+                } label: {
+                    Label(lang.t("查看逐行追溯 (Blame)", "View Blame"), systemImage: "text.alignleft")
+                }
+            }
         }
     }
 
@@ -1414,6 +1496,19 @@ struct HistoryView: View {
                     Label(lang.t("新建变更列表并移动...", "New Changelist and Move..."), systemImage: "plus")
                 }
             }
+            if !file.isUntracked {
+                Divider()
+                Button {
+                    model.openFileHistory(path: file.path)
+                } label: {
+                    Label(lang.t("查看文件历史", "View File History"), systemImage: "clock.arrow.circlepath")
+                }
+                Button {
+                    model.openFileBlame(path: file.path)
+                } label: {
+                    Label(lang.t("查看逐行追溯 (Blame)", "View Blame"), systemImage: "text.alignleft")
+                }
+            }
         }
     }
 
@@ -1472,6 +1567,321 @@ struct HistoryView: View {
         .contentShape(Rectangle())
         .onTapGesture {
             model.selectFile(file, staged: staged)
+        }
+        .contextMenu {
+            if !file.isUntracked {
+                Button {
+                    model.openFileHistory(path: file.path)
+                } label: {
+                    Label(lang.t("查看文件历史", "View File History"), systemImage: "clock.arrow.circlepath")
+                }
+                Button {
+                    model.openFileBlame(path: file.path)
+                } label: {
+                    Label(lang.t("查看逐行追溯 (Blame)", "View Blame"), systemImage: "text.alignleft")
+                }
+                Divider()
+            }
+            Button {
+                model.copyToClipboard(file.path, label: lang.t("已复制路径", "Copied path"))
+            } label: {
+                Label(lang.t("复制相对路径", "Copy Relative Path"), systemImage: "link")
+            }
+        }
+    }
+
+    private func commitFileTreePane(for commit: GitCommit) -> some View {
+        let accent = GitXTheme.accentColor(for: model.repository.accentIndex)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                HStack(spacing: 5) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                    TextField(lang.t("搜索仓库文件...", "Filter repo files..."), text: $model.commitTreeFilterText)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 11.5))
+                    if !model.commitTreeFilterText.isEmpty {
+                        Button {
+                            model.commitTreeFilterText = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .frame(height: 26)
+                .background(GitXTheme.subtleFill(scheme: scheme), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(GitXTheme.cardBorder(scheme: scheme), lineWidth: 1)
+                }
+
+                GlassCircleIconButton(
+                    symbol: "arrow.up.left.and.arrow.down.right",
+                    size: 24,
+                    iconSize: 9.5,
+                    help: lang.t("展开全部目录", "Expand All")
+                ) {
+                    model.expandAllCommitTreeDirs()
+                }
+
+                GlassCircleIconButton(
+                    symbol: "arrow.down.right.and.arrow.up.left",
+                    size: 24,
+                    iconSize: 9.5,
+                    help: lang.t("折叠全部目录", "Collapse All")
+                ) {
+                    model.collapseAllCommitTreeDirs()
+                }
+            }
+
+            if model.isLoadingCommitTree {
+                ProgressView(lang.t("正在加载完整文件树...", "Loading repository tree..."))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if model.commitTreeRows.isEmpty {
+                Text(lang.t("没有匹配的文件", "No matching files"))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                Text(lang.t("共 \(model.commitTreeEntries.count) 个文件 · \(commit.shortHash)", "\(model.commitTreeEntries.count) file(s) · \(commit.shortHash)"))
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+                    .padding(.horizontal, 2)
+
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 1.5) {
+                        ForEach(model.commitTreeRows) { row in
+                            if row.isDirectory {
+                                HStack(spacing: 5) {
+                                    Image(systemName: row.isCollapsed ? "chevron.right" : "chevron.down")
+                                        .font(.system(size: 8.5, weight: .bold))
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 10)
+                                    Image(systemName: "folder.fill")
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(accent.opacity(0.8))
+                                    Text(row.name)
+                                        .font(.system(size: 11.5, weight: .medium))
+                                        .lineLimit(1)
+                                    Text("\(row.fileCount)")
+                                        .font(.system(size: 9.5, design: .rounded))
+                                        .foregroundStyle(.tertiary)
+                                    Spacer(minLength: 2)
+                                }
+                                .padding(.leading, CGFloat(row.depth * 13 + 4))
+                                .padding(.trailing, 6)
+                                .padding(.vertical, 3.5)
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    withAnimation(.easeOut(duration: 0.12)) {
+                                        model.toggleCommitTreeDirectory(row.fullPath)
+                                    }
+                                }
+                            } else if let entry = row.entry {
+                                let isSelected = model.selectedTreeFileEntry?.path == entry.path
+                                HStack(spacing: 5) {
+                                    Image(systemName: "doc.text")
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(isSelected ? accent : .secondary)
+                                        .frame(width: 12)
+                                    Text(row.name)
+                                        .font(.system(size: 11.5, weight: isSelected ? .semibold : .regular))
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                    Spacer(minLength: 4)
+                                    if !entry.formattedSize.isEmpty {
+                                        Text(entry.formattedSize)
+                                            .font(.system(size: 9.5, design: .monospaced))
+                                            .foregroundStyle(.tertiary)
+                                    }
+                                }
+                                .padding(.leading, CGFloat(row.depth * 13 + 16))
+                                .padding(.trailing, 6)
+                                .padding(.vertical, 3.5)
+                                .background(
+                                    isSelected ? accent.opacity(0.14) : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                )
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    model.selectCommitTreeEntry(entry)
+                                }
+                                .contextMenu {
+                                    Button(lang.t("查看文件历史", "View File History")) {
+                                        model.openFileHistory(path: entry.path, revision: commit.hash)
+                                    }
+                                    Button(lang.t("查看逐行追溯 (Blame)", "View Blame")) {
+                                        model.openFileBlame(path: entry.path, revision: commit.hash)
+                                    }
+                                    Divider()
+                                    Button(lang.t("导出到本地...", "Export...")) {
+                                        Task { await model.exportHistoricalFile(revision: commit.hash, filePath: entry.path) }
+                                    }
+                                    Button(lang.t("恢复到此版本...", "Restore to This Version...")) {
+                                        requestRestoreHistoricalFile(commit: commit, filePath: entry.path)
+                                    }
+                                    Divider()
+                                    Button(lang.t("复制相对路径", "Copy Relative Path")) {
+                                        model.copyToClipboard(entry.path, label: lang.t("已复制路径", "Copied path"))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func historicalTreePreviewPane(for commit: GitCommit) -> some View {
+        let accent = GitXTheme.accentColor(for: model.repository.accentIndex)
+        return VStack(spacing: 0) {
+            if let entry = model.selectedTreeFileEntry {
+                HStack(spacing: 8) {
+                    Image(systemName: "doc.text")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Text(entry.path)
+                        .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    StatusBadgePill(text: commit.shortHash, tint: accent)
+                    if !entry.formattedSize.isEmpty {
+                        Text(entry.formattedSize)
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(.tertiary)
+                    }
+
+                    Spacer(minLength: 6)
+
+                    GlassPillSegmentedControl(
+                        options: HistoricalFilePreviewMode.allCases,
+                        selection: Binding(
+                            get: { model.selectedTreePreviewMode },
+                            set: { model.setSelectedTreePreviewMode($0) }
+                        ),
+                        label: { $0.title(in: lang) },
+                        compact: true
+                    )
+
+                    GlassCircleIconButton(
+                        symbol: "clock.arrow.circlepath",
+                        size: 24,
+                        iconSize: 10.5,
+                        help: lang.t("查看文件历史", "View File History")
+                    ) {
+                        model.openFileHistory(path: entry.path, revision: commit.hash)
+                    }
+
+                    GlassCircleIconButton(
+                        symbol: "text.alignleft",
+                        size: 24,
+                        iconSize: 10.5,
+                        help: lang.t("查看逐行追溯 (Blame)", "View Blame")
+                    ) {
+                        model.openFileBlame(path: entry.path, revision: commit.hash)
+                    }
+
+                    GlassCircleIconButton(
+                        symbol: "doc.on.doc",
+                        size: 24,
+                        iconSize: 10.5,
+                        help: lang.t("复制文件内容", "Copy File Content")
+                    ) {
+                        Task {
+                            do {
+                                let content = try await GitService.fileContent(
+                                    at: model.repository.path,
+                                    revision: commit.hash,
+                                    filePath: entry.path
+                                )
+                                if content.isBinary {
+                                    model.copyToClipboard(commit.hash, label: lang.t("二进制文件，已复制 Hash", "Binary file; copied hash"))
+                                } else {
+                                    model.copyToClipboard(content.text, label: lang.t("已复制文件内容", "Copied file content"))
+                                }
+                            } catch {
+                                model.copyToClipboard(entry.path, label: lang.t("读取失败，已复制路径", "Read failed; copied path"))
+                            }
+                        }
+                    }
+
+                    GlassCircleIconButton(
+                        symbol: "square.and.arrow.down",
+                        size: 24,
+                        iconSize: 10.5,
+                        help: lang.t("导出到本地...", "Export...")
+                    ) {
+                        Task { await model.exportHistoricalFile(revision: commit.hash, filePath: entry.path) }
+                    }
+
+                    GlassCircleIconButton(
+                        symbol: "arrow.uturn.backward",
+                        size: 24,
+                        iconSize: 10.5,
+                        tint: Color(hex: 0xF59E0B),
+                        help: lang.t("恢复到此版本...", "Restore to This Version...")
+                    ) {
+                        requestRestoreHistoricalFile(commit: commit, filePath: entry.path)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+
+                GlassHairlineDivider()
+
+                if model.selectedTreePreviewMode == .source {
+                    HistoricalCodeView(
+                        content: model.selectedTreeFileContent,
+                        isLoading: model.isLoadingTreeFilePreview
+                    )
+                } else {
+                    DiffView(
+                        files: model.selectedTreeFileDiff,
+                        isLoading: model.isLoadingTreeFilePreview,
+                        headerTitle: nil,
+                        mode: .readOnly
+                    )
+                }
+            } else {
+                VStack(spacing: 8) {
+                    Image(systemName: "folder.badge.questionmark")
+                        .font(.system(size: 28))
+                        .foregroundStyle(.tertiary)
+                    Text(lang.t("从左侧完整文件树选择任意文件", "Select any file from the repository tree"))
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.secondary)
+                    Text(lang.t("无需切换分支即可预览源码、对比当前工作区、导出或单文件恢复", "Preview source, diff against working tree, export, or restore without switching branches"))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.tertiary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .glassCard(cornerRadius: 16, padding: 0)
+    }
+
+    private func requestRestoreHistoricalFile(commit: GitCommit, filePath: String) {
+        confirmDialog = GlassConfirmDialogData(
+            title: lang.t("恢复文件到历史版本", "Restore File to Historical Version"),
+            subtitle: "\(commit.shortHash) · \((filePath as NSString).lastPathComponent)",
+            message: lang.t(
+                "将工作区文件「\(filePath)」还原为提交 \(commit.shortHash) 的版本，当前未提交修改会被覆盖（暂存区不受影响）。",
+                "Restore working tree file \"\(filePath)\" to commit \(commit.shortHash). Uncommitted working tree changes will be overwritten (index is preserved)."
+            ),
+            confirmTitle: lang.t("确认恢复", "Restore"),
+            symbol: "arrow.uturn.backward.circle.fill",
+            accentIndex: 0,
+            isDestructive: true
+        ) {
+            Task {
+                await model.restoreFileFromCommit(filePath: filePath, fromRevision: commit.hash)
+            }
         }
     }
 }
