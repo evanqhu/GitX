@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="README.md">English</a> | <strong>简体中文</strong>
+  <a href="README.md">English</a> | <strong>简体中文</strong> | <a href="docs/USER_GUIDE.md">📖 完整使用手册（使用字典）</a>
 </p>
 
 <p align="center">
@@ -300,6 +300,7 @@ GitX/
 
 ## 更新日志与参与贡献
 
+- [完整中文使用手册（docs/USER_GUIDE.md）](docs/USER_GUIDE.md) — 图文版使用字典，覆盖 `v0.1.0`～`v0.1.5` 全部功能、开发版本与快捷键。
 - [更新日志 (CHANGELOG.md)](CHANGELOG.md) — 查看版本演进与最新特性。
 - [贡献指南 (CONTRIBUTING.md)](CONTRIBUTING.md) — 了解构建步骤、提交规范与 PR 检查清单。
 

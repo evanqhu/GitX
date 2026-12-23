@@ -302,6 +302,7 @@ GitX/
 
 ## Documentation & Contributing
 
+- [User Guide (Chinese, `docs/USER_GUIDE.md`)](docs/USER_GUIDE.md) — complete visual handbook covering every feature, version introduced (`v0.1.0`–`v0.1.5`), and keyboard shortcuts.
 - [Changelog](CHANGELOG.md) — version history and recent improvements.
 - [Contributing Guide](CONTRIBUTING.md) — build setup, coding guidelines, and pull request checklist.
 
