@@ -217,6 +217,7 @@ GitX/
 
 ## 更新日志与参与贡献
 
+- [Windows 客户端说明 (GitX.Windows/README.md)](GitX.Windows/README.md) — 了解 Windows x64（WinUI 3 + Swift 桥接）客户端功能、构建与打包流程。
 - [更新日志 (CHANGELOG.md)](CHANGELOG.md) — 查看版本演进与最新特性。
 - [贡献指南 (CONTRIBUTING.md)](CONTRIBUTING.md) — 了解构建步骤、提交规范与 PR 检查清单。
 

@@ -219,6 +219,7 @@ GitX/
 
 ## Documentation & Contributing
 
+- [Windows Client Guide (GitX.Windows/README.md)](GitX.Windows/README.md) — features, build steps, and installer packaging for Windows x64 (WinUI 3 + Swift bridge).
 - [Changelog](CHANGELOG.md) — version history and recent improvements.
 - [Contributing Guide](CONTRIBUTING.md) — build setup, coding guidelines, and pull request checklist.
 

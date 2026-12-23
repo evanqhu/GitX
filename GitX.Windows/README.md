@@ -1,32 +1,44 @@
-# GitX for Windows · 开发预览
+# GitX for Windows
 
-Windows 10 1809（内部版本 17763）及以上、Windows 11，当前构建目标为 x64。系统版本下限是工程配置，发布前仍需在两代桌面系统上验证。应用跟随系统语言显示简体中文或英文，Windows 11 支持 Mica 时启用，其他环境使用系统主题背景。
+基于 WinUI 3 与 Swift 桥接（复用 macOS 版 `DiffParser` 与 `CommitGraphLayout`）构建的 Windows x64 客户端，目标系统为 Windows 10 1809（内部版本 17763）及以上和 Windows 11。应用支持简体中文与英文（跟随系统或手动切换）、浅色 / 深色 / 系统主题；Windows 11 支持 Mica 时自动启用，其他环境使用系统主题背景。
 
-## 构建与调试
+## 已实现功能
 
-在 Windows x64 开发机上准备 Visual Studio 2026（WinUI 和 MSVC C++ 桌面开发工具、Windows 11 SDK）、.NET 10 SDK、[Swift for Windows](https://www.swift.org/install/windows/) 6.4.x、Git for Windows 和 PowerShell 7。确保 `dotnet`、`swiftc` 和 `git` 在 PATH 中。
+- **多仓库工作区**：多标签页、固定标签、独立窗口（`Ctrl+N`）、快速切换（`Ctrl+K` / `Ctrl+Tab`）、目录扫描、分组与别名、Sourcetree XML 书签导入，以及基于 `FileSystemWatcher` 的实时自动刷新。
+- **变更与暂存**：分列显示同一路径的暂存与未暂存状态，支持筛选、预览、按文件及代码块（Hunk）级暂存/取消暂存/丢弃、重命名与冲突识别、超大文本截断预览（普通文本差异最多解析 6000 行，超过 200 万字符停止加载）。
+- **变更列表与补丁**：支持 IDEA 风格变更分组、不提交保护路径（Protected）、按组独占提交与草稿记忆、回滚文件到暂存区、复制单文件补丁及导出分组 `.patch` 文件。
+- **克隆、远程同步与历史操作**：新建/克隆仓库、Fetch & Prune、Fetch All、Pull（可选 Rebase）、Push（可选推送全部标签 / Force-with-lease）、添加远程、分支/标签/贮藏管理，以及 Cherry-pick、Revert、Soft/Mixed/Hard Reset。
+- **工作树与冲突解决**：创建、切换、锁定/解锁、移动、移除关联工作树及清理失效记录；支持 `diff3` 逐块冲突解决（保留当前/传入/双方/手动编辑）、整文件解决及继续或中止 merge / rebase / cherry-pick / revert。
+- **提交历史与统计看板**：拓扑分支图谱、筛选与提交详情预览（合并提交对比第一父提交）；内置单仓库与全局 53 周提交热力图、连续提交天数、近 12 周趋势、贡献者与热点文件统计（自动合并同一仓库的多个工作树）。
+- **AI 提交助手**：支持 Ollama 本地模型、OpenAI、DeepSeek 及自定义兼容接口，仅支持 HTTPS 或本机 HTTP，发送前预览目标地址、模型、提示词与最多 12,000 字符差异内容（跳过受保护文件），API 密钥仅用于单次请求。
+- **应用内更新检查**：直连 GitHub Releases 检查新版 `GitX-v<version>-Windows-x64.exe`（自动跳过 draft、prerelease 和 macOS `.dmg` 安装包），支持启动自动检查、跳过指定版本、下载进度提示、SHA-256 校验与 Authenticode 发布者签名校验。
 
-从仓库根目录运行以下命令。构建脚本生成本地开发目录，并在一次性仓库中测试随程序输出的 Swift 桥接程序。
+## 构建、打包与调试
+
+在 Windows x64 开发机上准备 Visual Studio 2026（WinUI 与 MSVC C++ 桌面开发工具、Windows 11 SDK）、.NET 10 SDK、[Swift for Windows](https://www.swift.org/install/windows/) 6.4.x、Git for Windows、PowerShell 7，以及用于打包安装包的 Inno Setup 6。确保 `dotnet`、`swiftc`、`git` 在 PATH 中。
+
+从仓库根目录运行以下命令：
 
 ```powershell
+# 开发构建并运行集成测试
 pwsh -File ./GitX.Windows/build.ps1
 & ./.build/publish/win-x64/Release/GitX.exe
+
+# 构建、收集 Swift 运行库并打包 Inno Setup 安装包与 .sha256 校验文件
+pwsh -File ./GitX.Windows/build.ps1 -Package
 ```
 
-使用 Visual Studio 时打开 `GitX.Windows.slnx`，选择 x64 和 GitX.Windows 启动项目。构建时 MSBuild 自动编译并复制 GitXBridge.exe。开发预览依赖已安装的 Swift 运行时和 Git for Windows。发布前需要处理 Swift 运行库分发、安装签名和升级验证。请勿仅复制 GitX.exe。
+`-Package` 会输出 `.build/dist/GitX-v<version>-Windows-x64.exe` 与 `.build/dist/GitX-v<version>-Windows-x64.exe.sha256`（当前版本定义在 `GitX.Windows/App/GitX.Windows.csproj`）。GitHub Actions 工作流（`.github/workflows/windows.yml`）会在 `windows-2025` runner 上执行 `-Package` 并上传这两个构建产物。
 
-## 当前功能
+使用 Visual Studio 时打开 `GitX.Windows.slnx`，选择 x64 和 `GitX.Windows` 启动项目。构建时 MSBuild 会自动编译并复制 `GitXBridge.exe`。开发预览目录依赖已安装的 Swift 运行时和 Git for Windows，请勿仅复制 `GitX.exe`。
 
-- Ctrl+O 打开本地仓库或子目录，F5 刷新。只打开信任的仓库，提交会运行仓库配置的 Git hooks。
-- 文件状态分列显示暂存和未暂存的同一路径，支持筛选、预览、按文件暂存与取消暂存。冲突文件仅预览。
-- 输入提交说明后，确认列表会列出全部暂存文件，包括被筛选隐藏的文件。提交前重新检查 HEAD、分支和暂存对象。
-- 最近 200 条提交可按作者、摘要和哈希筛选。选中提交查看差异，合并提交与第一父提交对比。普通文本差异最多解析 6000 行，超过 200 万字符的预览会停止加载。
+## 代码结构与跨平台验证
 
-## 代码和测试
+- `GitX.Windows/Client`：调用系统 Git、解析 porcelain v2、管理工作树/冲突/变更组/统计/AI 请求/更新校验及进程控制。
+- `GitX.Windows/App`：WinUI 3 窗口、菜单、弹窗与工作区状态交互。
+- `GitX.Bridge`：直接编译 macOS 工程里的 `DiffParser`、`CommitGraphLayout` 及其模型（清单见 `GitX.Bridge/sources.rsp`），每次预览或读取历史启动一次，标准输入传 UTF-8 Git 输出，标准输出返回 JSON。Mac 应用不依赖此进程。
 
-`Client` 负责调用系统 Git、读取 porcelain v2、控制进程和处理结果。`App` 包含 WinUI 3 窗口及视图。桥接程序直接编译 Mac 工程里的 DiffParser、CommitGraphLayout 及其模型，文件清单见 `GitX.Bridge/sources.rsp`。每次预览或读取历史启动一次桥接程序，标准输入传 UTF-8 Git 输出，标准输出返回 JSON。Mac 应用不依赖这个进程。
-
-在 macOS 上可单独验证 Swift 与 .NET 客户端的集成。需要 Swift 编译器、Git 和 .NET 10 SDK。
+在 macOS 上可单独验证 Swift 桥接与 .NET 客户端集成（需要 Swift 编译器、Git 和 .NET 10 SDK）：
 
 ```sh
 mkdir -p .build
@@ -36,7 +48,7 @@ dotnet run --project GitX.Windows/Tests -c Release -- .build/GitXBridge
 
 ## 发布前检查
 
-- Windows 10 1809、22H2 和 Windows 11 分别验证启动、文件夹选择、窗口缩放、浅色与深色模式。确认 Windows 10 不依赖 Mica。
-- 在包含中文和空格的路径验证 CRLF、重命名、空仓库首次提交、部分暂存、外部修改后刷新及大文件预览。
-- 在没有开发工具的干净系统上检查 Swift 运行时、Git 缺失提示和安装升级。当前工作流只构建和测试，不创建 GitHub Release。
-- 仍待实现多仓库标签、远程同步、按块暂存、变更列表、冲突编辑、工作树管理、AI、统计和自动更新等 Mac 版功能。
+- 在 Windows 10 1809 / 22H2 和 Windows 11 真机分别验证启动、文件夹选择、窗口缩放、浅色/深色主题及 Mica 降级。
+- 在包含中文和空格的路径验证 CRLF、重命名、空仓库首次提交、部分暂存、按组提交、外部修改自动刷新、工作树管理、冲突逐块解决及大文件预览。
+- 在没有开发工具的干净系统上验证安装包内置 Swift 运行库、Git 缺失提示、安装与覆盖升级流程。
+- 正式发布到 GitHub Releases 前需完成 Windows 安装包与主程序的代码签名（Authenticode），并确认 Release 资产文件名与 `digest` 字段满足应用内自动更新校验要求。
