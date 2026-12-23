@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
     [ValidateSet('Debug', 'Release')][string]$Configuration = 'Release',
-    [switch]$Package
+    [switch]$Package,
+    [string]$Version = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -10,12 +11,21 @@ try {
     foreach ($tool in 'dotnet', 'swiftc', 'git') {
         Get-Command $tool -ErrorAction Stop | Out-Null
     }
-    [xml]$project = Get-Content 'GitX.Windows/App/GitX.Windows.csproj'
-    $version = ($project.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1)
+    if (-not [string]::IsNullOrWhiteSpace($Version)) {
+        $version = $Version.Trim() -replace '^[vV]', ''
+    }
+    else {
+        [xml]$project = Get-Content 'GitX.Windows/App/GitX.Windows.csproj'
+        $version = ($project.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1)
+    }
     if ([string]::IsNullOrWhiteSpace($version)) { throw 'Missing <Version> in GitX.Windows.csproj' }
+    if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid version '$version'. Expected SemVer format x.y.z." }
 
     $out = Join-Path $PWD ".build/publish/win-x64/$Configuration"
-    dotnet publish GitX.Windows/App/GitX.Windows.csproj -c $Configuration -p:Platform=x64 -o $out
+    if ($Package -and (Test-Path $out)) {
+        Remove-Item -Path $out -Recurse -Force
+    }
+    dotnet publish GitX.Windows/App/GitX.Windows.csproj -c $Configuration -p:Platform=x64 "-p:Version=$version" "-p:AssemblyVersion=$version.0" "-p:FileVersion=$version.0" -o $out
     if ($LASTEXITCODE -ne 0) { throw 'WinUI build failed' }
     $bridge = Join-Path $out 'GitXBridge.exe'
     if (!(Test-Path $bridge) -or !(Test-Path "$out/GitX.exe")) { throw 'Missing executable' }

@@ -1,10 +1,18 @@
 name: GitX Windows
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Optional existing release tag (e.g. v0.1.5) to build and attach Windows installer
+        type: string
+        required: false
+        default: ''
   push:
     branches: [main, feat/windows]
   pull_request:
     branches: [main, feat/windows]
+  release:
+    types: [published]
 
 permissions:
   contents: read
@@ -13,8 +21,46 @@ jobs:
   winui:
     runs-on: windows-2025
     timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      release_tag: ${{ steps.meta.outputs.release_tag }}
+      version: ${{ steps.meta.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'release' && github.event.release.tag_name || (github.event_name == 'workflow_dispatch' && inputs.release_tag || '') }}
+      - name: Resolve release metadata
+        id: meta
+        shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          IS_DRAFT: ${{ github.event.release.draft }}
+          IS_PRERELEASE: ${{ github.event.release.prerelease }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+        run: |
+          $releaseTag = ''
+          $version = ''
+          if ($env:EVENT_NAME -eq 'release' -and $env:IS_DRAFT -ne 'true' -and $env:IS_PRERELEASE -ne 'true') {
+            if ($env:RELEASE_TAG -match '^v(\d+\.\d+\.\d+)$') {
+              $releaseTag = $env:RELEASE_TAG
+              $version = $Matches[1]
+            }
+            else {
+              Write-Host "Skipping release attachment for non-SemVer tag: $($env:RELEASE_TAG)"
+            }
+          }
+          elseif ($env:EVENT_NAME -eq 'workflow_dispatch' -and -not [string]::IsNullOrWhiteSpace($env:INPUT_TAG)) {
+            $tag = $env:INPUT_TAG.Trim()
+            if ($tag -notmatch '^v(\d+\.\d+\.\d+)$') {
+              throw "Invalid release_tag '$tag'. Expected format vX.Y.Z."
+            }
+            $releaseTag = $tag
+            $version = $Matches[1]
+          }
+          "release_tag=$releaseTag" >> $env:GITHUB_OUTPUT
+          "version=$version" >> $env:GITHUB_OUTPUT
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
@@ -29,7 +75,15 @@ jobs:
           }
       - name: Build WinUI, test the published Swift bridge, and package installer
         shell: pwsh
-        run: ./GitX.Windows/build.ps1 -Package
+        env:
+          BUILD_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          if (-not [string]::IsNullOrWhiteSpace($env:BUILD_VERSION)) {
+            ./GitX.Windows/build.ps1 -Package -Version $env:BUILD_VERSION
+          }
+          else {
+            ./GitX.Windows/build.ps1 -Package
+          }
       - name: Upload Windows installer artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -38,3 +92,27 @@ jobs:
             .build/dist/GitX-v*-Windows-x64.exe
             .build/dist/GitX-v*-Windows-x64.exe.sha256
           if-no-files-found: error
+
+  attach-release:
+    needs: winui
+    runs-on: ubuntu-latest
+    if: needs.winui.outputs.release_tag != ''
+    permissions:
+      contents: write
+    steps:
+      - name: Download Windows installer artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: GitX-Windows-x64
+          path: dist
+      - name: Upload Windows installer to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.winui.outputs.release_tag }}
+        run: |
+          exe="dist/GitX-${RELEASE_TAG}-Windows-x64.exe"
+          sha="${exe}.sha256"
+          test -f "$exe"
+          test -f "$sha"
+          gh release upload "$RELEASE_TAG" "$exe" "$sha" --clobber

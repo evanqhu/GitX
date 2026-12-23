@@ -26,9 +26,19 @@ pwsh -File ./GitX.Windows/build.ps1
 
 # 构建、收集 Swift 运行库并打包 Inno Setup 安装包与 .sha256 校验文件
 pwsh -File ./GitX.Windows/build.ps1 -Package
+
+# 覆盖版本号打包（CI 按 Release Tag 注入时使用，自动同步 AssemblyVersion / FileVersion）
+pwsh -File ./GitX.Windows/build.ps1 -Package -Version 0.1.5
 ```
 
-`-Package` 会输出 `.build/dist/GitX-v<version>-Windows-x64.exe` 与 `.build/dist/GitX-v<version>-Windows-x64.exe.sha256`（当前版本定义在 `GitX.Windows/App/GitX.Windows.csproj`）。GitHub Actions 工作流（`.github/workflows/windows.yml`）会在 `windows-2025` runner 上执行 `-Package` 并上传这两个构建产物。
+`-Package` 会输出 `.build/dist/GitX-v<version>-Windows-x64.exe` 与 `.build/dist/GitX-v<version>-Windows-x64.exe.sha256`（未传 `-Version` 时读取 `GitX.Windows/App/GitX.Windows.csproj` 中的 `<Version>`）。打包前会自动清理发布输出目录并校验版本号为 `x.y.z` 格式，确保安装包文件名和 `GitX.exe` 自身版本与更新器规则严格一致。
+
+### ShipMate + GitHub Actions 联合发版流程
+
+1. 先将 `feat/windows` 分支合并到 `main`，后续从 `main` 打出的新 Tag / Release 才会自动触发 Windows 安装包流水线。
+2. 日常发版保持不变：在 ShipMate 中照常打包 macOS `.dmg`、确认版本号（如 `0.1.5`）、打 Tag 并发布 GitHub Release（`v0.1.5`）。
+3. Release 发布后，`.github/workflows/windows.yml` 会自动监听 `release: published`，按 Tag 注入版本号在 `windows-2025` runner 上完成 WinUI 3 编译、Swift 桥接测试、Swift 运行库收集和 Inno Setup 打包，随后通过独立权限隔离的 `attach-release` 任务调用 `gh release upload --clobber` 将 `GitX-vX.Y.Z-Windows-x64.exe` 与 `.sha256` 追加挂载到同一个 Release（不影响已上传的 macOS `.dmg`）。
+4. 如需对已有正式 Release 手动补传或重试，可在 GitHub Actions 中手动触发 `GitX Windows`（`workflow_dispatch`）并填写 `release_tag`（例如 `v0.1.5`）。
 
 使用 Visual Studio 时打开 `GitX.Windows.slnx`，选择 x64 和 `GitX.Windows` 启动项目。构建时 MSBuild 会自动编译并复制 `GitXBridge.exe`。开发预览目录依赖已安装的 Swift 运行时和 Git for Windows，请勿仅复制 `GitX.exe`。
 
