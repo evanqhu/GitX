@@ -409,112 +409,14 @@ struct CompareRevisionsSheet: View {
         includeWorkingTree: Bool,
         onSelect: @escaping (CompareEndpoint) -> Void
     ) -> some View {
-        let iconTint = Color(hex: endpoint.kind.tintHex)
-        return Menu {
-            if includeWorkingTree {
-                Button {
-                    onSelect(.workingTree())
-                } label: {
-                    Label(lang.t("当前工作区 (Working Tree)", "Working Tree"), systemImage: CompareEndpointKind.workingTree.icon)
-                }
-                Divider()
-            }
-
-            if !model.localBranches.isEmpty {
-                Section(lang.t("本地分支", "Local Branches")) {
-                    ForEach(model.localBranches) { branch in
-                        Button {
-                            onSelect(.branch(branch))
-                        } label: {
-                            Label(
-                                branch.isCurrent ? "\(branch.name) (HEAD)" : branch.name,
-                                systemImage: CompareEndpointKind.localBranch.icon
-                            )
-                        }
-                    }
-                }
-            }
-
-            if !model.remoteBranches.isEmpty {
-                Section(lang.t("远程分支", "Remote Branches")) {
-                    ForEach(model.remoteBranches) { branch in
-                        Button {
-                            onSelect(.branch(branch))
-                        } label: {
-                            Label(branch.name, systemImage: CompareEndpointKind.remoteBranch.icon)
-                        }
-                    }
-                }
-            }
-
-            if !model.tags.isEmpty {
-                Section(lang.t("标签", "Tags")) {
-                    ForEach(model.tags.prefix(30)) { tag in
-                        Button {
-                            onSelect(.tag(tag))
-                        } label: {
-                            Label(tag.name, systemImage: CompareEndpointKind.tag.icon)
-                        }
-                    }
-                }
-            }
-
-            if !model.commits.isEmpty {
-                Section(lang.t("最近提交", "Recent Commits")) {
-                    ForEach(model.commits.prefix(25)) { commit in
-                        Button {
-                            onSelect(.commit(commit))
-                        } label: {
-                            Text("\(commit.shortHash) · \(commit.subject)")
-                        }
-                    }
-                }
-            }
-
-            if !model.stashes.isEmpty {
-                Section(lang.t("贮藏", "Stashes")) {
-                    ForEach(model.stashes) { stash in
-                        Button {
-                            onSelect(.stash(stash))
-                        } label: {
-                            Label("\(stash.ref) · \(stash.message)", systemImage: CompareEndpointKind.stash.icon)
-                        }
-                    }
-                }
-            }
-        } label: {
-            HStack(spacing: 6) {
-                Text(roleLabel)
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(tint)
-                    .padding(.horizontal, 5.5)
-                    .padding(.vertical, 2)
-                    .background(tint.opacity(0.14), in: Capsule())
-
-                Image(systemName: endpoint.kind.icon)
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(iconTint)
-
-                Text(endpoint.displayName)
-                    .font(.system(size: 12, weight: .semibold, design: endpoint.kind == .commit ? .monospaced : .default))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 8.5, weight: .bold))
-                    .foregroundStyle(.tertiary)
-            }
-            .padding(.horizontal, 10)
-            .frame(height: 32)
-            .frame(minWidth: 160, maxWidth: 260, alignment: .leading)
-            .background(GitXTheme.cardSurface(scheme: scheme), in: Capsule())
-            .overlay {
-                Capsule().strokeBorder(GitXTheme.cardBorder(scheme: scheme), lineWidth: 1)
-            }
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
+        CompareEndpointPickerButton(
+            model: model,
+            roleLabel: roleLabel,
+            endpoint: endpoint,
+            tint: tint,
+            includeWorkingTree: includeWorkingTree,
+            onSelect: onSelect
+        )
     }
 
     private func leftPane(accent: Color) -> some View {
@@ -787,5 +689,216 @@ struct CompareRevisionsSheet: View {
                 model.copyToClipboard(file.path, label: lang.t("已复制路径", "Copied path"))
             }
         }
+    }
+}
+
+private struct CompareEndpointPickerButton: View {
+    @Bindable var model: RepositoryWorkspaceModel
+    let roleLabel: String
+    let endpoint: CompareEndpoint
+    let tint: Color
+    let includeWorkingTree: Bool
+    let onSelect: (CompareEndpoint) -> Void
+
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.appLanguage) private var lang
+    @State private var isPresented = false
+    @State private var isHovered = false
+    @State private var searchText = ""
+
+    private func matches(_ text: String) -> Bool {
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return q.isEmpty || text.lowercased().contains(q)
+    }
+
+    var body: some View {
+        let iconTint = Color(hex: endpoint.kind.tintHex)
+        Button {
+            searchText = ""
+            isPresented.toggle()
+        } label: {
+            HStack(spacing: 6) {
+                Text(roleLabel)
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(tint)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(tint.opacity(0.14), in: Capsule())
+                    .fixedSize()
+
+                Image(systemName: endpoint.kind.icon)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(iconTint)
+
+                Text(endpoint.displayName)
+                    .font(.system(size: 12, weight: .semibold, design: endpoint.kind == .commit ? .monospaced : .default))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+
+                Spacer(minLength: 4)
+
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 10)
+            .frame(minWidth: 170, idealWidth: 210, maxWidth: 280, minHeight: 32, maxHeight: 32, alignment: .leading)
+            .background(
+                isHovered
+                    ? (scheme == .dark ? Color.white.opacity(0.13) : Color.white)
+                    : GitXTheme.cardSurface(scheme: scheme),
+                in: Capsule()
+            )
+            .overlay {
+                Capsule()
+                    .strokeBorder(
+                        isPresented ? tint.opacity(0.45) : GitXTheme.cardBorder(scheme: scheme),
+                        lineWidth: 1
+                    )
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .popover(isPresented: $isPresented, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    TextField(lang.t("搜索分支、标签、提交...", "Search branches, tags, commits..."), text: $searchText)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12))
+                }
+                .padding(.horizontal, 9)
+                .frame(height: 28)
+                .background(GitXTheme.subtleFill(scheme: scheme), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(GitXTheme.cardBorder(scheme: scheme), lineWidth: 1)
+                }
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if includeWorkingTree && matches("working tree 当前工作区") {
+                            sectionHeader(lang.t("工作区", "Workspace"))
+                            pickerRow(
+                                endpoint: .workingTree(),
+                                subtitle: lang.t("未提交的本地修改", "Uncommitted local changes")
+                            )
+                        }
+
+                        let locals = model.localBranches.filter { matches($0.name) }
+                        if !locals.isEmpty {
+                            sectionHeader(lang.t("本地分支", "Local Branches"))
+                            ForEach(locals) { branch in
+                                pickerRow(
+                                    endpoint: .branch(branch),
+                                    badge: branch.isCurrent ? "HEAD" : nil
+                                )
+                            }
+                        }
+
+                        let remotes = model.remoteBranches.filter { matches($0.name) }
+                        if !remotes.isEmpty {
+                            sectionHeader(lang.t("远程分支", "Remote Branches"))
+                            ForEach(remotes) { branch in
+                                pickerRow(endpoint: .branch(branch))
+                            }
+                        }
+
+                        let tags = model.tags.prefix(30).filter { matches($0.name) }
+                        if !tags.isEmpty {
+                            sectionHeader(lang.t("标签", "Tags"))
+                            ForEach(Array(tags)) { tag in
+                                pickerRow(endpoint: .tag(tag))
+                            }
+                        }
+
+                        let commits = model.commits.prefix(25).filter { matches("\($0.shortHash) \($0.subject)") }
+                        if !commits.isEmpty {
+                            sectionHeader(lang.t("最近提交", "Recent Commits"))
+                            ForEach(Array(commits)) { commit in
+                                pickerRow(
+                                    endpoint: .commit(commit),
+                                    subtitle: commit.subject
+                                )
+                            }
+                        }
+
+                        let stashes = model.stashes.filter { matches("\($0.ref) \($0.message)") }
+                        if !stashes.isEmpty {
+                            sectionHeader(lang.t("贮藏", "Stashes"))
+                            ForEach(stashes) { stash in
+                                pickerRow(
+                                    endpoint: .stash(stash),
+                                    subtitle: stash.message
+                                )
+                            }
+                        }
+                    }
+                }
+                .frame(maxHeight: 340)
+            }
+            .padding(10)
+            .frame(width: 300)
+        }
+    }
+
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 10.5, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 6)
+            .padding(.top, 6)
+            .padding(.bottom, 2)
+    }
+
+    private func pickerRow(endpoint item: CompareEndpoint, badge: String? = nil, subtitle: String? = nil) -> some View {
+        let isSelected = item.id == endpoint.id
+        return Button {
+            onSelect(item)
+            isPresented = false
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: item.kind.icon)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(Color(hex: item.kind.tintHex))
+                    .frame(width: 14)
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 5) {
+                        Text(item.displayName)
+                            .font(.system(size: 12, weight: isSelected ? .bold : .medium, design: item.kind == .commit ? .monospaced : .default))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        if let badge {
+                            StatusBadgePill(text: badge, tint: Color(hex: 0x10B981))
+                        }
+                    }
+                    if let subtitle, !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(.system(size: 10))
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 4)
+                if isSelected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundStyle(tint)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(
+                isSelected ? tint.opacity(scheme == .dark ? 0.2 : 0.12) : Color.clear,
+                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
