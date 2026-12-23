@@ -148,6 +148,14 @@ try
     groups.Assign(selected, "docs");
     groups.Assign(change, Project.Protected);
     Check(groups.IsProtected(partial) && (await repo.Patch([selected])).Contains("+line"), "protected path and new file patch");
+    var suggestion = await repo.AssistantDiff(groups, "docs", token);
+    Check(suggestion.Length == 12000 && !suggestion.Contains("lines.txt"), "only selected non-protected files are sent");
+    var ai = new Assistant();
+    using var http = new HttpClient(new FakeAssistant());
+    Check(await ai.Generate(http, "", suggestion, token) == "feat: example", "offline assistant with gateway response");
+    ai.Endpoint = "http://example.invalid/v1";
+    try { ai.Destination(); throw new Exception("Expected HTTPS enforcement"); }
+    catch (InvalidOperationException) { Check(true, "reject non-local HTTP endpoint"); }
     await repo.CommitList(groups, "docs", "only docs", groupSnapshot);
     Check((await repo.Status(token)).Changes.Any(c => c.Path == "lines.txt" && c.Staged)
         && (await repo.Preview((await repo.History(token)).First(), token)).All(l => l.Text != "lines.txt"), "list-only commit preserves other index entries");

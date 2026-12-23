@@ -18,6 +18,7 @@ public sealed partial class MainWindow
     private void ChangesMenu()
     {
         var menu = Menu(T("变更", "Changes"));
+        Entry(menu, T("AI 生成提交说明", "AI commit message"), GenerateMessage);
         Entry(menu, T("移动到分组…", "Move to list…"), Assign);
         Entry(menu, T("切换不提交保护", "Toggle commit protection"), () =>
         {

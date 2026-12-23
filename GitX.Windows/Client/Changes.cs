@@ -45,12 +45,12 @@ public sealed partial class Repository
         await Git(["commit", "--only", "-F", "-", "--", .. Paths(changes)], default, message);
     }
 
-    public async Task<string> Patch(IEnumerable<Change> selection, bool staged = false)
+    public async Task<string> Patch(IEnumerable<Change> selection, bool staged = false, bool binary = true)
     {
         var files = selection.ToArray();
         var patch = new StringBuilder();
         var tracked = files.Where(c => c.Code != '?').ToArray();
-        string[] options = ["--binary", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/"];
+        string[] options = [.. (binary ? new[] { "--binary" } : Array.Empty<string>()), "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/"];
         if (tracked.Length > 0)
         {
             string[] basis = staged || (await Status(default)).Unborn ? ["--cached"] : ["HEAD"];

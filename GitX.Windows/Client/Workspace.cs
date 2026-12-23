@@ -16,6 +16,7 @@ public sealed partial class Project
 public sealed class WorkspaceState
 {
     public List<Project> Projects { get; init; } = [];
+    public Assistant Assistant { get; set; } = new();
     public string Theme { get; set; } = "Default";
     public string Language { get; set; } = "";
     public Project Remember(string root)
