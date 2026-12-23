@@ -17,6 +17,8 @@ public sealed class WorkspaceState
 {
     public List<Project> Projects { get; init; } = [];
     public Assistant Assistant { get; set; } = new();
+    public bool CheckUpdates { get; set; }
+    public string SkippedVersion { get; set; } = "";
     public string Theme { get; set; } = "Default";
     public string Language { get; set; } = "";
     public Project Remember(string root)

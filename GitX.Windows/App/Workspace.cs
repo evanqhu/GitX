@@ -33,6 +33,7 @@ public sealed partial class MainWindow
             initialized = true;
         }
         if (Enum.TryParse<ElementTheme>(State.Theme, out var theme)) Shell.RequestedTheme = theme;
+        Shell.Loaded += StartupUpdate;
         Shortcut(VirtualKey.K, Library);
         Shortcut(VirtualKey.Tab, () => recent.Count < 2 ? Task.CompletedTask : Switch(recent[1].Root));
         Shortcut(VirtualKey.W, () => repo == null ? Task.CompletedTask : CloseTab(ActiveProject));
@@ -83,6 +84,7 @@ public sealed partial class MainWindow
             Entry(library, T("在新窗口打开", "Open in new window"), () => NewWindow(repo.Root));
         }
         AddTools();
+        UpdateMenu(library);
         Entry(library, T("外观与语言", "Appearance and language"), Appearance);
     }
 
@@ -146,7 +148,9 @@ public sealed partial class MainWindow
         string[] themes = ["Default", "Light", "Dark"], languages = ["", "zh", "en"];
         var theme = Choices(T("主题", "Theme"), [T("系统", "System"), T("浅色", "Light"), T("深色", "Dark")], Array.IndexOf(themes, State.Theme));
         var language = Choices(T("语言", "Language"), [T("系统", "System"), "简体中文", "English"], Array.IndexOf(languages, State.Language));
-        if (!await Ask(T("偏好设置", "Preferences"), Form(theme, language))) return;
+        var check = new CheckBox { Content = T("启动时检查更新", "Check updates at startup"), IsChecked = State.CheckUpdates };
+        if (!await Ask(T("偏好设置", "Preferences"), Form(theme, language, check))) return;
+        State.CheckUpdates = check.IsChecked == true;
         State.Theme = themes[theme.SelectedIndex];
         State.Language = languages[language.SelectedIndex];
         Shell.RequestedTheme = Enum.Parse<ElementTheme>(State.Theme);

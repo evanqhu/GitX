@@ -198,6 +198,68 @@ try
     await repo.Resolve(unresolved, "edit", doc, doc.Resolve(["combined\n"]));
     await repo.Finish("merge", false);
     Check(await repo.Operation(token) == null && await File.ReadAllTextAsync(linesPath) == "combined\n", "resolve, stage and finish merge");
+    var installed = new Version(0, 1, 4, 0);
+    string ReleaseJson(string tag, bool draft, bool prerelease, string assetsJson) => $$"""
+        {"tag_name":"{{tag}}","draft":{{draft.ToString().ToLowerInvariant()}},"prerelease":{{prerelease.ToString().ToLowerInvariant()}},"body":"notes","assets":[{{assetsJson}}]}
+        """;
+    string AssetJson(string name, string url, long size, string? digest = null) => digest == null
+        ? $$"""{"name":"{{name}}","browser_download_url":"{{url}}","size":{{size}}}"""
+        : $$"""{"name":"{{name}}","browser_download_url":"{{url}}","size":{{size}},"digest":"{{digest}}"}""";
+    var payload = "GitX-Windows-test-installer"u8.ToArray();
+    var validDigest = "sha256:" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payload)).ToLowerInvariant();
+    var dmgAsset = AssetJson("GitX-v0.1.5.dmg", $"{Release.RepositoryUrl}/releases/download/v0.1.5/GitX-v0.1.5.dmg", 1024, validDigest);
+    var winName = "GitX-v0.1.5-Windows-x64.exe";
+    var winUrl = $"{Release.RepositoryUrl}/releases/download/v0.1.5/{winName}";
+    var winAsset = AssetJson(winName, winUrl, payload.Length, validDigest);
+    Check(Release.Parse(ReleaseJson("v0.1.5", false, false, dmgAsset), installed) == null, "ignore macOS-only release");
+    Check(Release.Parse(ReleaseJson("v0.1.5", true, false, winAsset), installed) == null
+        && Release.Parse(ReleaseJson("v0.1.5", false, true, winAsset), installed) == null
+        && Release.Parse(ReleaseJson("v0.1.4", false, false, AssetJson("GitX-v0.1.4-Windows-x64.exe", $"{Release.RepositoryUrl}/releases/download/v0.1.4/GitX-v0.1.4-Windows-x64.exe", payload.Length, validDigest)), installed) == null,
+        "ignore draft, prerelease and current version");
+    foreach (var badAsset in new[] { AssetJson(winName, winUrl, payload.Length), AssetJson(winName, winUrl, payload.Length, "sha256:invalid") })
+    {
+        try
+        {
+            Release.Parse(ReleaseJson("v0.1.5", false, false, badAsset), installed);
+            throw new Exception("Expected invalid digest rejection");
+        }
+        catch (InvalidDataException) { }
+    }
+    Check(true, "reject missing or invalid release digest");
+    var parsedRelease = Release.Parse(ReleaseJson("v0.1.5", false, false, $"{dmgAsset},{winAsset}"), installed)!;
+    Check(parsedRelease.Version == new Version(0, 1, 5) && parsedRelease.Download.AbsoluteUri == winUrl, "select Windows installer alongside macOS asset");
+    var progressValues = new List<int>();
+    var progressDone = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+    using (var downloadHttp = new HttpClient(new FakeDownload(payload)))
+    {
+        var downloaded = await parsedRelease.DownloadVerified(downloadHttp, new Progress<int>(p =>
+        {
+            lock (progressValues) progressValues.Add(p);
+            if (p == 100) progressDone.TrySetResult(p);
+        }), token);
+        try
+        {
+            Check((await File.ReadAllBytesAsync(downloaded)).SequenceEqual(payload), "download verified installer payload");
+            Check(await progressDone.Task.WaitAsync(TimeSpan.FromSeconds(2)) == 100 && progressValues.Contains(100), "report download progress to 100%");
+        }
+        finally
+        {
+            if (File.Exists(downloaded)) File.Delete(downloaded);
+            var tempDir = Path.GetDirectoryName(downloaded);
+            if (tempDir != null && Directory.Exists(tempDir)) Directory.Delete(tempDir);
+        }
+    }
+    var tampered = payload.ToArray();
+    tampered[0] ^= 0xFF;
+    using (var badHttp = new HttpClient(new FakeDownload(tampered)))
+    {
+        try
+        {
+            await parsedRelease.DownloadVerified(badHttp, null, token);
+            throw new Exception("Expected SHA-256 mismatch rejection");
+        }
+        catch (InvalidDataException) { Check(true, "reject tampered installer payload"); }
+    }
     using var cancelled = new CancellationTokenSource();
     cancelled.Cancel();
     try { await repo.History(cancelled.Token); throw new Exception("Expected cancellation"); }
