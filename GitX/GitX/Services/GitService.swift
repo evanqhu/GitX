@@ -119,10 +119,34 @@ enum GitService {
             if token == "HEAD" {
                 refs.append(GitRef(kind: .head, name: "HEAD"))
             } else if token.hasPrefix("HEAD -> ") {
-                let target = String(token.dropFirst("HEAD -> ".count))
+                var target = String(token.dropFirst("HEAD -> ".count))
+                if target.hasPrefix("refs/heads/") {
+                    target = String(target.dropFirst("refs/heads/".count))
+                }
                 refs.append(GitRef(kind: .head, name: target))
             } else if token.hasPrefix("tag: ") {
-                refs.append(GitRef(kind: .tag, name: String(token.dropFirst("tag: ".count))))
+                var tagName = String(token.dropFirst("tag: ".count))
+                if tagName.hasPrefix("refs/tags/") {
+                    tagName = String(tagName.dropFirst("refs/tags/".count))
+                }
+                refs.append(GitRef(kind: .tag, name: tagName))
+            } else if token.hasPrefix("refs/heads/") {
+                let name = String(token.dropFirst("refs/heads/".count))
+                if !name.isEmpty {
+                    refs.append(GitRef(kind: .localBranch, name: name))
+                }
+            } else if token.hasPrefix("refs/remotes/") {
+                let name = String(token.dropFirst("refs/remotes/".count))
+                if !name.isEmpty {
+                    refs.append(GitRef(kind: .remoteBranch, name: name))
+                }
+            } else if token.hasPrefix("refs/tags/") {
+                let name = String(token.dropFirst("refs/tags/".count))
+                if !name.isEmpty {
+                    refs.append(GitRef(kind: .tag, name: name))
+                }
+            } else if token.hasPrefix("refs/stash") {
+                continue
             } else if token.contains("/") {
                 refs.append(GitRef(kind: .remoteBranch, name: token))
             } else if !token.isEmpty {
@@ -799,7 +823,7 @@ enum GitService {
     ) async throws -> [GitCommit] {
         // %x1e = record separator, %x1f = field separator
         let format = "%H%x1f%h%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%D%x1f%s%x1f%b%x1e"
-        var args = ["log", "--format=\(format)", "-n", "\(limit)", "--skip=\(skip)"]
+        var args = ["log", "--decorate=full", "--format=\(format)", "-n", "\(limit)", "--skip=\(skip)"]
         if topoOrder {
             args.append("--topo-order")
         } else {
@@ -1559,7 +1583,7 @@ enum GitService {
     static func commitInfo(at path: String, hash: String) async throws -> GitCommit? {
         let format = "%H%x1f%h%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%D%x1f%s%x1f%b%x1e"
         let result = try await GitRunner.shared.run(
-            args: ["log", "-1", "--format=\(format)", hash],
+            args: ["log", "-1", "--decorate=full", "--format=\(format)", hash],
             in: path,
             allowFailure: true
         )
@@ -1653,7 +1677,7 @@ enum GitService {
         skip: Int = 0
     ) async throws -> [FileHistoryEntry] {
         let format = "%x1e%H%x1f%h%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%D%x1f%s%x1f%b%x1f"
-        var args = ["log", "--format=\(format)", "--name-status", "-M", "-z", "-n", "\(limit)", "--skip=\(skip)"]
+        var args = ["log", "--decorate=full", "--format=\(format)", "--name-status", "-M", "-z", "-n", "\(limit)", "--skip=\(skip)"]
         if followRenames {
             args.append("--follow")
         }
@@ -2197,7 +2221,7 @@ enum GitService {
     ) async throws -> (ahead: [GitCommit], behindCount: Int) {
         let format = "%H%x1f%h%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%D%x1f%s%x1f%b%x1e"
         async let aheadRes = GitRunner.shared.run(
-            args: ["log", "--format=\(format)", "-n", "\(limit)", "\(baseRef)..\(targetRef)"],
+            args: ["log", "--decorate=full", "--format=\(format)", "-n", "\(limit)", "\(baseRef)..\(targetRef)"],
             in: path,
             allowFailure: true
         )
