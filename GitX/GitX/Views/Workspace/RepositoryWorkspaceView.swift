@@ -6,6 +6,7 @@ struct RepositoryWorkspaceView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.appLanguage) private var lang
     @State private var confirmForcePush = false
+    @State private var confirmAbortDialog: GlassConfirmDialogData? = nil
 
     private var repository: SavedRepository { model.repository }
 
@@ -20,6 +21,12 @@ struct RepositoryWorkspaceView: View {
                     .padding(.horizontal, 16)
                     .padding(.top, 12)
                     .padding(.bottom, 10)
+
+                if model.hasActiveOperationOrConflicts {
+                    operationBanner
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 8)
+                }
 
                 if let error = model.errorMessage {
                     HStack(spacing: 8) {
@@ -141,6 +148,9 @@ struct RepositoryWorkspaceView: View {
         }
         .sheet(item: $model.pendingLockWorktree) { worktree in
             LockWorktreeSheet(model: model, worktree: worktree)
+        }
+        .sheet(item: $confirmAbortDialog) { data in
+            GlassConfirmSheet(data: data)
         }
         .confirmationDialog(
             lang.t("确认使用 --force-with-lease 强制推送？", "Confirm force push with --force-with-lease?"),
@@ -460,6 +470,101 @@ struct RepositoryWorkspaceView: View {
             }
         }
         .glassCard(cornerRadius: 18, padding: isCompact ? 11 : 13)
+    }
+
+    private var operationBanner: some View {
+        let op = model.operationInProgress
+        let hasConflicts = model.hasConflicts
+        let tint: Color = hasConflicts ? Color(hex: 0xEF4444) : Color(hex: 0x10B981)
+
+        return HStack(spacing: 10) {
+            Image(systemName: op?.kind.icon ?? "exclamationmark.triangle.fill")
+                .font(.system(size: 13.5, weight: .bold))
+                .foregroundStyle(tint)
+
+            VStack(alignment: .leading, spacing: 1.5) {
+                HStack(spacing: 6) {
+                    Text(op?.kind.title(in: lang) ?? lang.t("检测到未解决冲突", "Unresolved Conflicts"))
+                        .font(.system(size: 12.5, weight: .bold))
+                        .lineLimit(1)
+                    if let source = op?.sourceLabel, !source.isEmpty {
+                        Text(source)
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(tint)
+                            .lineLimit(1)
+                    }
+                    if hasConflicts {
+                        StatusBadgePill(
+                            text: lang.t("剩余 \(model.conflictedFiles.count) 个冲突", "\(model.conflictedFiles.count) remaining"),
+                            tint: Color(hex: 0xEF4444),
+                            filled: true
+                        )
+                    } else {
+                        StatusBadgePill(
+                            text: lang.t("全部已解决", "All resolved"),
+                            icon: "checkmark",
+                            tint: Color(hex: 0x10B981),
+                            filled: true
+                        )
+                    }
+                }
+                Text(
+                    hasConflicts
+                        ? lang.t("请在右侧冲突编辑器中选择保留当前/传入/双方或微调后保存。", "Resolve each conflict on the right, then save and continue.")
+                        : lang.t("所有冲突文件已解决并暂存，可点击右侧按钮完成操作。", "All conflicts are staged. Click the button on the right to finish.")
+                )
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            }
+
+            Spacer(minLength: 6)
+
+            if hasConflicts && model.selectedTab != .changes {
+                Button(lang.t("前往解决", "Resolve")) {
+                    model.selectedTab = .changes
+                    model.selectFirstConflictedFile()
+                }
+                .buttonStyle(GlassSecondaryButtonStyle(tint: Color(hex: 0xEF4444), size: .compact))
+            }
+
+            if let op {
+                Button(op.kind.abortTitle(in: lang)) {
+                    confirmAbortDialog = GlassConfirmDialogData(
+                        title: lang.t("确认\(op.kind.abortTitle(in: lang))？", "Confirm \(op.kind.abortTitle(in: lang))?"),
+                        subtitle: op.sourceLabel ?? op.kind.title(in: lang),
+                        message: lang.t(
+                            "中止操作将回退此次操作产生的所有冲突修改与暂存状态。",
+                            "Aborting will roll back all changes and conflict resolutions from this operation."
+                        ),
+                        confirmTitle: op.kind.abortTitle(in: lang),
+                        symbol: op.kind.icon,
+                        accentIndex: 0,
+                        isDestructive: true
+                    ) {
+                        Task { await model.abortCurrentOperation() }
+                    }
+                }
+                .buttonStyle(GlassDestructiveButtonStyle(size: .compact))
+                .disabled(model.isBusy)
+
+                Button(op.kind.continueTitle(in: lang)) {
+                    Task { await model.continueCurrentOperation() }
+                }
+                .buttonStyle(GlassPrimaryButtonStyle(accentIndex: 3, size: .compact))
+                .disabled(hasConflicts || model.isBusy)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .background(
+            tint.opacity(scheme == .dark ? 0.16 : 0.10),
+            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(tint.opacity(0.32), lineWidth: 1)
+        }
     }
 
     private var toolbarGroupBackground: some View {

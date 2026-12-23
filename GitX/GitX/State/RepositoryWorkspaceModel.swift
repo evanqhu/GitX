@@ -158,6 +158,15 @@ final class RepositoryWorkspaceModel {
     var activeDiffFiles: [DiffFile] = []
     var isLoadingDiff: Bool = false
 
+    // Conflict Resolution & In-Progress Operation
+    var operationInProgress: GitOperationInProgress? = nil
+    var activeConflictFile: ParsedConflictFile? = nil
+    var isLoadingConflict: Bool = false
+
+    var conflictedFiles: [GitFileChange] { changes.filter(\.isConflicted) }
+    var hasConflicts: Bool { !conflictedFiles.isEmpty }
+    var hasActiveOperationOrConflicts: Bool { operationInProgress != nil || hasConflicts }
+
     // Commit Composer
     var commitSummary: String = ""
     var commitBody: String = ""
@@ -235,6 +244,7 @@ final class RepositoryWorkspaceModel {
     private var watcher: DirectoryWatcher?
     private weak var appStore: AppStore?
     private var diffLoadTask: Task<Void, Never>?
+    private var conflictLoadTask: Task<Void, Never>?
     private var commitSelectTask: Task<Void, Never>?
     private var commitFileDiffTask: Task<Void, Never>?
     private var worktreeStatusTask: Task<Void, Never>?
@@ -334,6 +344,7 @@ final class RepositoryWorkspaceModel {
         watcher = nil
         pendingWatcherKinds = []
         diffLoadTask?.cancel()
+        conflictLoadTask?.cancel()
         commitSelectTask?.cancel()
         commitFileDiffTask?.cancel()
         worktreeStatusTask?.cancel()
@@ -766,6 +777,7 @@ final class RepositoryWorkspaceModel {
         }
 
         let snapshot = await GitService.workspaceSnapshot(at: path)
+        operationInProgress = GitService.operationInProgress(at: path)
         statusSummary = snapshot.summary
         appStore?.statusSummaries[repository.id] = snapshot.summary
         changes = snapshot.changes
@@ -781,14 +793,28 @@ final class RepositoryWorkspaceModel {
             }
             if let updated = stillExists {
                 selectedFile = updated
-                diffLoadTask?.cancel()
-                diffLoadTask = Task { [weak self] in
-                    await self?.loadDiff(for: updated, staged: self?.selectedFileIsStaged ?? false)
+                if updated.isConflicted {
+                    diffLoadTask?.cancel()
+                    activeDiffFiles = []
+                    if activeConflictFile?.path != updated.path
+                        || activeConflictFile == nil
+                        || activeConflictFile?.hasAnySelection == false {
+                        loadConflictFile(for: updated, force: true)
+                    }
+                } else {
+                    conflictLoadTask?.cancel()
+                    activeConflictFile = nil
+                    diffLoadTask?.cancel()
+                    diffLoadTask = Task { [weak self] in
+                        await self?.loadDiff(for: updated, staged: self?.selectedFileIsStaged ?? false)
+                    }
                 }
             } else {
+                activeConflictFile = nil
                 autoSelectFirstFile()
             }
         } else {
+            activeConflictFile = nil
             autoSelectFirstFile()
         }
     }
@@ -818,9 +844,274 @@ final class RepositoryWorkspaceModel {
     func selectFile(_ file: GitFileChange, staged: Bool) {
         selectedFile = file
         selectedFileIsStaged = staged
-        diffLoadTask?.cancel()
-        diffLoadTask = Task { [weak self] in
-            await self?.loadDiff(for: file, staged: staged)
+        if file.isConflicted {
+            diffLoadTask?.cancel()
+            activeDiffFiles = []
+            loadConflictFile(for: file, force: true)
+        } else {
+            conflictLoadTask?.cancel()
+            activeConflictFile = nil
+            diffLoadTask?.cancel()
+            diffLoadTask = Task { [weak self] in
+                await self?.loadDiff(for: file, staged: staged)
+            }
+        }
+    }
+
+    func selectFirstConflictedFile() {
+        if let first = conflictedFiles.first {
+            selectFile(first, staged: false)
+        }
+    }
+
+    func loadConflictFile(for file: GitFileChange, force: Bool = false) {
+        if !force && activeConflictFile?.path == file.path && activeConflictFile?.hasAnySelection == true {
+            return
+        }
+        conflictLoadTask?.cancel()
+        isLoadingConflict = true
+        let repoPath = repository.path
+        let filePath = file.path
+        conflictLoadTask = Task { [weak self] in
+            let parsed = await Task.detached(priority: .userInitiated) {
+                ConflictParser.loadFromDisk(repoPath: repoPath, filePath: filePath)
+            }.value
+            guard !Task.isCancelled, let self else { return }
+            self.activeConflictFile = parsed
+            self.isLoadingConflict = false
+        }
+    }
+
+    func setConflictChoice(_ choice: ConflictResolutionChoice, forBlockId blockId: Int) {
+        guard var current = activeConflictFile else { return }
+        for idx in current.segments.indices {
+            if case var .conflict(block) = current.segments[idx], block.id == blockId {
+                block.choice = choice
+                current.segments[idx] = .conflict(block)
+                activeConflictFile = current
+                return
+            }
+        }
+    }
+
+    func resolveAllConflictBlocks(with choice: ConflictResolutionChoice) {
+        guard var current = activeConflictFile else { return }
+        for idx in current.segments.indices {
+            if case var .conflict(block) = current.segments[idx] {
+                block.choice = choice
+                current.segments[idx] = .conflict(block)
+            }
+        }
+        activeConflictFile = current
+    }
+
+    func resetAllConflictChoices() {
+        resolveAllConflictBlocks(with: .unresolved)
+    }
+
+    func saveAndStageResolvedConflict() async {
+        guard let conflictFile = activeConflictFile else { return }
+        guard conflictFile.allResolved, let rendered = ConflictParser.render(file: conflictFile) else {
+            appStore?.showToast(
+                L10n.t("请先解决文件中的所有冲突块", "Resolve all conflict blocks in this file first"),
+                isError: true
+            )
+            return
+        }
+        if ConflictParser.containsConflictMarkers(rendered) {
+            appStore?.showToast(
+                L10n.t("内容中仍包含冲突标记（<<<<<<< / ======= / >>>>>>>），请先清理", "Content still contains conflict markers; clean them before saving"),
+                isError: true
+            )
+            return
+        }
+
+        isBusy = true
+        busyMessage = L10n.t("正在保存并标记已解决...", "Saving and staging resolved file...")
+        errorMessage = nil
+        defer {
+            isBusy = false
+            busyMessage = ""
+        }
+
+        do {
+            try await GitService.saveResolvedFileAndStage(
+                at: repository.path,
+                filePath: conflictFile.path,
+                content: rendered
+            )
+            activeConflictFile = nil
+            await refreshStatusAndChanges()
+            lastAutoSyncAt = Date()
+            if hasConflicts {
+                selectFirstConflictedFile()
+                appStore?.showToast(L10n.t("已解决 \(conflictFile.path)，还有 \(conflictedFiles.count) 个冲突待处理", "Resolved \(conflictFile.path); \(conflictedFiles.count) remaining"))
+            } else {
+                prefillOperationCommitMessageIfEmpty()
+                appStore?.showToast(L10n.t("全部冲突已解决，可以点击完成合并/继续操作", "All conflicts resolved; ready to continue"))
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            appStore?.showToast(error.localizedDescription, isError: true)
+        }
+    }
+
+    func markConflictedFileResolved(_ file: GitFileChange) async {
+        let onDisk = ConflictParser.loadFromDisk(repoPath: repository.path, filePath: file.path)
+        if onDisk.existsOnDisk && !onDisk.isBinary && onDisk.totalConflictCount > 0 {
+            appStore?.showToast(
+                L10n.t("文件中仍有 \(onDisk.totalConflictCount) 处冲突标记，请先解决后再标记", "\(onDisk.totalConflictCount) conflict marker(s) remain in this file"),
+                isError: true
+            )
+            activeConflictFile = onDisk
+            return
+        }
+
+        isBusy = true
+        busyMessage = L10n.t("正在标记为已解决...", "Marking as resolved...")
+        errorMessage = nil
+        defer {
+            isBusy = false
+            busyMessage = ""
+        }
+
+        do {
+            if onDisk.existsOnDisk {
+                try await GitService.stageFile(at: repository.path, filePath: file.path)
+            } else {
+                try await GitService.resolveConflictByDeleting(at: repository.path, filePath: file.path)
+            }
+            activeConflictFile = nil
+            await refreshStatusAndChanges()
+            lastAutoSyncAt = Date()
+            if hasConflicts {
+                selectFirstConflictedFile()
+                appStore?.showToast(L10n.t("已标记解决，还有 \(conflictedFiles.count) 个冲突待处理", "Marked resolved; \(conflictedFiles.count) remaining"))
+            } else {
+                prefillOperationCommitMessageIfEmpty()
+                appStore?.showToast(L10n.t("全部冲突已解决，可以继续完成操作", "All conflicts resolved; ready to continue"))
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            appStore?.showToast(error.localizedDescription, isError: true)
+        }
+    }
+
+    func resolveWholeFileConflict(_ file: GitFileChange, strategy: WholeFileConflictStrategy) async {
+        isBusy = true
+        busyMessage = L10n.t("正在应用冲突决策...", "Applying conflict resolution...")
+        errorMessage = nil
+        defer {
+            isBusy = false
+            busyMessage = ""
+        }
+
+        do {
+            switch strategy {
+            case .ours:
+                try await GitService.resolveConflictUsingOurs(at: repository.path, filePath: file.path)
+            case .theirs:
+                try await GitService.resolveConflictUsingTheirs(at: repository.path, filePath: file.path)
+            case .delete:
+                try await GitService.resolveConflictByDeleting(at: repository.path, filePath: file.path)
+            }
+            activeConflictFile = nil
+            await refreshStatusAndChanges()
+            lastAutoSyncAt = Date()
+            if hasConflicts {
+                selectFirstConflictedFile()
+                appStore?.showToast(L10n.t("已处理 \(file.fileName)，还有 \(conflictedFiles.count) 个冲突待处理", "Resolved \(file.fileName); \(conflictedFiles.count) remaining"))
+            } else {
+                prefillOperationCommitMessageIfEmpty()
+                appStore?.showToast(L10n.t("全部冲突已解决，可以继续完成操作", "All conflicts resolved; ready to continue"))
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            appStore?.showToast(error.localizedDescription, isError: true)
+        }
+    }
+
+    func abortCurrentOperation() async {
+        guard let op = operationInProgress else { return }
+        await performAction(op.kind.abortTitle(in: L10n.current)) {
+            try await GitService.abortOperation(at: self.repository.path, kind: op.kind)
+            self.activeConflictFile = nil
+            await self.loadBranchesAndMeta(force: true)
+            if self.historyLoadedOnce {
+                await self.loadHistory(reset: true, preserveSelection: true)
+            }
+        }
+    }
+
+    func continueCurrentOperation() async {
+        guard let op = operationInProgress else { return }
+        guard !hasConflicts else {
+            appStore?.showToast(
+                L10n.t("仍有 \(conflictedFiles.count) 个冲突文件未解决", "\(conflictedFiles.count) conflicted file(s) remain"),
+                isError: true
+            )
+            return
+        }
+
+        isBusy = true
+        busyMessage = op.kind.continueTitle(in: L10n.current)
+        errorMessage = nil
+        defer {
+            isBusy = false
+            busyMessage = ""
+            if !pendingWatcherKinds.isEmpty {
+                Task { [weak self] in
+                    await self?.drainPendingWatcherEvents()
+                }
+            }
+        }
+
+        do {
+            try await GitService.continueOperation(at: repository.path, kind: op.kind)
+            activeConflictFile = nil
+            await refreshStatusAndChanges()
+            await loadBranchesAndMeta(force: true)
+            if historyLoadedOnce {
+                await loadHistory(reset: true, preserveSelection: true)
+            }
+            if !statusSummary.isMissing {
+                lastKnownRefsFingerprint = await GitService.refsFingerprint(
+                    at: repository.path,
+                    currentBranch: statusSummary.currentBranch
+                )
+            }
+            lastAutoSyncAt = Date()
+            appStore?.showToast(L10n.t("\(op.kind.continueTitle(in: L10n.current))完成", "\(op.kind.continueTitle(in: L10n.current)) completed"))
+        } catch {
+            await refreshStatusAndChanges()
+            if hasConflicts {
+                selectedTab = .changes
+                selectFirstConflictedFile()
+                errorMessage = nil
+                appStore?.showToast(
+                    L10n.t("下一步仍存在 \(conflictedFiles.count) 个冲突文件，请继续解决", "\(conflictedFiles.count) conflict(s) detected in the next step")
+                )
+            } else {
+                errorMessage = error.localizedDescription
+                appStore?.showToast(error.localizedDescription, isError: true)
+            }
+        }
+    }
+
+    private func prefillOperationCommitMessageIfEmpty() {
+        guard commitSummary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let defaultMsg = operationInProgress?.defaultCommitMessage else {
+            return
+        }
+        let cleanLines = defaultMsg
+            .components(separatedBy: .newlines)
+            .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("#") }
+        let cleaned = cleanLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return }
+        let parts = cleaned.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+        commitSummary = parts.first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if parts.count > 1 {
+            commitBody = parts[1].trimmingCharacters(in: .whitespacesAndNewlines)
         }
     }
 
@@ -869,8 +1160,21 @@ final class RepositoryWorkspaceModel {
             lastAutoSyncAt = Date()
             appStore?.showToast(L10n.t("\(label)完成", "\(label) completed"))
         } catch {
-            errorMessage = error.localizedDescription
-            appStore?.showToast(error.localizedDescription, isError: true)
+            await refreshStatusAndChanges()
+            if hasConflicts {
+                selectedTab = .changes
+                selectFirstConflictedFile()
+                errorMessage = nil
+                appStore?.showToast(
+                    L10n.t(
+                        "检测到 \(conflictedFiles.count) 个冲突文件，请在右侧解决冲突",
+                        "Detected \(conflictedFiles.count) conflicted file(s); resolve them on the right"
+                    )
+                )
+            } else {
+                errorMessage = error.localizedDescription
+                appStore?.showToast(error.localizedDescription, isError: true)
+            }
         }
     }
 

@@ -589,25 +589,31 @@ struct HistoryView: View {
             .glassCard(cornerRadius: 16, padding: 12)
             .frame(minWidth: WorkspaceLayoutMetrics.historyDetailLeftMinWidth, idealWidth: 300, maxWidth: 480)
 
-            // Right: Diff
+            // Right: Conflict Resolver or Diff
             if model.isSelectingUncommittedInHistory, let file = model.selectedFile {
-                DiffView(
-                    files: model.activeDiffFiles,
-                    isLoading: model.isLoadingDiff,
-                    headerTitle: file.path,
-                    mode: model.changesViewMode == .changelists ? .readOnly : (model.selectedFileIsStaged ? .staged : (file.isUntracked ? .readOnly : .unstaged)),
-                    onStageHunk: { diffFile, hunk in
-                        Task { await model.stageHunk(file: diffFile, hunk: hunk) }
-                    },
-                    onUnstageHunk: { diffFile, hunk in
-                        Task { await model.unstageHunk(file: diffFile, hunk: hunk) }
-                    },
-                    onDiscardHunk: { diffFile, hunk in
-                        Task { await model.discardHunk(file: diffFile, hunk: hunk) }
-                    }
-                )
-                .padding(.leading, 8)
-                .frame(minWidth: WorkspaceLayoutMetrics.historyDetailRightMinWidth)
+                if file.isConflicted {
+                    ConflictResolverView(model: model, file: file)
+                        .padding(.leading, 8)
+                        .frame(minWidth: WorkspaceLayoutMetrics.historyDetailRightMinWidth)
+                } else {
+                    DiffView(
+                        files: model.activeDiffFiles,
+                        isLoading: model.isLoadingDiff,
+                        headerTitle: file.path,
+                        mode: model.changesViewMode == .changelists ? .readOnly : (model.selectedFileIsStaged ? .staged : (file.isUntracked ? .readOnly : .unstaged)),
+                        onStageHunk: { diffFile, hunk in
+                            Task { await model.stageHunk(file: diffFile, hunk: hunk) }
+                        },
+                        onUnstageHunk: { diffFile, hunk in
+                            Task { await model.unstageHunk(file: diffFile, hunk: hunk) }
+                        },
+                        onDiscardHunk: { diffFile, hunk in
+                            Task { await model.discardHunk(file: diffFile, hunk: hunk) }
+                        }
+                    )
+                    .padding(.leading, 8)
+                    .frame(minWidth: WorkspaceLayoutMetrics.historyDetailRightMinWidth)
+                }
             } else {
                 DiffView(
                     files: model.selectedCommitDiffFiles,

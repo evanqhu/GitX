@@ -150,24 +150,28 @@ struct ChangesView: View {
             .padding(.bottom, 14)
             .frame(minWidth: WorkspaceLayoutMetrics.changesLeftMinWidth, idealWidth: 340, maxWidth: 490)
 
-            // Right: Native Virtualized Diff Viewer
+            // Right: Conflict Resolver or Native Virtualized Diff Viewer
             VStack(alignment: .leading, spacing: 0) {
                 if let file = model.selectedFile {
-                    DiffView(
-                        files: model.activeDiffFiles,
-                        isLoading: model.isLoadingDiff,
-                        headerTitle: file.path,
-                        mode: isChangeListMode ? .readOnly : (model.selectedFileIsStaged ? .staged : (file.isUntracked ? .readOnly : .unstaged)),
-                        onStageHunk: { diffFile, hunk in
-                            Task { await model.stageHunk(file: diffFile, hunk: hunk) }
-                        },
-                        onUnstageHunk: { diffFile, hunk in
-                            Task { await model.unstageHunk(file: diffFile, hunk: hunk) }
-                        },
-                        onDiscardHunk: { diffFile, hunk in
-                            Task { await model.discardHunk(file: diffFile, hunk: hunk) }
-                        }
-                    )
+                    if file.isConflicted {
+                        ConflictResolverView(model: model, file: file)
+                    } else {
+                        DiffView(
+                            files: model.activeDiffFiles,
+                            isLoading: model.isLoadingDiff,
+                            headerTitle: file.path,
+                            mode: isChangeListMode ? .readOnly : (model.selectedFileIsStaged ? .staged : (file.isUntracked ? .readOnly : .unstaged)),
+                            onStageHunk: { diffFile, hunk in
+                                Task { await model.stageHunk(file: diffFile, hunk: hunk) }
+                            },
+                            onUnstageHunk: { diffFile, hunk in
+                                Task { await model.unstageHunk(file: diffFile, hunk: hunk) }
+                            },
+                            onDiscardHunk: { diffFile, hunk in
+                                Task { await model.discardHunk(file: diffFile, hunk: hunk) }
+                            }
+                        )
+                    }
                 } else {
                     VStack(spacing: 10) {
                         Image(systemName: "checkmark.seal.fill")
@@ -1409,6 +1413,33 @@ private struct CommitComposerView: View {
                             : lang.t("根据已暂存 Diff 生成提交信息", "Generate commit message from staged diff"))
                         : lang.t("请先在设置中启用 AI 助手", "Enable AI Assistant in Settings first")
                 )
+            }
+
+            if model.operationInProgress != nil && model.changesViewMode == .changelists {
+                HStack(spacing: 6) {
+                    Image(systemName: "info.circle.fill")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Color(hex: 0xF59E0B))
+                    Text(lang.t("合并中请使用顶部按钮或切换至暂存区提交", "Use the top banner or switch to Staging to commit"))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Button(lang.t("切到暂存区", "Staging")) {
+                        withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                            model.setChangesViewMode(.staging)
+                        }
+                    }
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Color(hex: 0x3B82F6))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2.5)
+                    .background(Color(hex: 0x3B82F6).opacity(0.12), in: Capsule())
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(Color(hex: 0xF59E0B).opacity(scheme == .dark ? 0.14 : 0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
 
             TextField(lang.t("摘要（如 feat(ui): 优化仓库卡片状态）", "Summary (e.g. feat(ui): refine repo card status)"), text: $model.commitSummary)
