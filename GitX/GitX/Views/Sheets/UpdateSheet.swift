@@ -113,7 +113,7 @@ struct UpdateSheet: View {
 
     private var sheetHeight: CGFloat {
         switch updater.phase {
-        case .available: return 430
+        case .available: return 520
         case .readyToInstall(_, _, _, let target, _): return target == nil ? 330 : 300
         case .failed: return 310
         case .downloading: return 290
@@ -192,9 +192,9 @@ struct UpdateSheet: View {
                         .foregroundStyle(.secondary)
 
                     ScrollView {
-                        releaseNotesView(release.notes)
+                        ReleaseNotesView(notes: release.notes, version: release.version.normalizedString)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(12)
+                            .padding(15)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(
@@ -456,29 +456,6 @@ struct UpdateSheet: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .glassCard(cornerRadius: 14, padding: 16)
-    }
-
-    @ViewBuilder
-    private func releaseNotesView(_ notes: String) -> some View {
-        let trimmed = notes.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
-            Text(lang.t("此版本未填写更新日志。", "No release notes provided for this version."))
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-        } else if let attributed = try? AttributedString(
-            markdown: trimmed,
-            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        ) {
-            Text(attributed)
-                .font(.system(size: 12))
-                .lineSpacing(3)
-                .textSelection(.enabled)
-        } else {
-            Text(trimmed)
-                .font(.system(size: 12))
-                .lineSpacing(3)
-                .textSelection(.enabled)
-        }
     }
 
     private func formattedBytes(_ bytes: Int64) -> String {
