@@ -243,6 +243,22 @@ final class RepositoryWorkspaceModel {
     var pendingRemoveWorktree: GitWorktree? = nil
     var pendingLockWorktree: GitWorktree? = nil
     var activeFileInspector: FileInspectorRequest? = nil
+    var activeCompareRequest: CompareRequest? = nil
+    var pinnedCompareBase: CompareEndpoint? = nil
+
+    // Inline two-commit comparison in HistoryView
+    var comparedCommitBase: GitCommit? = nil
+    var comparedCommitTarget: GitCommit? = nil
+    var inlineCompareSummary: CompareSummary? = nil
+    var inlineCompareFilterText: String = ""
+    var inlineCompareSelectedFile: CompareFileStat? = nil
+    var inlineCompareDiffFiles: [DiffFile] = []
+    var isLoadingInlineCompare: Bool = false
+    var isLoadingInlineCompareDiff: Bool = false
+
+    var isComparingTwoCommits: Bool {
+        comparedCommitBase != nil && comparedCommitTarget != nil
+    }
 
     var currentWorktree: GitWorktree? { worktrees.first(where: \.isCurrent) }
     var mainWorktree: GitWorktree? { worktrees.first(where: \.isMain) }
@@ -266,6 +282,8 @@ final class RepositoryWorkspaceModel {
     private var commitFileDiffTask: Task<Void, Never>?
     private var commitTreeLoadTask: Task<Void, Never>?
     private var treeFilePreviewTask: Task<Void, Never>?
+    private var inlineCompareTask: Task<Void, Never>?
+    private var inlineCompareDiffTask: Task<Void, Never>?
     private var worktreeStatusTask: Task<Void, Never>?
     private var lastKnownRefsFingerprint: String?
     private var lastAutoSyncAt: Date = .distantPast
@@ -368,6 +386,8 @@ final class RepositoryWorkspaceModel {
         commitFileDiffTask?.cancel()
         commitTreeLoadTask?.cancel()
         treeFilePreviewTask?.cancel()
+        inlineCompareTask?.cancel()
+        inlineCompareDiffTask?.cancel()
         worktreeStatusTask?.cancel()
     }
 
@@ -1992,6 +2012,7 @@ final class RepositoryWorkspaceModel {
     func selectUncommittedInHistory() {
         isSelectingUncommittedInHistory = true
         selectedCommit = nil
+        clearInlineCommitComparisonState()
         commitSelectTask?.cancel()
         commitFileDiffTask?.cancel()
         commitTreeLoadTask?.cancel()
@@ -2003,6 +2024,7 @@ final class RepositoryWorkspaceModel {
 
     func selectCommit(_ commit: GitCommit) {
         isSelectingUncommittedInHistory = false
+        clearInlineCommitComparisonState()
         let commitChanged = selectedCommit?.hash != commit.hash
         selectedCommit = commit
         selectedCommitFilePath = nil
@@ -2077,6 +2099,203 @@ final class RepositoryWorkspaceModel {
             filePath: path,
             initialRevision: revision
         )
+    }
+
+    // MARK: - Revision Compare (Branches, Commits, Tags, Stashes, Working Tree)
+
+    func openCompare(base: CompareEndpoint, target: CompareEndpoint, mode: CompareDiffMode = .twoDot) {
+        activeCompareRequest = CompareRequest(base: base, target: target, mode: mode)
+    }
+
+    func openDefaultCompare() {
+        let currentName = statusSummary.currentBranch
+        if let currentBranch = localBranches.first(where: \.isCurrent) {
+            if let upstream = currentBranch.upstream,
+               let remoteBranch = remoteBranches.first(where: { $0.name == upstream }) {
+                openCompare(base: .branch(remoteBranch), target: .branch(currentBranch), mode: .twoDot)
+                return
+            }
+            if let mainLike = localBranches.first(where: { !$0.isCurrent && ($0.name == "main" || $0.name == "master") }) {
+                openCompare(base: .branch(mainLike), target: .branch(currentBranch), mode: .threeDot)
+                return
+            }
+            if let otherLocal = localBranches.first(where: { !$0.isCurrent }) {
+                openCompare(base: .branch(otherLocal), target: .branch(currentBranch), mode: .threeDot)
+                return
+            }
+        }
+        if commits.count >= 2 {
+            openCompare(base: .commit(commits[1]), target: .commit(commits[0]), mode: .twoDot)
+        } else {
+            openCompare(base: .head(branchName: currentName), target: .workingTree(), mode: .twoDot)
+        }
+    }
+
+    func pinCompareBase(_ endpoint: CompareEndpoint) {
+        pinnedCompareBase = endpoint
+        appStore?.showToast(
+            L10n.t("已设为对比基准：\(endpoint.displayName)", "Pinned compare base: \(endpoint.displayName)")
+        )
+    }
+
+    func compareAgainstPinnedBase(_ target: CompareEndpoint, mode: CompareDiffMode = .twoDot) {
+        guard let base = pinnedCompareBase else {
+            pinCompareBase(target)
+            return
+        }
+        openCompare(base: base, target: target, mode: mode)
+    }
+
+    private func clearInlineCommitComparisonState() {
+        inlineCompareTask?.cancel()
+        inlineCompareDiffTask?.cancel()
+        comparedCommitBase = nil
+        comparedCommitTarget = nil
+        inlineCompareSummary = nil
+        inlineCompareFilterText = ""
+        inlineCompareSelectedFile = nil
+        inlineCompareDiffFiles = []
+        isLoadingInlineCompare = false
+        isLoadingInlineCompareDiff = false
+    }
+
+    func toggleSecondCommitForComparison(_ commit: GitCommit) {
+        if let base = comparedCommitBase, let target = comparedCommitTarget {
+            if commit.hash == base.hash {
+                clearInlineCommitComparison(selecting: target)
+                return
+            }
+            if commit.hash == target.hash {
+                clearInlineCommitComparison(selecting: base)
+                return
+            }
+            comparedCommitTarget = commit
+            loadInlineCommitComparison()
+            return
+        }
+
+        guard let anchor = selectedCommit else {
+            selectCommit(commit)
+            return
+        }
+        if anchor.hash == commit.hash {
+            return
+        }
+
+        // Order older commit as Base, newer commit as Target
+        let anchorIndex = commits.firstIndex(where: { $0.hash == anchor.hash })
+        let commitIndex = commits.firstIndex(where: { $0.hash == commit.hash })
+        if let ai = anchorIndex, let ci = commitIndex {
+            if ai > ci {
+                comparedCommitBase = anchor
+                comparedCommitTarget = commit
+            } else {
+                comparedCommitBase = commit
+                comparedCommitTarget = anchor
+            }
+        } else if anchor.authorDate <= commit.authorDate {
+            comparedCommitBase = anchor
+            comparedCommitTarget = commit
+        } else {
+            comparedCommitBase = commit
+            comparedCommitTarget = anchor
+        }
+
+        isSelectingUncommittedInHistory = false
+        commitSelectTask?.cancel()
+        commitFileDiffTask?.cancel()
+        commitTreeLoadTask?.cancel()
+        treeFilePreviewTask?.cancel()
+        loadInlineCommitComparison()
+    }
+
+    func swapInlineComparedCommits() {
+        guard let base = comparedCommitBase, let target = comparedCommitTarget else { return }
+        comparedCommitBase = target
+        comparedCommitTarget = base
+        loadInlineCommitComparison()
+    }
+
+    func clearInlineCommitComparison(selecting keep: GitCommit? = nil) {
+        let fallback = keep ?? comparedCommitTarget ?? comparedCommitBase
+        clearInlineCommitComparisonState()
+        if let fallback {
+            selectCommit(fallback)
+        }
+    }
+
+    private func loadInlineCommitComparison() {
+        inlineCompareTask?.cancel()
+        inlineCompareDiffTask?.cancel()
+        guard let base = comparedCommitBase, let target = comparedCommitTarget else { return }
+        let repoPath = repository.path
+        let baseEndpoint = CompareEndpoint.commit(base)
+        let targetEndpoint = CompareEndpoint.commit(target)
+        let prevPath = inlineCompareSelectedFile?.path
+
+        isLoadingInlineCompare = true
+        inlineCompareSummary = nil
+        inlineCompareDiffFiles = []
+
+        inlineCompareTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.isLoadingInlineCompare = false }
+            do {
+                let result = try await GitService.compareSummary(
+                    at: repoPath,
+                    base: baseEndpoint,
+                    target: targetEndpoint,
+                    mode: .twoDot
+                )
+                guard !Task.isCancelled else { return }
+                self.inlineCompareSummary = result
+                if let prevPath, let match = result.files.first(where: { $0.path == prevPath }) {
+                    self.selectInlineCompareFile(match)
+                } else if let first = result.files.first {
+                    self.selectInlineCompareFile(first)
+                } else {
+                    self.inlineCompareSelectedFile = nil
+                    self.inlineCompareDiffFiles = []
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.inlineCompareSummary = CompareSummary(files: [], commitsAhead: [], commitsBehindCount: 0)
+                self.inlineCompareSelectedFile = nil
+                self.inlineCompareDiffFiles = []
+            }
+        }
+    }
+
+    func selectInlineCompareFile(_ file: CompareFileStat) {
+        guard let base = comparedCommitBase, let target = comparedCommitTarget else { return }
+        inlineCompareSelectedFile = file
+        inlineCompareDiffTask?.cancel()
+        let repoPath = repository.path
+        isLoadingInlineCompareDiff = true
+        inlineCompareDiffTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.isLoadingInlineCompareDiff = false }
+            do {
+                let diff = try await GitService.compareFileDiff(
+                    at: repoPath,
+                    base: .commit(base),
+                    target: .commit(target),
+                    mode: .twoDot,
+                    filePath: file.path,
+                    oldPath: file.oldPath
+                )
+                guard !Task.isCancelled else { return }
+                self.inlineCompareDiffFiles = diff
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.inlineCompareDiffFiles = []
+            }
+        }
+    }
+
+    func openInlineComparisonInSheet() {
+        guard let base = comparedCommitBase, let target = comparedCommitTarget else { return }
+        openCompare(base: .commit(base), target: .commit(target), mode: .twoDot)
     }
 
     func setCommitDetailFilesTab(_ tab: CommitDetailFilesTab) {

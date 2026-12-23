@@ -40,6 +40,13 @@ struct BranchesStashesView: View {
                     switch model.branchesSubTab {
                     case .branches:
                         Button {
+                            model.openDefaultCompare()
+                        } label: {
+                            Label(lang.t("对比分支", "Compare"), systemImage: "arrow.left.arrow.right")
+                        }
+                        .buttonStyle(GlassSecondaryButtonStyle(size: isCompact ? .compact : .regular))
+
+                        Button {
                             Task { await model.cleanMergedBranches() }
                         } label: {
                             Label(lang.t("清理已合并分支", "Clean Merged"), systemImage: "sparkles")
@@ -267,11 +274,48 @@ struct BranchesStashesView: View {
                 Button(lang.t("合并到当前分支", "Merge into Current Branch")) {
                     Task { await model.mergeBranch(branch.name) }
                 }
-                if !branch.isRemote {
-                    Divider()
-                    Button(lang.t("删除本地分支", "Delete Local Branch"), role: .destructive) {
-                        Task { await model.deleteBranch(branch.name) }
+            }
+            Divider()
+            Menu(lang.t("版本对比", "Compare")) {
+                if !branch.isCurrent {
+                    Button(lang.t("与当前分支对比", "Compare with Current Branch")) {
+                        model.openCompare(
+                            base: .head(branchName: model.statusSummary.currentBranch),
+                            target: .branch(branch),
+                            mode: .threeDot
+                        )
                     }
+                } else if let upstream = branch.upstream, !upstream.isEmpty,
+                          let remoteBranch = model.remoteBranches.first(where: { $0.name == upstream }) {
+                    Button(lang.t("与上游分支 (\(upstream)) 对比", "Compare with Upstream (\(upstream))")) {
+                        model.openCompare(
+                            base: .branch(remoteBranch),
+                            target: .branch(branch),
+                            mode: .twoDot
+                        )
+                    }
+                }
+                Button(lang.t("与当前工作区对比", "Compare with Working Tree")) {
+                    model.openCompare(
+                        base: .branch(branch),
+                        target: .workingTree(),
+                        mode: .twoDot
+                    )
+                }
+                Divider()
+                Button(lang.t("设为对比基准 (Base)", "Pin as Compare Base")) {
+                    model.pinCompareBase(.branch(branch))
+                }
+                if let pinned = model.pinnedCompareBase, pinned.id != CompareEndpoint.branch(branch).id {
+                    Button(lang.t("与基准「\(pinned.displayName)」对比", "Compare with \"\(pinned.displayName)\"")) {
+                        model.compareAgainstPinnedBase(.branch(branch), mode: .twoDot)
+                    }
+                }
+            }
+            if !branch.isCurrent && !branch.isRemote {
+                Divider()
+                Button(lang.t("删除本地分支", "Delete Local Branch"), role: .destructive) {
+                    Task { await model.deleteBranch(branch.name) }
                 }
             }
         }
@@ -330,6 +374,16 @@ struct BranchesStashesView: View {
                                 .contentShape(Rectangle())
                                 .onTapGesture {
                                     Task { await model.selectStash(stash) }
+                                }
+                                .contextMenu {
+                                    Button(lang.t("与当前工作区对比", "Compare with Working Tree")) {
+                                        model.openCompare(base: .stash(stash), target: .workingTree(), mode: .twoDot)
+                                    }
+                                    Divider()
+                                    Button(lang.t("应用贮藏 (Apply)", "Apply Stash")) { Task { await model.applyStash(stash) } }
+                                    Button(lang.t("弹出贮藏 (Pop)", "Pop Stash")) { Task { await model.popStash(stash) } }
+                                    Divider()
+                                    Button(lang.t("删除贮藏 (Drop)", "Drop Stash"), role: .destructive) { Task { await model.dropStash(stash) } }
                                 }
                             }
                         }
@@ -398,6 +452,34 @@ struct BranchesStashesView: View {
                             }
                             .padding(.horizontal, 12)
                             .padding(.vertical, 9)
+                        }
+                        .contextMenu {
+                            Button(lang.t("与当前分支对比", "Compare with Current Branch")) {
+                                model.openCompare(
+                                    base: .tag(tag),
+                                    target: .head(branchName: model.statusSummary.currentBranch),
+                                    mode: .twoDot
+                                )
+                            }
+                            Button(lang.t("与当前工作区对比", "Compare with Working Tree")) {
+                                model.openCompare(
+                                    base: .tag(tag),
+                                    target: .workingTree(),
+                                    mode: .twoDot
+                                )
+                            }
+                            Divider()
+                            Button(lang.t("设为对比基准 (Base)", "Pin as Compare Base")) {
+                                model.pinCompareBase(.tag(tag))
+                            }
+                            if let pinned = model.pinnedCompareBase, pinned.id != CompareEndpoint.tag(tag).id {
+                                Button(lang.t("与基准「\(pinned.displayName)」对比", "Compare with \"\(pinned.displayName)\"")) {
+                                    model.compareAgainstPinnedBase(.tag(tag), mode: .twoDot)
+                                }
+                            }
+                            Divider()
+                            Button(lang.t("推送标签", "Push Tag")) { Task { await model.pushTag(tag.name) } }
+                            Button(lang.t("删除标签", "Delete Tag"), role: .destructive) { Task { await model.deleteTag(tag.name) } }
                         }
                     }
                 }

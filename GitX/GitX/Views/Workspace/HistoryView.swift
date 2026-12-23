@@ -71,6 +71,19 @@ struct HistoryView: View {
                         Task { await model.loadHistory(reset: true) }
                     }
 
+                    Button {
+                        model.openDefaultCompare()
+                    } label: {
+                        HStack(spacing: 4.5) {
+                            Image(systemName: "arrow.left.arrow.right")
+                                .font(.system(size: 10.5, weight: .semibold))
+                            Text(lang.t("对比", "Compare"))
+                        }
+                    }
+                    .buttonStyle(GlassSecondaryButtonStyle(size: isCompact ? .compact : .regular))
+                    .fixedSize()
+                    .help(lang.t("打开版本对比（也可按住 ⌘ 点选两条提交快速对比）", "Compare revisions (or ⌘-click two commits to compare inline)"))
+
                     Spacer(minLength: 4)
 
                     HStack(spacing: 6) {
@@ -237,11 +250,18 @@ struct HistoryView: View {
         authorColWidth: CGFloat,
         dateColWidth: CGFloat
     ) -> some View {
-        let isSelected = model.selectedCommit?.hash == row.commit.hash
+        let isBase = model.isComparingTwoCommits && model.comparedCommitBase?.hash == row.commit.hash
+        let isTarget = model.isComparingTwoCommits && model.comparedCommitTarget?.hash == row.commit.hash
+        let isSelected = model.isComparingTwoCommits
+            ? (isBase || isTarget)
+            : (model.selectedCommit?.hash == row.commit.hash)
+        let rowAccent: Color = isBase
+            ? Color(hex: 0x8B5CF6)
+            : GitXTheme.accentColor(for: model.repository.accentIndex)
 
         return HistoryCommitRowHoverWrapper(
             isSelected: isSelected,
-            accentColor: GitXTheme.accentColor(for: model.repository.accentIndex)
+            accentColor: rowAccent
         ) {
             HStack(spacing: 0) {
             // Graph Canvas
@@ -310,6 +330,11 @@ struct HistoryView: View {
 
             // Refs + Subject
             HStack(spacing: 5) {
+                if isBase {
+                    StatusBadgePill(text: "Base", tint: Color(hex: 0x8B5CF6), filled: true)
+                } else if isTarget {
+                    StatusBadgePill(text: "Target", tint: GitXTheme.accentColor(for: model.repository.accentIndex), filled: true)
+                }
                 ForEach(row.commit.refs.prefix(4)) { ref in
                     refBadge(ref)
                 }
@@ -343,7 +368,11 @@ struct HistoryView: View {
         .frame(height: rowHeight)
         .contentShape(Rectangle())
         .onTapGesture {
-            model.selectCommit(row.commit)
+            if NSEvent.modifierFlags.contains(.command) {
+                model.toggleSecondCommitForComparison(row.commit)
+            } else {
+                model.selectCommit(row.commit)
+            }
         }
         .contextMenu {
             Button(lang.t("复制 Commit Hash", "Copy Commit Hash")) {
@@ -351,6 +380,32 @@ struct HistoryView: View {
             }
             Button(lang.t("复制提交信息", "Copy Commit Message")) {
                 model.copyToClipboard(row.commit.subject, label: lang.t("已复制提交说明", "Copied commit message"))
+            }
+            Divider()
+            Menu(lang.t("版本对比", "Compare")) {
+                Button(lang.t("与当前分支 (HEAD) 对比", "Compare with HEAD")) {
+                    model.openCompare(
+                        base: .commit(row.commit),
+                        target: .head(branchName: model.statusSummary.currentBranch),
+                        mode: .twoDot
+                    )
+                }
+                Button(lang.t("与当前工作区对比", "Compare with Working Tree")) {
+                    model.openCompare(
+                        base: .commit(row.commit),
+                        target: .workingTree(),
+                        mode: .twoDot
+                    )
+                }
+                Divider()
+                Button(lang.t("设为对比基准 (Base)", "Pin as Compare Base")) {
+                    model.pinCompareBase(.commit(row.commit))
+                }
+                if let pinned = model.pinnedCompareBase, pinned.ref != row.commit.hash {
+                    Button(lang.t("与基准「\(pinned.displayName)」对比", "Compare with \"\(pinned.displayName)\"")) {
+                        model.compareAgainstPinnedBase(.commit(row.commit), mode: .twoDot)
+                    }
+                }
             }
             Divider()
             Button(lang.t("从此提交创建分支...", "Create Branch from Commit...")) {
@@ -511,10 +566,14 @@ struct HistoryView: View {
 
     private var commitDetailPane: some View {
         HSplitView {
-            // Left: Either inline Uncommitted Changes + Quick Commit OR Commit Metadata + Changed Files
+            // Left: Inline Uncommitted, Inline Two-Commit Compare, OR Commit Metadata + Changed Files
             VStack(alignment: .leading, spacing: 10) {
                 if model.isSelectingUncommittedInHistory {
                     inlineUncommittedPane
+                } else if model.isComparingTwoCommits,
+                          let baseCommit = model.comparedCommitBase,
+                          let targetCommit = model.comparedCommitTarget {
+                    inlineTwoCommitComparePane(base: baseCommit, target: targetCommit)
                 } else if let commit = model.selectedCommit {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(commit.subject)
@@ -669,6 +728,24 @@ struct HistoryView: View {
                     .padding(.leading, 8)
                     .frame(minWidth: WorkspaceLayoutMetrics.historyDetailRightMinWidth)
                 }
+            } else if model.isComparingTwoCommits,
+                      let baseCommit = model.comparedCommitBase,
+                      let targetCommit = model.comparedCommitTarget {
+                DiffView(
+                    files: model.inlineCompareDiffFiles,
+                    isLoading: model.isLoadingInlineCompareDiff,
+                    headerTitle: model.inlineCompareSelectedFile.map { "\(baseCommit.shortHash) → \(targetCommit.shortHash) · \($0.path)" },
+                    mode: .readOnly,
+                    onShowFileHistory: model.inlineCompareSelectedFile.map { stat in
+                        { model.openFileHistory(path: stat.path, revision: targetCommit.hash) }
+                    },
+                    onShowBlame: model.inlineCompareSelectedFile.flatMap { stat -> (() -> Void)? in
+                        guard stat.status != "D" else { return nil }
+                        return { model.openFileBlame(path: stat.path, revision: targetCommit.hash) }
+                    }
+                )
+                .padding(.leading, 8)
+                .frame(minWidth: WorkspaceLayoutMetrics.historyDetailRightMinWidth)
             } else if let commit = model.selectedCommit, model.commitDetailFilesTab == .fullTree {
                 historicalTreePreviewPane(for: commit)
                     .padding(.leading, 8)
@@ -1864,6 +1941,190 @@ struct HistoryView: View {
             }
         }
         .glassCard(cornerRadius: 16, padding: 0)
+    }
+
+    private func inlineTwoCommitComparePane(base: GitCommit, target: GitCommit) -> some View {
+        let accent = GitXTheme.accentColor(for: model.repository.accentIndex)
+        let allFiles = model.inlineCompareSummary?.files ?? []
+        let trimmed = model.inlineCompareFilterText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let filtered = trimmed.isEmpty
+            ? allFiles
+            : allFiles.filter { $0.path.lowercased().contains(trimmed) || ($0.oldPath?.lowercased().contains(trimmed) ?? false) }
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.left.arrow.right")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(accent)
+                Text(lang.t("双提交对比", "Commit Comparison"))
+                    .font(.system(size: 12.5, weight: .bold))
+                Spacer(minLength: 4)
+                GlassCircleIconButton(
+                    symbol: "arrow.left.arrow.right",
+                    size: 22,
+                    iconSize: 9.5,
+                    help: lang.t("交换 Base 与 Target", "Swap Base and Target")
+                ) {
+                    model.swapInlineComparedCommits()
+                }
+                GlassCircleIconButton(
+                    symbol: "arrow.up.left.and.arrow.down.right",
+                    size: 22,
+                    iconSize: 9.5,
+                    help: lang.t("在独立对比窗口中展开", "Open in Compare Sheet")
+                ) {
+                    model.openInlineComparisonInSheet()
+                }
+                GlassCircleIconButton(
+                    symbol: "xmark",
+                    size: 22,
+                    iconSize: 9.5,
+                    help: lang.t("退出双提交对比", "Exit Comparison")
+                ) {
+                    model.clearInlineCommitComparison()
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    StatusBadgePill(text: "Base", tint: Color(hex: 0x8B5CF6), filled: true)
+                    Text(base.shortHash)
+                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    Text(base.subject)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                HStack(spacing: 6) {
+                    StatusBadgePill(text: "Target", tint: accent, filled: true)
+                    Text(target.shortHash)
+                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    Text(target.subject)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+
+            if let summary = model.inlineCompareSummary {
+                HStack(spacing: 6) {
+                    StatusBadgePill(text: lang.t("\(summary.files.count) 个文件", "\(summary.files.count) file(s)"), tint: accent)
+                    if summary.totalAdditions > 0 {
+                        StatusBadgePill(text: "+\(summary.totalAdditions)", tint: Color(hex: 0x10B981))
+                    }
+                    if summary.totalDeletions > 0 {
+                        StatusBadgePill(text: "-\(summary.totalDeletions)", tint: Color(hex: 0xEF4444))
+                    }
+                    if summary.commitsAhead.count > 0 || summary.commitsBehindCount > 0 {
+                        StatusBadgePill(text: "↑\(summary.commitsAhead.count) ↓\(summary.commitsBehindCount)", tint: Color(hex: 0x8B5CF6))
+                    }
+                }
+            }
+
+            HStack(spacing: 5) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                TextField(lang.t("过滤差异文件...", "Filter changed files..."), text: $model.inlineCompareFilterText)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11.5))
+                if !model.inlineCompareFilterText.isEmpty {
+                    Button {
+                        model.inlineCompareFilterText = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 26)
+            .background(GitXTheme.subtleFill(scheme: scheme), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(GitXTheme.cardBorder(scheme: scheme), lineWidth: 1)
+            }
+
+            Divider()
+
+            if model.isLoadingInlineCompare && model.inlineCompareSummary == nil {
+                ProgressView(lang.t("正在计算差异...", "Computing diff..."))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if filtered.isEmpty {
+                Text(allFiles.isEmpty
+                     ? lang.t("这两次提交之间没有代码差异", "No differences between these commits")
+                     : lang.t("没有匹配的文件", "No matching files"))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 2) {
+                        ForEach(filtered) { file in
+                            let isSelected = model.inlineCompareSelectedFile?.id == file.id
+                            let statusColor: Color = {
+                                switch file.status {
+                                case "A": return Color(hex: 0x10B981)
+                                case "D": return Color(hex: 0xEF4444)
+                                case "R", "C": return Color(hex: 0x8B5CF6)
+                                default: return Color(hex: 0xF59E0B)
+                                }
+                            }()
+                            HStack(spacing: 6) {
+                                Text(file.status)
+                                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(statusColor)
+                                    .frame(width: 14)
+                                Text(file.path)
+                                    .font(.system(size: 11.5))
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Spacer(minLength: 4)
+                                if file.isBinary {
+                                    Text("Bin")
+                                        .font(.system(size: 9.5, design: .monospaced))
+                                        .foregroundStyle(.tertiary)
+                                } else {
+                                    if file.additions > 0 {
+                                        Text("+\(file.additions)")
+                                            .font(.system(size: 10, design: .monospaced))
+                                            .foregroundStyle(Color(hex: 0x10B981))
+                                    }
+                                    if file.deletions > 0 {
+                                        Text("-\(file.deletions)")
+                                            .font(.system(size: 10, design: .monospaced))
+                                            .foregroundStyle(Color(hex: 0xEF4444))
+                                    }
+                                }
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(isSelected ? accent.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                model.selectInlineCompareFile(file)
+                            }
+                            .contextMenu {
+                                Button(lang.t("查看文件历史", "View File History")) {
+                                    model.openFileHistory(path: file.path, revision: target.hash)
+                                }
+                                if file.status != "D" {
+                                    Button(lang.t("查看逐行追溯 (Blame)", "View Blame")) {
+                                        model.openFileBlame(path: file.path, revision: target.hash)
+                                    }
+                                }
+                                Divider()
+                                Button(lang.t("复制相对路径", "Copy Relative Path")) {
+                                    model.copyToClipboard(file.path, label: lang.t("已复制路径", "Copied path"))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private func requestRestoreHistoricalFile(commit: GitCommit, filePath: String) {
