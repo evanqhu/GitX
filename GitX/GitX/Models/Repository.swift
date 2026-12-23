@@ -23,6 +23,21 @@ struct SavedRepository: Identifiable, Codable, Hashable, Sendable {
     var addedAt: Date
     var isPinned: Bool
     var iconFileName: String?
+    var parentRepositoryId: UUID? = nil
+
+    var isLinkedWorktree: Bool { parentRepositoryId != nil }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case path
+        case groupId
+        case accentIndex
+        case addedAt
+        case isPinned
+        case iconFileName
+        case parentRepositoryId
+    }
 
     init(
         id: UUID = UUID(),
@@ -32,7 +47,8 @@ struct SavedRepository: Identifiable, Codable, Hashable, Sendable {
         accentIndex: Int? = nil,
         addedAt: Date = Date(),
         isPinned: Bool = false,
-        iconFileName: String? = nil
+        iconFileName: String? = nil,
+        parentRepositoryId: UUID? = nil
     ) {
         self.id = id
         self.name = name
@@ -42,6 +58,21 @@ struct SavedRepository: Identifiable, Codable, Hashable, Sendable {
         self.addedAt = addedAt
         self.isPinned = isPinned
         self.iconFileName = iconFileName
+        self.parentRepositoryId = parentRepositoryId
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        let decodedName = try container.decode(String.self, forKey: .name)
+        self.name = decodedName
+        self.path = try container.decode(String.self, forKey: .path)
+        self.groupId = try container.decodeIfPresent(UUID.self, forKey: .groupId)
+        self.accentIndex = try container.decodeIfPresent(Int.self, forKey: .accentIndex) ?? Self.stableAccentIndex(for: decodedName)
+        self.addedAt = try container.decodeIfPresent(Date.self, forKey: .addedAt) ?? Date()
+        self.isPinned = try container.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
+        self.iconFileName = try container.decodeIfPresent(String.self, forKey: .iconFileName)
+        self.parentRepositoryId = try container.decodeIfPresent(UUID.self, forKey: .parentRepositoryId)
     }
 
     static func stableAccentIndex(for seed: String) -> Int {

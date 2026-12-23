@@ -12,11 +12,18 @@ final class DirectoryWatcher {
     private var debounceWorkItem: DispatchWorkItem?
     private var pendingKinds: DirectoryChangeKind = []
     private let gitDirPath: String?
+    private let gitCommonDirPath: String?
     private let callback: @Sendable (DirectoryChangeKind) -> Void
     private let queue = DispatchQueue(label: "com.gitx.fsevents", qos: .utility)
 
-    init(path: String, gitDirPath: String? = nil, onChange: @escaping @Sendable (DirectoryChangeKind) -> Void) {
-        self.gitDirPath = gitDirPath.map { URL(fileURLWithPath: $0).standardizedFileURL.path }
+    init(
+        path: String,
+        gitDirPath: String? = nil,
+        gitCommonDirPath: String? = nil,
+        onChange: @escaping @Sendable (DirectoryChangeKind) -> Void
+    ) {
+        self.gitDirPath = gitDirPath.map { WorktreePathHelper.canonicalPath($0) }
+        self.gitCommonDirPath = gitCommonDirPath.map { WorktreePathHelper.canonicalPath($0) }
         self.callback = onChange
         startWatching(path: path)
     }
@@ -26,12 +33,13 @@ final class DirectoryWatcher {
     }
 
     /// Classifies raw FSEvents paths into worktree file changes vs `.git` metadata/ref changes.
-    static func classify(paths: [String], gitDirPath: String? = nil) -> DirectoryChangeKind {
-        let normalizedGitDir: String? = gitDirPath.map { raw in
-            var s = URL(fileURLWithPath: raw).standardizedFileURL.path
-            while s.hasSuffix("/") && s.count > 1 { s.removeLast() }
-            return s
-        }
+    static func classify(
+        paths: [String],
+        gitDirPath: String? = nil,
+        gitCommonDirPath: String? = nil
+    ) -> DirectoryChangeKind {
+        let normalizedGitDir = gitDirPath.map { WorktreePathHelper.canonicalPath($0) }
+        let normalizedCommonDir = gitCommonDirPath.map { WorktreePathHelper.canonicalPath($0) }
 
         let metadataFiles: Set<String> = [
             "HEAD",
@@ -43,7 +51,8 @@ final class DirectoryWatcher {
             "packed-refs",
             "COMMIT_EDITMSG",
             "config",
-            "shallow"
+            "shallow",
+            "locked"
         ]
 
         let metadataPrefixes: [String] = [
@@ -54,23 +63,32 @@ final class DirectoryWatcher {
             "worktrees/"
         ]
 
+        func relativePath(for standardized: String, inside base: String?) -> String? {
+            guard let base else { return nil }
+            if standardized == base {
+                return ""
+            }
+            let prefix = base == "/" ? "/" : base + "/"
+            if standardized.hasPrefix(prefix) {
+                return String(standardized.dropFirst(prefix.count))
+            }
+            return nil
+        }
+
         var result: DirectoryChangeKind = []
 
         for rawPath in paths {
-            let standardized = URL(fileURLWithPath: rawPath).standardizedFileURL.path
+            let standardized = WorktreePathHelper.canonicalPath(rawPath)
             if standardized.hasSuffix("/.DS_Store") || standardized == ".DS_Store" {
                 continue
             }
 
             let relativeGitPath: String? = {
-                if let gitDir = normalizedGitDir {
-                    if standardized == gitDir {
-                        return ""
-                    }
-                    let prefix = gitDir + "/"
-                    if standardized.hasPrefix(prefix) {
-                        return String(standardized.dropFirst(prefix.count))
-                    }
+                if let rel = relativePath(for: standardized, inside: normalizedGitDir) {
+                    return rel
+                }
+                if let rel = relativePath(for: standardized, inside: normalizedCommonDir) {
+                    return rel
                 }
                 if let range = standardized.range(of: "/.git/") {
                     return String(standardized[range.upperBound...])
@@ -114,14 +132,26 @@ final class DirectoryWatcher {
             copyDescription: nil
         )
 
-        let standardizedRoot = URL(fileURLWithPath: path).standardizedFileURL.path
-        var watchedPaths: [String] = [standardizedRoot]
-        if let gitDir = gitDirPath {
-            let rootPrefix = standardizedRoot.hasSuffix("/") ? standardizedRoot : standardizedRoot + "/"
-            if gitDir != standardizedRoot && !gitDir.hasPrefix(rootPrefix) {
-                watchedPaths.append(gitDir)
-            }
+        func isPath(_ candidate: String, insideOrEqual parent: String) -> Bool {
+            if candidate == parent { return true }
+            let prefix = parent == "/" ? "/" : parent + "/"
+            return candidate.hasPrefix(prefix)
         }
+
+        let canonicalRoot = WorktreePathHelper.canonicalPath(path)
+        var watchedPaths: [String] = [canonicalRoot]
+
+        func appendMinimalWatchPath(_ candidate: String?) {
+            guard let candidate, !candidate.isEmpty else { return }
+            if watchedPaths.contains(where: { isPath(candidate, insideOrEqual: $0) }) {
+                return
+            }
+            watchedPaths.removeAll { isPath($0, insideOrEqual: candidate) }
+            watchedPaths.append(candidate)
+        }
+
+        appendMinimalWatchPath(gitDirPath)
+        appendMinimalWatchPath(gitCommonDirPath)
 
         let pathsToWatch = watchedPaths as CFArray
         let flags = UInt32(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagNoDefer)
@@ -131,7 +161,11 @@ final class DirectoryWatcher {
             let watcher = Unmanaged<DirectoryWatcher>.fromOpaque(clientCallBackInfo).takeUnretainedValue()
             let paths = Unmanaged<CFArray>.fromOpaque(eventPaths).takeUnretainedValue() as? [String] ?? []
             let slice = Array(paths.prefix(numEvents))
-            let kind = DirectoryWatcher.classify(paths: slice, gitDirPath: watcher.gitDirPath)
+            let kind = DirectoryWatcher.classify(
+                paths: slice,
+                gitDirPath: watcher.gitDirPath,
+                gitCommonDirPath: watcher.gitCommonDirPath
+            )
             guard !kind.isEmpty else { return }
             watcher.scheduleDebounce(adding: kind)
         }

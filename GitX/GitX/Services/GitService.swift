@@ -184,6 +184,27 @@ enum GitService {
         return nil
     }
 
+    /// Resolves the shared Git common directory (`commondir` for linked worktrees, otherwise `.git`).
+    static func resolveGitCommonDirectory(at path: String) -> String? {
+        guard let gitDir = resolveGitDirectory(at: path) else {
+            return nil
+        }
+        let commonDirFile = (gitDir as NSString).appendingPathComponent("commondir")
+        guard FileManager.default.fileExists(atPath: commonDirFile),
+              let content = try? String(contentsOfFile: commonDirFile, encoding: .utf8) else {
+            return WorktreePathHelper.canonicalPath(gitDir)
+        }
+        let raw = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else {
+            return WorktreePathHelper.canonicalPath(gitDir)
+        }
+        if raw.hasPrefix("/") {
+            return WorktreePathHelper.canonicalPath(raw)
+        }
+        let resolved = URL(fileURLWithPath: gitDir).appendingPathComponent(raw).path
+        return WorktreePathHelper.canonicalPath(resolved)
+    }
+
     /// Returns a lightweight fingerprint covering HEAD, branches, remotes, tags, and stashes.
     static func refsFingerprint(at path: String, currentBranch: String) async -> String {
         guard let result = try? await GitRunner.shared.run(
@@ -1213,5 +1234,193 @@ enum GitService {
         }
         walk(dir: rootPath, depth: 0)
         return found
+    }
+
+    // MARK: - Worktrees
+
+    static func parseWorktreeListPorcelain(
+        _ raw: String,
+        currentRepoPath: String,
+        existsCheck: ((String) -> Bool)? = nil
+    ) -> [GitWorktree] {
+        let tokens = raw.split(separator: "\0", omittingEmptySubsequences: false).map(String.init)
+        let canonicalCurrent = WorktreePathHelper.canonicalPath(currentRepoPath)
+        var results: [GitWorktree] = []
+
+        var entryPath: String?
+        var headHash = ""
+        var branch: String?
+        var isDetached = false
+        var isBare = false
+        var isLocked = false
+        var lockReason: String?
+        var isPrunable = false
+        var prunableReason: String?
+
+        func flushCurrent() {
+            guard let rawPath = entryPath, !rawPath.isEmpty else { return }
+            let standardizedPath = URL(fileURLWithPath: rawPath).standardizedFileURL.path
+            let canonicalEntry = WorktreePathHelper.canonicalPath(rawPath)
+            let isMain = results.isEmpty
+            let isCurrent = (canonicalEntry == canonicalCurrent)
+            let exists = existsCheck?(rawPath) ?? FileManager.default.fileExists(atPath: rawPath)
+
+            results.append(GitWorktree(
+                path: standardizedPath,
+                headHash: headHash,
+                branch: branch,
+                isMain: isMain,
+                isCurrent: isCurrent,
+                isDetached: isDetached,
+                isBare: isBare,
+                isLocked: isLocked,
+                lockReason: lockReason,
+                isPrunable: isPrunable,
+                prunableReason: prunableReason,
+                existsOnDisk: exists
+            ))
+
+            entryPath = nil
+            headHash = ""
+            branch = nil
+            isDetached = false
+            isBare = false
+            isLocked = false
+            lockReason = nil
+            isPrunable = false
+            prunableReason = nil
+        }
+
+        for token in tokens {
+            if token.isEmpty {
+                flushCurrent()
+                continue
+            }
+            if token.hasPrefix("worktree ") {
+                if entryPath != nil {
+                    flushCurrent()
+                }
+                entryPath = String(token.dropFirst("worktree ".count))
+            } else if token.hasPrefix("HEAD ") {
+                let rawHash = String(token.dropFirst("HEAD ".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !rawHash.isEmpty && rawHash.allSatisfy({ $0 == "0" }) {
+                    headHash = ""
+                } else {
+                    headHash = rawHash
+                }
+            } else if token.hasPrefix("branch ") {
+                let fullRef = String(token.dropFirst("branch ".count))
+                if fullRef.hasPrefix("refs/heads/") {
+                    branch = String(fullRef.dropFirst("refs/heads/".count))
+                } else {
+                    branch = fullRef
+                }
+            } else if token == "detached" {
+                isDetached = true
+            } else if token == "bare" {
+                isBare = true
+            } else if token == "locked" {
+                isLocked = true
+                lockReason = nil
+            } else if token.hasPrefix("locked ") {
+                isLocked = true
+                let reason = String(token.dropFirst("locked ".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+                lockReason = reason.isEmpty ? nil : reason
+            } else if token == "prunable" {
+                isPrunable = true
+                prunableReason = nil
+            } else if token.hasPrefix("prunable ") {
+                isPrunable = true
+                let reason = String(token.dropFirst("prunable ".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+                prunableReason = reason.isEmpty ? nil : reason
+            }
+        }
+        flushCurrent()
+
+        return results
+    }
+
+    static func worktrees(at path: String) async throws -> [GitWorktree] {
+        let result = try await GitRunner.shared.run(
+            args: ["worktree", "list", "--porcelain", "-z"],
+            in: path
+        )
+        return parseWorktreeListPorcelain(result.stdout, currentRepoPath: path)
+    }
+
+    static func worktreeQuickStatus(at path: String) async -> (dirtyCount: Int, ahead: Int, behind: Int)? {
+        guard isGitRepository(at: path) else { return nil }
+        guard let result = try? await GitRunner.shared.run(
+            args: ["status", "--porcelain=v2", "--branch", "-z"],
+            in: path,
+            allowFailure: true
+        ), result.succeeded else {
+            return nil
+        }
+        let parsed = parsePorcelainV2Status(result.stdout)
+        return (parsed.changes.count, parsed.ahead, parsed.behind)
+    }
+
+    static func addWorktree(at path: String, destinationPath: String, mode: WorktreeBranchMode) async throws {
+        var args = ["worktree", "add"]
+        switch mode {
+        case .newBranch(let name, let startPoint):
+            args.append(contentsOf: ["-b", name, destinationPath])
+            if let startPoint, !startPoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                args.append(startPoint.trimmingCharacters(in: .whitespacesAndNewlines))
+            }
+        case .existingBranch(let name, let isRemote):
+            if isRemote {
+                let localName: String
+                if let slashIndex = name.firstIndex(of: "/") {
+                    localName = String(name[name.index(after: slashIndex)...])
+                } else {
+                    localName = name
+                }
+                let verify = try await GitRunner.shared.run(
+                    args: ["show-ref", "--verify", "--quiet", "refs/heads/\(localName)"],
+                    in: path,
+                    allowFailure: true
+                )
+                if verify.succeeded {
+                    args.append(contentsOf: [destinationPath, localName])
+                } else {
+                    args.append(contentsOf: ["--track", "-b", localName, destinationPath, name])
+                }
+            } else {
+                args.append(contentsOf: [destinationPath, name])
+            }
+        case .detachedHead(let startPoint):
+            args.append(contentsOf: ["--detach", destinationPath, startPoint])
+        }
+        try await GitRunner.shared.run(args: args, in: path)
+    }
+
+    static func removeWorktree(at path: String, worktreePath: String, force: Bool = false) async throws {
+        let args = force
+            ? ["worktree", "remove", "--force", worktreePath]
+            : ["worktree", "remove", worktreePath]
+        try await GitRunner.shared.run(args: args, in: path)
+    }
+
+    static func lockWorktree(at path: String, worktreePath: String, reason: String? = nil) async throws {
+        var args = ["worktree", "lock"]
+        if let reason = reason?.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty {
+            args.append(contentsOf: ["--reason", reason])
+        }
+        args.append(worktreePath)
+        try await GitRunner.shared.run(args: args, in: path)
+    }
+
+    static func unlockWorktree(at path: String, worktreePath: String) async throws {
+        try await GitRunner.shared.run(args: ["worktree", "unlock", worktreePath], in: path)
+    }
+
+    static func moveWorktree(at path: String, fromPath: String, toPath: String) async throws {
+        try await GitRunner.shared.run(args: ["worktree", "move", fromPath, toPath], in: path)
+    }
+
+    static func pruneWorktrees(at path: String) async throws {
+        try await GitRunner.shared.run(args: ["worktree", "prune"], in: path)
     }
 }
