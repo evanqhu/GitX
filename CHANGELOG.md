@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-23
+
 ### Added
 
 - **Branch & Revision Compare** — Unified frosted-glass compare sheet supporting local/remote branches, tags, commits, stashes, and working tree, with searchable endpoint pickers, swap direction (`⇄`), Direct (`A..B`) vs. Branch Changes (`A...B`) mode toggle, ahead/behind commit counts, filterable flat/tree changed-files list, changed commits list, and nested File History / Blame inspection.
@@ -18,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Fixed toolbar truncation inside the File History detail pane by keeping the mode switcher at its intrinsic width and compacting secondary actions into icon buttons.
+- Commit history badges now use `--decorate=full` so local branches containing slashes (e.g. `feat/...`) display the local branch icon instead of a remote cloud badge.
 
 ## [0.1.4] - 2026-12-23
 

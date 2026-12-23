@@ -21,7 +21,7 @@
 
 ---
 
-## Upcoming: Code Inspection & Revision Compare (Unreleased)
+## New in [v0.1.5](CHANGELOG.md#015---2026-12-23): Code Inspection & Revision Compare
 
 Inspect any file's evolution, line-by-line authorship, and complete historical repository tree — or compare any branches, commits, tags, stashes, and working tree directly inside GitX without switching branches.
 
