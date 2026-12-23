@@ -216,7 +216,10 @@ struct MainView: View {
         .sheet(isPresented: session.isPrimary ? $bindableStore.showNewGroupSheet : .constant(false)) {
             NewGroupSheet()
         }
-        .sheet(isPresented: session.isPrimary ? $bindableUpdater.showUpdateSheet : .constant(false)) {
+        .sheet(
+            isPresented: session.isPrimary ? $bindableUpdater.showUpdateSheet : .constant(false),
+            onDismiss: { store.updater.updateSheetDidDismiss() }
+        ) {
             UpdateSheet()
         }
         .task {

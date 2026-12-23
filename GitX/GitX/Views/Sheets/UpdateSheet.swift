@@ -114,7 +114,7 @@ struct UpdateSheet: View {
     private var sheetHeight: CGFloat {
         switch updater.phase {
         case .available: return 520
-        case .readyToInstall(_, _, _, let target, _): return target == nil ? 330 : 300
+        case .readyToInstall(_, _, _, let target, let reason): return target == nil || reason != nil ? 350 : 300
         case .failed: return 310
         case .downloading: return 290
         default: return 260
@@ -286,7 +286,8 @@ struct UpdateSheet: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                         .textSelection(.enabled)
-                } else if let manualReason {
+                }
+                if let manualReason {
                     Text(manualReason)
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)

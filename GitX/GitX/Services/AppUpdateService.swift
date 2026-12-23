@@ -590,15 +590,14 @@ enum AppUpdateService {
 
     // MARK: - Atomic Swap & Relaunch
 
-    static func launchSwapScriptAndTerminate(
+    static func swapScript(
         stagedAppURL: URL,
         targetAppURL: URL,
-        stagingDir: URL
-    ) throws {
-        let pid = ProcessInfo.processInfo.processIdentifier
+        stagingDir: URL,
+        pid: Int32
+    ) -> String {
         let targetParent = targetAppURL.deletingLastPathComponent()
         let backupAppURL = targetParent.appendingPathComponent(".GitX-update-backup-\(UUID().uuidString).app", isDirectory: true)
-        let scriptURL = stagingDir.appendingPathComponent("apply_update.sh")
 
         let sameVolume = areOnSameVolume(stagedAppURL, targetParent)
         let qStaged = shellQuote(stagedAppURL.path)
@@ -610,7 +609,7 @@ enum AppUpdateService {
             ? "mv \(qStaged) \(qTarget)"
             : "/usr/bin/ditto \(qStaged) \(qTarget)"
 
-        let script = """
+        return """
         #!/bin/bash
         APP_PID=\(pid)
         TARGET_APP=\(qTarget)
@@ -626,11 +625,16 @@ enum AppUpdateService {
             sleep 0.25
         done
 
+        # Never replace a running app, even when AppKit cancels termination.
+        if kill -0 "$APP_PID" 2>/dev/null; then
+            exit 75
+        fi
+
         # Backup existing app if present
         HAD_BACKUP=0
         if [ -e "$TARGET_APP" ]; then
             if ! mv "$TARGET_APP" "$BACKUP_APP"; then
-                /usr/bin/open -n "$TARGET_APP" 2>/dev/null || true
+                /usr/bin/open "$TARGET_APP" 2>/dev/null || true
                 exit 1
             fi
             HAD_BACKUP=1
@@ -642,7 +646,7 @@ enum AppUpdateService {
             if [ "$HAD_BACKUP" -eq 1 ]; then
                 rm -rf "$BACKUP_APP" 2>/dev/null || true
             fi
-            /usr/bin/open -n "$TARGET_APP"
+            /usr/bin/open "$TARGET_APP"
             rm -rf "$STAGING_DIR" 2>/dev/null || true
             exit 0
         else
@@ -650,11 +654,23 @@ enum AppUpdateService {
             if [ "$HAD_BACKUP" -eq 1 ] && [ -e "$BACKUP_APP" ]; then
                 mv "$BACKUP_APP" "$TARGET_APP" 2>/dev/null || true
             fi
-            /usr/bin/open -n "$TARGET_APP" 2>/dev/null || true
+            /usr/bin/open "$TARGET_APP" 2>/dev/null || true
             exit 1
         fi
         """
+    }
 
+    static func launchSwapScript(
+        stagedAppURL: URL,
+        targetAppURL: URL,
+        stagingDir: URL,
+        onFailure: @escaping @MainActor @Sendable () -> Void
+    ) throws {
+        let scriptURL = stagingDir.appendingPathComponent("apply_update.sh")
+        let script = swapScript(
+            stagedAppURL: stagedAppURL, targetAppURL: targetAppURL,
+            stagingDir: stagingDir, pid: ProcessInfo.processInfo.processIdentifier
+        )
         try script.write(to: scriptURL, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scriptURL.path)
 
@@ -665,15 +681,17 @@ enum AppUpdateService {
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         process.qualityOfService = .userInitiated
+        process.terminationHandler = { helper in
+            // On success the parent is already gone. Only a surviving app can retry.
+            if helper.terminationStatus != 0 {
+                Task { @MainActor in onFailure() }
+            }
+        }
 
         do {
             try process.run()
         } catch {
             throw AppUpdateError.installFailed(error.localizedDescription)
-        }
-
-        Task { @MainActor in
-            NSApp?.terminate(nil)
         }
     }
 
@@ -891,6 +909,7 @@ final class AppUpdater {
     private let cachedReleaseKey = "GitX.Updater.CachedRelease"
     private var activeTask: Task<Void, Never>?
     private var activeStagingDir: URL?
+    private var pendingRestart: (() -> Void)?
 
     var isBusy: Bool {
         switch phase {
@@ -1076,25 +1095,49 @@ final class AppUpdater {
             return
         }
 
-        phase = .installing(release: release)
-        do {
-            try AppUpdateService.launchSwapScriptAndTerminate(
-                stagedAppURL: stagedAppURL,
-                targetAppURL: targetAppURL,
-                stagingDir: stagingDir
-            )
-            // Script owns cleanup of stagingDir after relaunch
-            activeStagingDir = nil
-        } catch {
-            // Fall back to keeping the downloaded installer accessible
-            phase = .readyToInstall(
-                release: release,
-                stagedAppURL: nil,
-                downloadedFileURL: downloadedFileURL,
-                targetAppURL: nil,
-                manualReason: error.localizedDescription
-            )
+        dismissForRestart(release: release) { [weak self] in
+            guard let self else { return }
+            do {
+                try AppUpdateService.launchSwapScript(
+                    stagedAppURL: stagedAppURL, targetAppURL: targetAppURL, stagingDir: stagingDir
+                ) { [weak self] in
+                    guard let self, case .installing = self.phase else { return }
+                    self.activeStagingDir = stagingDir
+                    self.phase = .readyToInstall(
+                        release: release, stagedAppURL: stagedAppURL, downloadedFileURL: downloadedFileURL,
+                        targetAppURL: targetAppURL,
+                        manualReason: L10n.t(
+                            "GitX 未能退出，更新已暂停。请关闭其他弹窗后重试。",
+                            "GitX could not quit. Close other dialogs and retry the update."
+                        )
+                    )
+                    self.showUpdateSheet = true
+                }
+                self.activeStagingDir = nil
+                NSApp?.terminate(nil)
+            } catch {
+                self.phase = .readyToInstall(
+                    release: release, stagedAppURL: nil, downloadedFileURL: downloadedFileURL,
+                    targetAppURL: nil, manualReason: error.localizedDescription
+                )
+                self.showUpdateSheet = true
+            }
         }
+    }
+
+    // AppKit refuses termination while the SwiftUI sheet is still attached.
+    func dismissForRestart(release: AppReleaseInfo, action: @escaping () -> Void) {
+        guard case .readyToInstall = phase else { return }
+        phase = .installing(release: release)
+        pendingRestart = action
+        showUpdateSheet = false
+    }
+
+    func updateSheetDidDismiss() {
+        let restart = pendingRestart
+        pendingRestart = nil
+        guard case .installing = phase else { return }
+        restart?()
     }
 
     func openDownloadedInstaller() {
