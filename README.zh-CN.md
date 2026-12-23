@@ -21,6 +21,28 @@
 
 ---
 
+## `main` 分支新功能（[尚未发布](CHANGELOG.md#unreleased)）
+
+### 用工作树同时处理两个分支
+
+手头的改动可以留在原目录。要审查另一个分支或临时修复问题，可以把它检出到独立目录。
+
+1. 按 `⌥3`，选择**工作树 → 新建工作树**。也可以右键点击分支或历史提交，以它为起点创建工作树。
+2. 选择**新建分支**、**已有分支**或**游离 HEAD**，指定目标目录。勾选**创建后在 GitX 中打开**，即可在新标签页中打开工作树。
+3. 在侧边栏展开主仓库，切换已打开的工作树。如果分支已在其他工作树中检出，可以从分支列表点击**前往工作树**。
+
+右键点击关联工作树可锁定、解锁、移动或移除它。**移除工作树**会删除对应目录，默认保留本地分支。**强制移除**可能永久丢弃未提交的改动。
+
+### 在 GitX 中解决冲突
+
+1. 打开**文件状态**（`⌥1`），选中冲突文件。对每个文本冲突块选择**保留当前**、**采用传入**、**保留双方**（可选顺序）或**微调**。如果文件使用 `diff3` 冲突标记，还可以查看共同祖先的内容。
+2. 点击**保存并标记已解决**，将结果写入文件并暂存。遇到二进制文件冲突或删除与修改冲突时，可保留可用的文件版本或删除文件。
+3. 所有文件解决后，在顶部横幅中完成合并，或继续变基、拣选、回退。也可以从横幅中止当前操作。
+
+> 变基时，**当前**指目标分支（HEAD），**传入**指 Git 正在重放的那次提交。
+
+---
+
 ## 为什么选择 GitX？
 
 Sourcetree 等传统 macOS Git 客户端普遍存在界面老旧、多仓库驻留时内存暴涨的问题。**GitX** 从零基于原生 SwiftUI、关键路径 AppKit 虚拟化以及系统 `git` CLI 构建，兼顾极速响应、低内存占用与现代桌面视觉体验。
@@ -80,7 +102,7 @@ GitX 告别拥挤陈旧的传统多栏界面与灰旧系统弹窗，采用全新
 - **浏览器级多标签与多窗口工作流**：顶部活跃标签栏支持固定置顶、`⌃Tab` 秒切最近仓库、`⇧⌘[` / `⇧⌘]` 切换相邻标签，支持将标签直接**拖拽撕离为新窗口**或**跨窗口拖拽移入**（带目标窗口高亮提示），并支持**双击侧边栏顶部或标签栏空白区**在工作区最大化与原尺寸间平滑切换。
 - **可视化提交图谱与完整 Git 工作流**：
   - 拓扑多分支提交图谱，内置实时置顶的**工作区未提交改动（WIP）**行。
-  - 可折叠的分支 / 贮藏 / 标签侧边栏（`⌥⌘B`）。
+  - 可折叠的分支 / 贮藏 / 标签 / 工作树侧边栏（`⌥⌘B`）。
   - 支持文件级与 **Hunk 代码块级** 暂存、取消暂存与丢弃改动，提供行内词级高亮。
   - 基于 AppKit `NSTableView` 虚拟化的 Diff 渲染器，大文件滚动流畅；超大未跟踪文件自动快速截断预览。
   - 支持 Amend、Cherry-pick、Revert、Reset、Merge、Pull（可选 Rebase）、Push（可选推送标签 / Force-with-lease）、Fetch（自动 prune）以及一键 **Fetch All**（`⇧⌘F`）。
@@ -163,7 +185,7 @@ GitX/
 │   ├── Assets.xcassets/       # 应用图标 AppIcon 与强调色
 │   ├── DesignSystem/          # Theme、GlassContextMenu（毛玻璃悬浮菜单）、GlassConfirmSheet（确认弹窗）
 │   ├── Models/                # AppSettings、ChangeList、ContributionStats、GitBranch、GitCommit、GitDiff、
-│   │                          # GitFileChange、Repository
+│   │                          # GitConflict、GitFileChange、GitWorktree、Repository
 │   ├── Services/              # GitRunner、GitService、AppUpdateService、DiffParser、CommitGraphLayout、
 │   │                          # DirectoryWatcher、StatsService、AICommitService、SourcetreeImporter、
 │   │                          # RepoStorePersistence、RepoIconCache、Localization
@@ -171,10 +193,10 @@ GitX/
 │   ├── Views/
 │   │   ├── Dashboard/         # GlobalDashboardView（全局总览）
 │   │   ├── Settings/          # SettingsView（设置窗口与软件更新卡片）
-│   │   ├── Sheets/            # 变更列表、自动更新、克隆、扫描、快速切换、Sourcetree 导入等弹窗
+│   │   ├── Sheets/            # 工作树管理、变更列表、自动更新、克隆、扫描、快速切换、Sourcetree 导入等弹窗
 │   │   ├── Sidebar/           # SidebarView（分组侧边栏与新版本徽标）
 │   │   ├── Stats/             # ContributionHeatmapView、StatsDashboardView（统计与热力图）
-│   │   ├── Workspace/         # 活跃标签栏、分支贮藏、文件状态/变更列表、Diff、提交历史、分支抽屉与工作区主视图
+│   │   ├── Workspace/         # 活跃标签栏、分支贮藏、文件状态/变更列表、Diff、冲突解决、提交历史、分支抽屉与工作区主视图
 │   │   ├── MainView.swift
 │   │   └── WindowTitlebarInteraction.swift
 │   ├── ContentView.swift

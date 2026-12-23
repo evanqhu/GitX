@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Git worktrees** — Create a linked worktree from a branch or commit, open it in a tab or window, and switch to the worktree that already has a branch checked out. The Worktrees tab supports locking, unlocking, moving, removing, and pruning stale records.
+- **Visual conflict resolution** — Resolve text conflicts block by block, inspect the common ancestor in `diff3` files, or stage a file after resolving it externally. Binary and delete/modify conflicts offer whole-file choices.
+- **In-progress operations** — The workspace banner shows the remaining conflicts and lets you finish or abort a merge, rebase, cherry-pick, or revert.
+
+### Changed
+
+- The sidebar groups linked worktrees under their parent repository. Global repository counts exclude duplicate worktrees, and file monitoring now covers shared Git metadata.
+- Release builds now include both Apple silicon (`arm64`) and Intel (`x86_64`) in a universal binary.
+
+### Fixed
+
+- The branch drawer now refreshes the ahead count after commits, pushes, and manual refreshes.
+- Narrow windows no longer clip the main workspace or its split panes.
+- The AI commit assistant now reads non-streaming responses wrapped in a proxy's `body` object.
+
 ## [0.1.2] - 2026-12-22
 
 ### Added

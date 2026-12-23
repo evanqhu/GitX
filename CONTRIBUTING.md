@@ -29,6 +29,24 @@ Thank you for your interest in contributing to **GitX**! We welcome bug reports,
    xcodebuild test -project GitX/GitX.xcodeproj -scheme GitX -destination 'platform=macOS' -only-testing:GitXTests
    ```
 
+## Testing Worktrees and Conflict Resolution
+
+Run these Swift Testing suites from the repository root when changing worktree management or conflict resolution.
+
+```bash
+xcodebuild test -project GitX/GitX.xcodeproj -scheme GitX -destination 'platform=macOS' \
+  -only-testing:GitXTests/GitWorktreeParserTests \
+  -only-testing:GitXTests/AppStoreWorktreeHierarchyTests \
+  -only-testing:GitXTests/GitWorktreeIntegrationTests \
+  -only-testing:GitXTests/ConflictParserTests \
+  -only-testing:GitXTests/GitConflictResolutionIntegrationTests
+```
+
+The integration tests use temporary Git repositories. For manual UI checks, use a disposable repository as well.
+
+- **Worktrees** — Create a linked worktree, open it in a second window, and check that it appears under its parent without increasing the global repository count. Move it and verify that the sidebar opens the new path.
+- **Conflicts** — Merge two branches that edit the same line. Check that **Save & Mark Resolved** stages the file and **Complete Merge** stays disabled until the last conflict is resolved. Repeat with a fresh conflict and verify that **Abort Merge** restores the pre-merge state.
+
 ## Commit & Branch Guidelines
 
 We follow [Conventional Commits](https://www.conventionalcommits.org/):

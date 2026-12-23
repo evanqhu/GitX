@@ -21,6 +21,28 @@
 
 ---
 
+## New on `main` ([unreleased](CHANGELOG.md#unreleased))
+
+### Work on two branches at once
+
+Keep your current edits in place while you review another branch or start a fix in a separate directory.
+
+1. Press `⌥3` and choose **Worktrees → New Worktree**. You can also right-click a branch or a commit in History to use it as the starting point.
+2. Choose **New Branch**, **Existing Branch**, or **Detached HEAD**. Pick a destination and select **Open in GitX After Creating** to open the worktree in a new tab.
+3. Expand the parent repository in the sidebar to switch between open worktrees. If a branch is already checked out elsewhere, use **Open Worktree** in the branch list.
+
+Right-click a linked worktree to lock, unlock, move, or remove it. **Remove Worktree** deletes its directory and keeps the local branch by default. **Force Remove** can permanently discard uncommitted changes.
+
+### Resolve conflicts in GitX
+
+1. Open **Changes** (`⌥1`) and select a conflicted file. For each text block, choose **Accept Ours**, **Accept Theirs**, **Both** in either order, or **Edit**. With `diff3` markers, you can also inspect the common ancestor.
+2. Choose **Save & Mark Resolved** to write and stage the file. For binary or delete/modify conflicts, choose an available file version or delete the file.
+3. Once all files are resolved, use the banner to complete the merge or continue the rebase, cherry-pick, or revert. You can also abort the operation from the banner.
+
+> During a rebase, **Ours** refers to the target base (HEAD) and **Theirs** to the commit Git is replaying.
+
+---
+
 ## Why GitX?
 
 Existing macOS Git clients like Sourcetree often suffer from dated interfaces and heavy memory consumption when multiple repositories stay open. **GitX** is engineered from the ground up with native SwiftUI, targeted AppKit virtualization, and the system `git` CLI to stay fast, crisp, and effortless.
@@ -80,7 +102,7 @@ GitX replaces cluttered legacy panels and gray system popups with a refined **fr
 - **Browser-Grade Multi-Tab & Multi-Window**: Keep active repositories pinned in the top tab bar, bounce between recent projects with `⌃Tab`, step across tabs with `⇧⌘[` / `⇧⌘]`, drag any tab out to tear off a standalone window, drop tabs across windows with live highlight feedback, and **double-click** blank sidebar or tab-bar titlebar areas to smoothly maximize/restore the window.
 - **Visual Commit Graph & Full Git Workflow**:
   - Interactive topological multi-branch commit graph with a pinned real-time **Working Copy (WIP)** row.
-  - Collapsible Branch / Stash / Tag drawer (`⌥⌘B`).
+  - Collapsible Branch / Stash / Tag / Worktree drawer (`⌥⌘B`).
   - File-level and **hunk-level** stage, unstage, and discard with inline word-level diff highlights.
   - Virtualized `NSTableView` diff viewer built for large files, plus fast truncation previews for oversized untracked files.
   - Amend, Cherry-pick, Revert, Reset, Merge, Pull (with optional rebase), Push (with tags / force-with-lease), Fetch (prune), and one-click **Fetch All** (`⇧⌘F`).
@@ -163,7 +185,7 @@ GitX/
 │   ├── Assets.xcassets/       # AppIcon and AccentColor
 │   ├── DesignSystem/          # Theme, GlassContextMenu, GlassConfirmSheet
 │   ├── Models/                # AppSettings, ChangeList, ContributionStats, GitBranch, GitCommit, GitDiff,
-│   │                          # GitFileChange, Repository
+│   │                          # GitConflict, GitFileChange, GitWorktree, Repository
 │   ├── Services/              # GitRunner, GitService, AppUpdateService, DiffParser, CommitGraphLayout,
 │   │                          # DirectoryWatcher, StatsService, AICommitService, SourcetreeImporter,
 │   │                          # RepoStorePersistence, RepoIconCache, Localization
@@ -172,11 +194,11 @@ GitX/
 │   │   ├── Dashboard/         # GlobalDashboardView
 │   │   ├── Settings/          # SettingsView
 │   │   ├── Sheets/            # ChangeListSheet, UpdateSheet, CloneRepoSheet, QuickSwitcherOverlay,
-│   │   │                      # RepoActionSheets, ScanReposSheet, SourcetreeImportSheet
+│   │   │                      # RepoActionSheets, ScanReposSheet, SourcetreeImportSheet, WorktreeSheets
 │   │   ├── Sidebar/           # SidebarView
 │   │   ├── Stats/             # ContributionHeatmapView, StatsDashboardView
 │   │   ├── Workspace/         # ActiveRepoTabBar, BranchesStashesView, ChangesView, DiffView, HistoryView,
-│   │   │                      # RepoRefDrawerView, RepositoryWorkspaceView
+│   │   │                      # ConflictResolverView, RepoRefDrawerView, RepositoryWorkspaceView
 │   │   ├── MainView.swift
 │   │   └── WindowTitlebarInteraction.swift
 │   ├── ContentView.swift
