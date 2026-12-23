@@ -72,6 +72,8 @@ public sealed partial class MainWindow
         Toolbar.Children.Clear();
         var library = Menu(T("仓库", "Repositories"));
         Entry(library, T("快速切换  Ctrl+K", "Switch  Ctrl+K"), Library);
+        Entry(library, T("克隆仓库", "Clone"), () => CreateRepository(true));
+        Entry(library, T("新建仓库", "Initialize"), () => CreateRepository(false));
         Entry(library, T("扫描目录", "Scan folder"), Scan);
         Entry(library, T("导入 Sourcetree", "Import Sourcetree"), Import);
         Entry(library, T("新建窗口  Ctrl+N", "New window  Ctrl+N"), () => NewWindow());
@@ -86,6 +88,7 @@ public sealed partial class MainWindow
 
     private void AddTools()
     {
+        if (repo != null) GitMenus();
     }
 
     private MenuFlyout Menu(string title)

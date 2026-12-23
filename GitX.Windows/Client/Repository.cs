@@ -76,7 +76,8 @@ public sealed partial class Repository
 
     private Task<string> Git(string[] args, CancellationToken token, string? input = null,
         bool allowDifference = false, int limit = 8_000_000) =>
-        Commands.Run(git, Root, ["--no-pager", "--literal-pathspecs", "-c", "core.quotePath=false",
+        // stash -u invokes git clean internally with its own pathspec magic.
+        Commands.Run(git, Root, ["--no-pager", .. (args[0] == "stash" ? Array.Empty<string>() : new[] { "--literal-pathspecs" }), "-c", "core.quotePath=false",
             "-c", "i18n.logOutputEncoding=UTF-8", .. args], token, input, allowDifference, limit);
 
     private async Task<T[]> Parse<T>(string command, string input, CancellationToken token)
