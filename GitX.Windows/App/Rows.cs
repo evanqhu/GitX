@@ -10,11 +10,12 @@ namespace GitX.Desktop;
 
 public sealed partial class MainWindow
 {
-    public sealed record FileItem(Change Value)
+    public sealed record FileItem(Change Value, string Group)
     {
         public string Label => Value.Label;
         public string Code => Value.Code.ToString();
-        public string State => Value.Conflict ? T("冲突", "Conflict") : Value.Staged ? T("已暂存", "Staged")
+        public string State => ListName(Group) + "   ·   " + Status;
+        private string Status => Value.Conflict ? T("冲突", "Conflict") : Value.Staged ? T("已暂存", "Staged")
             : Value.Code == '?' ? T("未跟踪", "Untracked") : T("未暂存", "Unstaged");
     }
 

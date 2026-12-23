@@ -166,8 +166,9 @@ public sealed partial class MainWindow : Window
         else
         {
             var last = (Files.SelectedItem as FileItem)?.Value;
-            var rows = snapshot.Changes.Where(c => Matches(c.Label)).OrderByDescending(c => c.Staged)
-                .Select(c => new FileItem(c)).ToArray();
+            var rows = snapshot.Changes.Where(c => Matches(c.Label) || Matches(ListName(ActiveProject.GroupOf(c))))
+                .OrderBy(ActiveProject.GroupOf).ThenByDescending(c => c.Staged)
+                .Select(c => new FileItem(c, ActiveProject.GroupOf(c))).ToArray();
             Files.ItemsSource = rows;
             Files.SelectedItem = rows.FirstOrDefault(r => r.Value == last)
                 ?? rows.FirstOrDefault(r => r.Value.Path == last?.Path) ?? rows.FirstOrDefault();
@@ -228,8 +229,9 @@ public sealed partial class MainWindow : Window
         StageButton.Content = change?.Staged == true ? T("取消暂存", "Unstage") : T("暂存文件", "Stage file");
         StageButton.IsEnabled = !busy && change is { Conflict: false };
         int count = snapshot.Changes.Count(c => c.Staged);
-        CommitButton.Content = T($"提交全部暂存文件 ({count})", $"Commit all staged ({count})");
-        CommitButton.IsEnabled = !busy && count > 0 && !string.IsNullOrWhiteSpace(Message.Text)
+        bool blocked = snapshot.Changes.Any(c => c.Staged && ActiveProject.IsProtected(c));
+        CommitButton.Content = blocked ? T("请取消暂存受保护文件", "Unstage protected files") : T($"提交全部暂存文件 ({count})", $"Commit all staged ({count})");
+        CommitButton.IsEnabled = !blocked && !busy && count > 0 && !string.IsNullOrWhiteSpace(Message.Text)
             && !snapshot.Changes.Any(c => c.Conflict);
     }
 
@@ -265,6 +267,7 @@ public sealed partial class MainWindow : Window
                 CloseButtonText = T("取消", "Cancel")
             };
             if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+            if (snapshot.Changes.Any(c => c.Staged && ActiveProject.IsProtected(c))) return;
             await repo.CommitStaged(Message.Text, snapshot);
             Message.Text = "";
             await Load(repo);

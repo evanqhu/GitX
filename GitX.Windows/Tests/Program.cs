@@ -126,6 +126,31 @@ try
     await clone.Fetch(token);
     await clone.Pull(false);
     Check((await clone.History(token)).First().Subject == "test pull", "fetch and pull local upstream");
+    await File.WriteAllTextAsync(Path.Combine(root, "lines.txt"), string.Join("\n", Enumerable.Range(0, 40)) + "\n");
+    await Git("add", "lines.txt");
+    await repo.CommitStaged("base", await repo.Status(token));
+    var linesPath = Path.Combine(root, "lines.txt");
+    await File.WriteAllTextAsync(linesPath, (await File.ReadAllTextAsync(linesPath)).Replace("\n1\n", "\none\n").Replace("\n35\n", "\nlast\n"));
+    var change = (await repo.Status(token)).Changes.Single(c => c.Path == "lines.txt");
+    var hunks = await repo.Hunks(change);
+    Check(hunks.Length == 2, "independent hunks");
+    await repo.ApplyHunk(change, hunks[0], false);
+    var pending = await repo.Status(token);
+    Check(pending.Changes.Count(c => c.Path == "lines.txt") == 2, "stage single hunk");
+    var partial = pending.Changes.Single(c => c.Path == "lines.txt" && c.Staged);
+    await repo.ApplyHunk(partial, (await repo.Hunks(partial)).Single(), false);
+    await repo.ApplyHunk(change, hunks[1], true);
+    Check((await repo.Hunks(change)).Length == 1, "unstage and discard single hunk");
+    await Git("add", "lines.txt");
+    var groups = state.Remember(root);
+    var groupSnapshot = await repo.Status(token);
+    var selected = groupSnapshot.Changes.Single(c => c.Path == "long.txt");
+    groups.Assign(selected, "docs");
+    groups.Assign(change, Project.Protected);
+    Check(groups.IsProtected(partial) && (await repo.Patch([selected])).Contains("+line"), "protected path and new file patch");
+    await repo.CommitList(groups, "docs", "only docs", groupSnapshot);
+    Check((await repo.Status(token)).Changes.Any(c => c.Path == "lines.txt" && c.Staged)
+        && (await repo.Preview((await repo.History(token)).First(), token)).All(l => l.Text != "lines.txt"), "list-only commit preserves other index entries");
     using var cancelled = new CancellationTokenSource();
     cancelled.Cancel();
     try { await repo.History(cancelled.Token); throw new Exception("Expected cancellation"); }

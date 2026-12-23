@@ -3,7 +3,7 @@ using System.Xml.Linq;
 
 namespace GitX.Client;
 
-public sealed class Project
+public sealed partial class Project
 {
     public required string Root { get; init; }
     public string Group { get; set; } = "";
