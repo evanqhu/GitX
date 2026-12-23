@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- GitX now dismisses the update sheet before quitting and cancels installation if the running app fails to exit.
+- When upgrading directly from v0.1.2 or v0.1.3, GitX waits for a lingering copy to quit before opening the workspace. If the old window is stuck, the new window offers a recovery option.
+
+### Upgrade note
+
+You can skip v0.1.3. To avoid the restart issue in the older updater, save your work, quit GitX completely, then drag the new GitX.app from the DMG into Applications.
+
 ## [0.1.3] - 2026-12-23
 
 ### Added
