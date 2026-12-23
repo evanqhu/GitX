@@ -21,6 +21,47 @@
 
 ---
 
+## 最新开发特性：代码追溯（Unreleased）
+
+无需切换分支，即可在 GitX 中直接追溯任意文件的演变历史、逐行作者归属以及历史提交时的完整仓库文件树。
+
+### 1. 文件历史（File History）
+
+在**文件状态**或**提交历史**中右键任意已跟踪文件选择**查看文件历史**，或点击 Diff 标题栏右侧的时钟图标即可打开：
+
+- 默认开启**跟踪重命名（`--follow`）**，支持按提交说明搜索与分页加载；
+- 右侧支持一键切换**本次差异 / 完整源码 / 与当前对比**（兼容重命名前后路径对比）；
+- 工具栏提供**Blame 此版本**、复制源码、导出到本地、**恢复此版本**（二次确认，仅还原工作区不破坏暂存区）及定位提交。
+
+<p align="center">
+  <img src="docs/images/file-history.jpg" alt="GitX 文件历史检视弹窗" width="100%">
+</p>
+
+### 2. Git Blame（逐行追溯）
+
+在文件检视弹窗切换至**逐行追溯**，或直接右键文件 / 点击 Diff 标题栏 Blame 图标打开：
+
+- 基于 AppKit `NSTableView` 虚拟化渲染，左侧配有**提交新旧热度色带**，同一连续提交块自动合并展示短 Hash、作者与日期，未提交修改以 `WIP` 橙色高亮；
+- 单击任意代码行自动高亮同一提交的全部行，底部显示完整提交说明、作者邮箱与快捷操作；
+- 支持按代码、作者或摘要实时搜索并上下跳转，支持**追溯前一次修改（Blame Previous）**并逐层返回上一版本。
+
+<p align="center">
+  <img src="docs/images/git-blame.jpg" alt="GitX Git Blame 逐行追溯视图" width="100%">
+</p>
+
+### 3. 历史完整文件树（Historical File Tree）
+
+在**提交历史**中选中任意一条提交后，左下角切换至**完整文件树**：
+
+- 浏览当时整个仓库的完整目录结构，支持搜索过滤（自动展开匹配目录）、一键展开/折叠全部以及文件大小展示；
+- 点击任意文件即可在右侧切换**源码 / 与当前对比**预览（支持二进制识别与超大文件截断提示），也可直接查看文件历史、Blame、复制、导出或恢复到此版本。
+
+<p align="center">
+  <img src="docs/images/historical-file-tree.jpg" alt="GitX 历史完整文件树浏览器" width="100%">
+</p>
+
+---
+
 ## [v0.1.4](CHANGELOG.md#014---2026-12-23) 更新亮点
 
 更新弹窗现在会排版显示标题、列表和链接。GitX 会在重启前关闭更新弹窗，如果应用未能退出，安装会暂停并提示重试。
@@ -87,6 +128,7 @@ GitX 告别拥挤陈旧的传统多栏界面与灰旧系统弹窗，采用全新
 | **变更列表与补丁** | IDEA 风格文件变更列表、防误提交保护、按组独占提交、可折叠目录树与 Unified Patch 导出 | 仅传统暂存区 |
 | **多窗口与标签** | 标签固定置顶、`⌃Tab` 秒切最近项目、拖拽撕离独立窗口、跨窗口移入与双击标题栏最大化/还原 | 常规窗口标签页 |
 | **Diff 渲染性能** | AppKit `NSTableView` 虚拟化大文件 Diff、行内词级高亮、大未跟踪文件快速截断预览 | 常规 Diff 视图 |
+| **代码追溯与历史浏览** | 内置文件历史（`--follow` 跟踪重命名）、虚拟化 Git Blame（热度条与回溯栈）、任意提交完整文件树与单文件恢复 | 基础日志与 Blame |
 | **数据统计洞察** | 内置全局与单仓库 53 周提交热力图、连续提交天数、周趋势、贡献者与热点文件排行 | 无内置统计看板 |
 | **AI 提交信息** | 内置支持 Ollama 本地模型、OpenAI、DeepSeek 及自定义兼容接口生成规范提交信息 | 无内置能力 |
 | **实时自动刷新** | 原生 `FSEvents` 分类监听（工作区 vs. `.git` 元数据），自动同步外部提交并保留选区 | 基础刷新机制 |
@@ -111,6 +153,7 @@ GitX 告别拥挤陈旧的传统多栏界面与灰旧系统弹窗，采用全新
   - 可折叠的分支 / 贮藏 / 标签 / 工作树侧边栏（`⌥⌘B`）。
   - 支持文件级与 **Hunk 代码块级** 暂存、取消暂存与丢弃改动，提供行内词级高亮。
   - 基于 AppKit `NSTableView` 虚拟化的 Diff 渲染器，大文件滚动流畅；超大未跟踪文件自动快速截断预览。
+  - **代码追溯与历史文件树**：内置统一毛玻璃文件检视弹窗（支持 `--follow` 文件历史、带热度色带与前溯导航栈的虚拟化 Git Blame），以及提交详情内的**完整文件树浏览器**与单文件源码预览、对比、导出和恢复。
   - 支持 Amend、Cherry-pick、Revert、Reset、Merge、Pull（可选 Rebase）、Push（可选推送标签 / Force-with-lease）、Fetch（自动 prune）以及一键 **Fetch All**（`⇧⌘F`）。
 - **智能实时刷新（`FSEvents`）**：基于 macOS 原生 `FSEvents` 区分工作区文件变更与 `.git` 元数据变动，自动过滤 `.lock`、`objects/` 等瞬态噪声；在终端或 IDE 完成外部提交后自动同步并保留当前选中的提交记录。
 - **零依赖应用内自动更新**：直连 GitHub Releases 检查最新版本（支持启动自动检查、菜单栏/设置页手动检查与跳过指定版本），在毛玻璃更新弹窗中展示更新日志与下载进度，自动完成 **SHA-256 完整性校验**、隔离属性清理与原子替换重启（非可写安装路径时自动安全降级为打开 `.dmg`）。
@@ -191,7 +234,7 @@ GitX/
 │   ├── Assets.xcassets/       # 应用图标 AppIcon 与强调色
 │   ├── DesignSystem/          # Theme、GlassContextMenu（毛玻璃悬浮菜单）、GlassConfirmSheet（确认弹窗）
 │   ├── Models/                # AppSettings、ChangeList、ContributionStats、GitBranch、GitCommit、GitDiff、
-│   │                          # GitConflict、GitFileChange、GitWorktree、Repository
+│   │                          # GitConflict、GitFileChange、GitFileInspection、GitWorktree、Repository
 │   ├── Services/              # GitRunner、GitService、AppUpdateService、DiffParser、CommitGraphLayout、
 │   │                          # DirectoryWatcher、StatsService、AICommitService、SourcetreeImporter、
 │   │                          # RepoStorePersistence、RepoIconCache、Localization
@@ -199,10 +242,10 @@ GitX/
 │   ├── Views/
 │   │   ├── Dashboard/         # GlobalDashboardView（全局总览）
 │   │   ├── Settings/          # SettingsView（设置窗口与软件更新卡片）
-│   │   ├── Sheets/            # 工作树管理、变更列表、自动更新、克隆、扫描、快速切换、Sourcetree 导入等弹窗
+│   │   ├── Sheets/            # 文件检视（历史/Blame）、工作树管理、变更列表、自动更新、克隆、扫描、快速切换、Sourcetree 导入等弹窗
 │   │   ├── Sidebar/           # SidebarView（分组侧边栏与新版本徽标）
 │   │   ├── Stats/             # ContributionHeatmapView、StatsDashboardView（统计与热力图）
-│   │   ├── Workspace/         # 活跃标签栏、分支贮藏、文件状态/变更列表、Diff、冲突解决、提交历史、分支抽屉与工作区主视图
+│   │   ├── Workspace/         # 活跃标签栏、分支贮藏、文件状态/变更列表、Diff、Blame、历史源码预览、冲突解决、提交历史、分支抽屉与工作区主视图
 │   │   ├── MainView.swift
 │   │   └── WindowTitlebarInteraction.swift
 │   ├── ContentView.swift

@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **File History** — View the full commit timeline of any tracked file with optional `--follow` rename tracking, commit message search, pagination, **Diff / Source / vs Working** previews (including cross-rename diffs), copy, export, jump to commit, and confirmed single-file restore (working tree only, preserving the index).
+- **Git Blame** — Virtualized `NSTableView`-backed line-by-line attribution with commit-age heat strips, merged contiguous commit blocks, orange `WIP` highlights for uncommitted edits, click-to-highlight matching commits, live search with jump navigation, and a **Blame Previous** stack for walking older revisions.
+- **Historical File Tree Browser** — Toggle between **Changed** and **File Tree** in commit details to browse the complete repository tree at any commit, filter with auto-expand, expand/collapse all directories, preview source or working-tree diff (with binary detection and large-file truncation notice), export, and restore individual files without switching branches.
+
+### Fixed
+
+- Fixed toolbar truncation inside the File History detail pane by keeping the mode switcher at its intrinsic width and compacting secondary actions into icon buttons.
+
 ## [0.1.4] - 2026-12-23
 
 ### Changed
