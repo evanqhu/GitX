@@ -34,6 +34,7 @@ enum BranchesSubTab: String, CaseIterable, Identifiable, Sendable {
     case branches = "分支"
     case stashes = "贮藏"
     case tags = "标签"
+    case worktrees = "工作树"
     case remotes = "远端"
 
     var id: String { rawValue }
@@ -43,6 +44,7 @@ enum BranchesSubTab: String, CaseIterable, Identifiable, Sendable {
         case .branches: return lang.t("分支", "Branches")
         case .stashes: return lang.t("贮藏", "Stashes")
         case .tags: return lang.t("标签", "Tags")
+        case .worktrees: return lang.t("工作树", "Worktrees")
         case .remotes: return lang.t("远端", "Remotes")
         }
     }
@@ -186,11 +188,12 @@ final class RepositoryWorkspaceModel {
     private var historyLoadedOnce: Bool = false
     private var hasLoadedInitial: Bool = false
 
-    // Branches / Stashes / Tags / Remotes
+    // Branches / Stashes / Tags / Worktrees / Remotes
     var branches: [GitBranch] = []
     var tags: [GitTag] = []
     var stashes: [GitStash] = []
     var remotes: [GitRemote] = []
+    var worktrees: [GitWorktree] = []
     var selectedStash: GitStash?
     var selectedStashDiffFiles: [DiffFile] = []
     private var metaLoadedOnce: Bool = false
@@ -209,12 +212,32 @@ final class RepositoryWorkspaceModel {
     var showCreateChangeListSheet: Bool = false
     var editingChangeList: ChangeList? = nil
     var moveAfterCreatePaths: [String] = []
+    var showCreateWorktreeSheet: Bool = false
+    var worktreeStartPoint: String? = nil
+    var worktreePresetBranch: GitBranch? = nil
+    var pendingRemoveWorktree: GitWorktree? = nil
+    var pendingLockWorktree: GitWorktree? = nil
+
+    var currentWorktree: GitWorktree? { worktrees.first(where: \.isCurrent) }
+    var mainWorktree: GitWorktree? { worktrees.first(where: \.isMain) }
+    var isLinkedWorktree: Bool { currentWorktree.map { !$0.isMain } ?? repository.isLinkedWorktree }
+    var prunableWorktreesCount: Int { worktrees.filter(\.isPrunable).count }
+    var worktreeByBranch: [String: GitWorktree] {
+        var map: [String: GitWorktree] = [:]
+        for wt in worktrees {
+            if let branch = wt.branch, !branch.isEmpty, map[branch] == nil {
+                map[branch] = wt
+            }
+        }
+        return map
+    }
 
     private var watcher: DirectoryWatcher?
     private weak var appStore: AppStore?
     private var diffLoadTask: Task<Void, Never>?
     private var commitSelectTask: Task<Void, Never>?
     private var commitFileDiffTask: Task<Void, Never>?
+    private var worktreeStatusTask: Task<Void, Never>?
     private var lastKnownRefsFingerprint: String?
     private var lastAutoSyncAt: Date = .distantPast
     private var pendingWatcherKinds: DirectoryChangeKind = []
@@ -233,7 +256,12 @@ final class RepositoryWorkspaceModel {
         guard appStore?.settings.autoRefreshEnabled == true else { return }
         guard watcher == nil, GitService.isGitRepository(at: repository.path) else { return }
         let gitDirPath = GitService.resolveGitDirectory(at: repository.path)
-        watcher = DirectoryWatcher(path: repository.path, gitDirPath: gitDirPath) { [weak self] kinds in
+        let gitCommonDirPath = GitService.resolveGitCommonDirectory(at: repository.path)
+        watcher = DirectoryWatcher(
+            path: repository.path,
+            gitDirPath: gitDirPath,
+            gitCommonDirPath: gitCommonDirPath
+        ) { [weak self] kinds in
             Task { @MainActor [weak self] in
                 await self?.handleWatcherEvent(kinds)
             }
@@ -308,6 +336,7 @@ final class RepositoryWorkspaceModel {
         diffLoadTask?.cancel()
         commitSelectTask?.cancel()
         commitFileDiffTask?.cancel()
+        worktreeStatusTask?.cancel()
     }
 
     // MARK: - Cached Derived Lists
@@ -674,10 +703,15 @@ final class RepositoryWorkspaceModel {
         hasLoadedInitial = true
         async let statusTask: Void = refreshStatusAndChanges()
         async let branchesTask = GitService.branches(at: repository.path)
+        async let worktreesTask = GitService.worktrees(at: repository.path)
         async let historyTask: Void = loadHistoryIfNeeded()
         _ = await (statusTask, historyTask)
         if let fetchedBranches = try? await branchesTask {
             branches = fetchedBranches
+        }
+        if let fetchedWorktrees = try? await worktreesTask {
+            worktrees = fetchedWorktrees
+            refreshWorktreeQuickStatuses()
         }
         lastKnownRefsFingerprint = await GitService.refsFingerprint(
             at: repository.path,
@@ -1722,11 +1756,16 @@ final class RepositoryWorkspaceModel {
         async let t = GitService.tags(at: repository.path)
         async let s = GitService.stashes(at: repository.path)
         async let r = GitService.remotes(at: repository.path)
+        async let w = GitService.worktrees(at: repository.path)
 
         branches = (try? await b) ?? []
         tags = (try? await t) ?? []
         stashes = (try? await s) ?? []
         remotes = (try? await r) ?? []
+        if let fetchedWorktrees = try? await w {
+            worktrees = fetchedWorktrees
+            refreshWorktreeQuickStatuses()
+        }
         metaLoadedOnce = true
 
         if let sel = selectedStash, let updated = stashes.first(where: { $0.ref == sel.ref }) {
@@ -1736,6 +1775,208 @@ final class RepositoryWorkspaceModel {
         } else {
             selectedStash = nil
             selectedStashDiffFiles = []
+        }
+    }
+
+    // MARK: - Worktrees
+
+    func loadWorktrees() async {
+        if let fetched = try? await GitService.worktrees(at: repository.path) {
+            worktrees = fetched
+            refreshWorktreeQuickStatuses()
+        }
+    }
+
+    private func refreshWorktreeQuickStatuses() {
+        worktreeStatusTask?.cancel()
+        let targets = worktrees
+            .filter { !$0.isPrunable && !$0.isBare && $0.existsOnDisk }
+            .map { (path: $0.path, canonical: WorktreePathHelper.canonicalPath($0.path)) }
+        guard !targets.isEmpty else { return }
+
+        worktreeStatusTask = Task { [weak self] in
+            var results: [String: (dirtyCount: Int, ahead: Int, behind: Int)] = [:]
+            await withTaskGroup(of: (String, (Int, Int, Int)?).self) { group in
+                for target in targets {
+                    group.addTask {
+                        let status = await GitService.worktreeQuickStatus(at: target.path)
+                        return (target.canonical, status)
+                    }
+                }
+                for await (canonical, status) in group {
+                    if let status {
+                        results[canonical] = status
+                    }
+                }
+            }
+            guard !Task.isCancelled, let self else { return }
+            var updated = self.worktrees
+            var changed = false
+            for idx in updated.indices {
+                let key = WorktreePathHelper.canonicalPath(updated[idx].path)
+                if let status = results[key] {
+                    if updated[idx].dirtyCount != status.dirtyCount
+                        || updated[idx].aheadCount != status.ahead
+                        || updated[idx].behindCount != status.behind {
+                        updated[idx].dirtyCount = status.dirtyCount
+                        updated[idx].aheadCount = status.ahead
+                        updated[idx].behindCount = status.behind
+                        changed = true
+                    }
+                }
+            }
+            if changed {
+                self.worktrees = updated
+            }
+        }
+    }
+
+    @discardableResult
+    func createWorktree(destinationPath: String, mode: WorktreeBranchMode, openAfterCreate: Bool) async -> Bool {
+        let executionPath = mainWorktree?.path ?? repository.path
+        isBusy = true
+        busyMessage = L10n.t("正在创建工作树...", "Creating worktree...")
+        errorMessage = nil
+        defer {
+            isBusy = false
+            busyMessage = ""
+            if !pendingWatcherKinds.isEmpty {
+                Task { [weak self] in
+                    await self?.drainPendingWatcherEvents()
+                }
+            }
+        }
+        do {
+            try await GitService.addWorktree(at: executionPath, destinationPath: destinationPath, mode: mode)
+            await loadBranchesAndMeta(force: true)
+            if historyLoadedOnce {
+                await loadHistory(reset: true, preserveSelection: true)
+            }
+            appStore?.showToast(L10n.t("已创建工作树", "Worktree created"))
+            if openAfterCreate {
+                let targetCanonical = WorktreePathHelper.canonicalPath(destinationPath)
+                if let created = worktrees.first(where: { WorktreePathHelper.canonicalPath($0.path) == targetCanonical }) {
+                    _ = await appStore?.openWorktree(created, from: repository, inNewWindow: false)
+                }
+            }
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            appStore?.showToast(error.localizedDescription, isError: true)
+            return false
+        }
+    }
+
+    func removeWorktree(_ worktree: GitWorktree, force: Bool, deleteBranch: Bool) async {
+        guard !worktree.isMain else {
+            appStore?.showToast(L10n.t("无法移除主工作树", "Cannot remove the main worktree"), isError: true)
+            return
+        }
+        let executionPath: String
+        if worktree.isCurrent {
+            guard let mainPath = mainWorktree?.path else {
+                appStore?.showToast(L10n.t("未找到主工作树路径，无法安全移除当前工作树", "Main worktree path not found; cannot safely remove current worktree"), isError: true)
+                return
+            }
+            executionPath = mainPath
+        } else {
+            executionPath = mainWorktree?.path ?? repository.path
+        }
+
+        isBusy = true
+        busyMessage = L10n.t("正在移除工作树...", "Removing worktree...")
+        errorMessage = nil
+        defer {
+            isBusy = false
+            busyMessage = ""
+        }
+
+        if worktree.isCurrent {
+            stopWatching()
+        }
+
+        do {
+            // Git requires unlocking (or double --force) before removing a locked worktree.
+            if force && worktree.isLocked {
+                try await GitService.unlockWorktree(at: executionPath, worktreePath: worktree.path)
+            }
+            try await GitService.removeWorktree(at: executionPath, worktreePath: worktree.path, force: force)
+            appStore?.removeLinkedWorktreeRecord(atPath: worktree.path, fallbackMainPath: executionPath)
+
+            var branchKeptWarning: String?
+            if deleteBranch, let branch = worktree.branch, !branch.isEmpty {
+                do {
+                    try await GitService.deleteBranch(at: executionPath, name: branch, force: force)
+                } catch {
+                    branchKeptWarning = L10n.t(
+                        "已移除工作树，但分支 \(branch) 未合并而保留",
+                        "Worktree removed, but branch \(branch) was kept because it is unmerged"
+                    )
+                }
+            }
+
+            if worktree.isCurrent {
+                await appStore?.refreshWorktreesIfCached(atPath: executionPath)
+            } else {
+                await loadBranchesAndMeta(force: true)
+                if historyLoadedOnce {
+                    await loadHistory(reset: true, preserveSelection: true)
+                }
+            }
+
+            if let warning = branchKeptWarning {
+                appStore?.showToast(warning, isError: false)
+            } else {
+                appStore?.showToast(L10n.t("已移除工作树", "Worktree removed"))
+            }
+        } catch {
+            if worktree.isCurrent {
+                startWatchingIfNeeded()
+            }
+            errorMessage = error.localizedDescription
+            appStore?.showToast(error.localizedDescription, isError: true)
+        }
+    }
+
+    func lockWorktree(_ worktree: GitWorktree, reason: String?) async {
+        let executionPath = mainWorktree?.path ?? repository.path
+        await performAction(L10n.t("锁定工作树", "Lock worktree")) {
+            try await GitService.lockWorktree(at: executionPath, worktreePath: worktree.path, reason: reason)
+            await self.loadBranchesAndMeta(force: true)
+        }
+    }
+
+    func unlockWorktree(_ worktree: GitWorktree) async {
+        let executionPath = mainWorktree?.path ?? repository.path
+        await performAction(L10n.t("解锁工作树", "Unlock worktree")) {
+            try await GitService.unlockWorktree(at: executionPath, worktreePath: worktree.path)
+            await self.loadBranchesAndMeta(force: true)
+        }
+    }
+
+    func moveWorktree(_ worktree: GitWorktree, to newPath: String) async {
+        guard !worktree.isMain else {
+            appStore?.showToast(L10n.t("无法移动主工作树", "Cannot move the main worktree"), isError: true)
+            return
+        }
+        let executionPath = mainWorktree?.path ?? repository.path
+        await performAction(L10n.t("移动工作树", "Move worktree")) {
+            try await GitService.moveWorktree(at: executionPath, fromPath: worktree.path, toPath: newPath)
+            self.appStore?.updateWorktreePath(from: worktree.path, to: newPath)
+            await self.loadBranchesAndMeta(force: true)
+            await self.appStore?.refreshWorktreesIfCached(atPath: executionPath)
+        }
+    }
+
+    func pruneWorktrees() async {
+        let executionPath = mainWorktree?.path ?? repository.path
+        let prunablePaths = worktrees.filter(\.isPrunable).map(\.path)
+        await performAction(L10n.t("清理失效工作树", "Prune worktrees")) {
+            try await GitService.pruneWorktrees(at: executionPath)
+            for path in prunablePaths {
+                self.appStore?.removeLinkedWorktreeRecord(atPath: path, fallbackMainPath: executionPath)
+            }
+            await self.loadBranchesAndMeta(force: true)
         }
     }
 

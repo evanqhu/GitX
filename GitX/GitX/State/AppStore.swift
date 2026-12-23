@@ -670,7 +670,15 @@ final class AppStore {
         }
     }
 
-    // MARK: - Computed Summaries
+    // MARK: - Computed Summaries & Worktree Hierarchy (Scheme A)
+
+    var topLevelRepositories: [SavedRepository] {
+        repositories.filter { $0.parentRepositoryId == nil }
+    }
+
+    func childWorktrees(for parentId: UUID) -> [SavedRepository] {
+        repositories.filter { $0.parentRepositoryId == parentId }
+    }
 
     var selectedRepository: SavedRepository? {
         guard case let .repository(id) = activeSession.selectedDestination else { return nil }
@@ -678,20 +686,20 @@ final class AppStore {
     }
 
     var dirtyCount: Int {
-        repositories.filter { (statusSummaries[$0.id]?.totalDirtyCount ?? 0) > 0 && statusSummaries[$0.id]?.isMissing != true }.count
+        topLevelRepositories.filter { (statusSummaries[$0.id]?.totalDirtyCount ?? 0) > 0 && statusSummaries[$0.id]?.isMissing != true }.count
     }
 
     var unpushedCount: Int {
-        repositories.filter { (statusSummaries[$0.id]?.hasUnpushed ?? false) && statusSummaries[$0.id]?.isMissing != true }.count
+        topLevelRepositories.filter { (statusSummaries[$0.id]?.hasUnpushed ?? false) && statusSummaries[$0.id]?.isMissing != true }.count
     }
 
     var missingCount: Int {
-        repositories.filter { statusSummaries[$0.id]?.isMissing == true }.count
+        topLevelRepositories.filter { statusSummaries[$0.id]?.isMissing == true }.count
     }
 
     var filteredRepositories: [SavedRepository] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return repositories.filter { repo in
+        return topLevelRepositories.filter { repo in
             let summary = statusSummaries[repo.id]
             let matchesFilter: Bool
             switch activeFilter {
@@ -712,7 +720,7 @@ final class AppStore {
 
     func repositories(in groupId: UUID?) -> [SavedRepository] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return repositories.filter { repo in
+        return topLevelRepositories.filter { repo in
             guard repo.groupId == groupId else { return false }
             if query.isEmpty { return true }
             return repo.name.lowercased().contains(query) || repo.path.lowercased().contains(query)
@@ -721,7 +729,7 @@ final class AppStore {
 
     func count(for filter: RepoFilter) -> Int {
         switch filter {
-        case .all: return repositories.count
+        case .all: return topLevelRepositories.count
         case .dirty: return dirtyCount
         case .unpushed: return unpushedCount
         case .missing: return missingCount
@@ -775,7 +783,7 @@ final class AppStore {
     func bootstrap() async {
         applyAppearance()
         await refreshAllStatuses()
-        if !repositories.isEmpty && globalStats == nil {
+        if !topLevelRepositories.isEmpty && globalStats == nil {
             await loadGlobalStats()
         }
         if settings.autoCheckUpdates,
@@ -875,13 +883,13 @@ final class AppStore {
         if !force && globalStats != nil { return }
         isLoadingGlobalStats = true
         defer { isLoadingGlobalStats = false }
-        globalStats = await StatsService.loadGlobalStats(for: repositories)
+        globalStats = await StatsService.loadGlobalStats(for: topLevelRepositories)
     }
 
     // MARK: - Batch Operations
 
     func fetchAllRepositories() async {
-        let validRepos = repositories.filter { statusSummaries[$0.id]?.isMissing != true && GitService.isGitRepository(at: $0.path) }
+        let validRepos = topLevelRepositories.filter { statusSummaries[$0.id]?.isMissing != true && GitService.isGitRepository(at: $0.path) }
         guard !validRepos.isEmpty else {
             showToast(L10n.t("没有可抓取的有效仓库", "No valid repositories to fetch"), isError: false)
             return
@@ -903,6 +911,9 @@ final class AppStore {
                 try await GitService.fetch(at: repo.path, prune: true)
                 successCount += 1
                 await refreshStatus(for: repo.id)
+                for child in childWorktrees(for: repo.id) {
+                    await refreshStatus(for: child.id)
+                }
             } catch {
                 failCount += 1
             }
@@ -919,6 +930,11 @@ final class AppStore {
         do {
             try await GitService.fetch(at: repo.path, prune: true)
             await refreshStatus(for: repo.id)
+            if repo.parentRepositoryId == nil {
+                for child in childWorktrees(for: repo.id) {
+                    await refreshStatus(for: child.id)
+                }
+            }
             showToast(L10n.t("已抓取 \(repo.name) 的远端更新", "Fetched updates for \(repo.name)"))
         } catch {
             showToast(L10n.t("抓取失败：\(error.localizedDescription)", "Fetch failed: \(error.localizedDescription)"), isError: true)
@@ -983,8 +999,8 @@ final class AppStore {
     }
 
     func addRepository(path: String, name: String? = nil, groupId: UUID? = nil, selectAfter: Bool = false) async {
-        let normalized = URL(fileURLWithPath: path).standardizedFileURL.path
-        if let existing = repositories.first(where: { URL(fileURLWithPath: $0.path).standardizedFileURL.path == normalized }) {
+        let normalized = WorktreePathHelper.canonicalPath(path)
+        if let existing = repositories.first(where: { WorktreePathHelper.canonicalPath($0.path) == normalized }) {
             if selectAfter {
                 activeSession.selectedDestination = .repository(existing.id)
             }
@@ -1073,19 +1089,156 @@ final class AppStore {
         }
     }
 
-    func removeRepository(_ repoId: UUID) {
-        if let existing = repositories.first(where: { $0.id == repoId }) {
-            persistence.deleteRepoIcon(fileName: existing.iconFileName)
+    // MARK: - Worktree Lifecycle (Scheme A)
+
+    @discardableResult
+    func openWorktree(_ worktree: GitWorktree, from sourceRepo: SavedRepository, inNewWindow: Bool = false) async -> UUID? {
+        let targetCanonical = WorktreePathHelper.canonicalPath(worktree.path)
+        if let existing = repositories.first(where: { WorktreePathHelper.canonicalPath($0.path) == targetCanonical }) {
+            if inNewWindow {
+                return openNewWindow(with: existing.id)
+            }
+            openRepository(existing.id)
+            return nil
         }
-        persistence.deleteChangeListState(for: repoId)
-        repositories.removeAll { $0.id == repoId }
-        statusSummaries.removeValue(forKey: repoId)
-        workspaceCache.removeValue(forKey: repoId)?.stopWatching()
+
+        let created: SavedRepository
+        if worktree.isMain {
+            created = SavedRepository(
+                name: worktree.directoryName,
+                path: targetCanonical,
+                groupId: sourceRepo.groupId,
+                accentIndex: sourceRepo.accentIndex
+            )
+        } else {
+            let parentId = sourceRepo.parentRepositoryId ?? sourceRepo.id
+            let parentRepo = repositories.first(where: { $0.id == parentId }) ?? sourceRepo
+            let displayName: String
+            if let branch = worktree.branch, !branch.isEmpty {
+                displayName = "\(parentRepo.name) · \(branch)"
+            } else {
+                displayName = worktree.directoryName
+            }
+            created = SavedRepository(
+                name: displayName,
+                path: targetCanonical,
+                groupId: parentRepo.groupId,
+                accentIndex: parentRepo.accentIndex,
+                parentRepositoryId: parentRepo.id
+            )
+        }
+
+        repositories.append(created)
+        saveCatalog()
+        await refreshStatus(for: created.id)
+
+        if inNewWindow {
+            return openNewWindow(with: created.id)
+        }
+        openRepository(created.id)
+        return nil
+    }
+
+    func updateWorktreePath(from oldPath: String, to newPath: String) {
+        let oldCanonical = WorktreePathHelper.canonicalPath(oldPath)
+        let newCanonical = WorktreePathHelper.canonicalPath(newPath)
+        guard let idx = repositories.firstIndex(where: { WorktreePathHelper.canonicalPath($0.path) == oldCanonical }) else {
+            return
+        }
+        repositories[idx].path = newCanonical
+        let repoId = repositories[idx].id
+        if let model = workspaceCache[repoId] {
+            model.stopWatching()
+            model.repository = repositories[idx]
+            model.startWatchingIfNeeded()
+        }
+        saveCatalog()
+        Task { await refreshStatus(for: repoId) }
+    }
+
+    func removeLinkedWorktreeRecord(atPath path: String, fallbackMainPath: String?) {
+        let targetCanonical = WorktreePathHelper.canonicalPath(path)
+        guard let repo = repositories.first(where: {
+            $0.isLinkedWorktree && WorktreePathHelper.canonicalPath($0.path) == targetCanonical
+        }) else {
+            return
+        }
+
+        let fallbackId: UUID? = {
+            if let fallbackMainPath {
+                let fallbackCanonical = WorktreePathHelper.canonicalPath(fallbackMainPath)
+                if let match = repositories.first(where: {
+                    $0.id != repo.id && WorktreePathHelper.canonicalPath($0.path) == fallbackCanonical
+                }) {
+                    return match.id
+                }
+            }
+            if let parentId = repo.parentRepositoryId,
+               repositories.contains(where: { $0.id == parentId }) {
+                return parentId
+            }
+            return nil
+        }()
+
+        persistence.deleteRepoIcon(fileName: repo.iconFileName)
+        persistence.deleteChangeListState(for: repo.id)
+        repositories.removeAll { $0.id == repo.id }
+        statusSummaries.removeValue(forKey: repo.id)
+        workspaceCache.removeValue(forKey: repo.id)?.stopWatching()
+
+        let sessionsSnapshot = Array(windowSessions.values)
+        for session in sessionsSnapshot {
+            session.openTabRepoIds.removeAll { $0 == repo.id }
+            session.pinnedTabRepoIds.remove(repo.id)
+            session.recentRepoIds.removeAll { $0 == repo.id }
+            if case let .repository(activeId) = session.selectedDestination, activeId == repo.id {
+                if let fallbackId {
+                    session.selectedDestination = .repository(fallbackId)
+                } else if let first = session.openTabRepoIds.first {
+                    session.selectedDestination = .repository(first)
+                } else if !session.isPrimary {
+                    closeWindow(for: session.id)
+                } else {
+                    session.selectedDestination = .dashboard
+                }
+            }
+        }
+        saveCatalog()
+    }
+
+    func refreshWorktreesIfCached(atPath path: String) async {
+        let targetCanonical = WorktreePathHelper.canonicalPath(path)
+        guard let repo = repositories.first(where: { WorktreePathHelper.canonicalPath($0.path) == targetCanonical }),
+              let model = workspaceCache[repo.id] else {
+            return
+        }
+        await model.loadBranchesAndMeta(force: true)
+    }
+
+    func removeRepository(_ repoId: UUID) {
+        let target = repositories.first(where: { $0.id == repoId })
+        var idsToRemove: Set<UUID> = [repoId]
+        if target?.parentRepositoryId == nil {
+            for child in childWorktrees(for: repoId) {
+                idsToRemove.insert(child.id)
+            }
+        }
+
+        for repo in repositories where idsToRemove.contains(repo.id) {
+            persistence.deleteRepoIcon(fileName: repo.iconFileName)
+        }
+        for id in idsToRemove {
+            persistence.deleteChangeListState(for: id)
+            statusSummaries.removeValue(forKey: id)
+            workspaceCache.removeValue(forKey: id)?.stopWatching()
+        }
+        repositories.removeAll { idsToRemove.contains($0.id) }
+
         for session in windowSessions.values {
-            session.openTabRepoIds.removeAll { $0 == repoId }
-            session.pinnedTabRepoIds.remove(repoId)
-            session.recentRepoIds.removeAll { $0 == repoId }
-            if case let .repository(activeId) = session.selectedDestination, activeId == repoId {
+            session.openTabRepoIds.removeAll { idsToRemove.contains($0) }
+            session.pinnedTabRepoIds.subtract(idsToRemove)
+            session.recentRepoIds.removeAll { idsToRemove.contains($0) }
+            if case let .repository(activeId) = session.selectedDestination, idsToRemove.contains(activeId) {
                 session.selectedDestination = session.openTabRepoIds.first.map { .repository($0) } ?? .dashboard
             }
         }
@@ -1103,7 +1256,13 @@ final class AppStore {
     // MARK: - Custom Repository Icons
 
     func iconPath(for repo: SavedRepository) -> String? {
-        persistence.iconPath(for: repo.iconFileName)
+        if let own = persistence.iconPath(for: repo.iconFileName) {
+            return own
+        }
+        if let parentId = repo.parentRepositoryId {
+            return iconPath(forRepoId: parentId)
+        }
+        return nil
     }
 
     func iconPath(forRepoId repoId: UUID) -> String? {
@@ -1183,6 +1342,12 @@ final class AppStore {
 
         if let groupId, let groupIdx = groups.firstIndex(where: { $0.id == groupId }), !groups[groupIdx].isExpanded {
             groups[groupIdx].isExpanded = true
+        }
+
+        if moving.parentRepositoryId == nil {
+            for idx in repositories.indices where repositories[idx].parentRepositoryId == repoId {
+                repositories[idx].groupId = groupId
+            }
         }
 
         saveCatalog()
