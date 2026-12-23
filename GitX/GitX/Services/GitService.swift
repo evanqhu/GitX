@@ -2023,4 +2023,239 @@ enum GitService {
             try data.write(to: destURL, options: .atomic)
         }
     }
+
+    // MARK: - Revision Compare
+
+    static func compareSpecArgs(
+        base: CompareEndpoint,
+        target: CompareEndpoint,
+        mode: CompareDiffMode
+    ) -> [String] {
+        if base.isWorkingTree && target.isWorkingTree {
+            return []
+        }
+        if target.isWorkingTree {
+            return [base.ref]
+        }
+        if base.isWorkingTree {
+            return ["-R", target.ref]
+        }
+        switch mode {
+        case .twoDot:
+            return [base.ref, target.ref]
+        case .threeDot:
+            return ["\(base.ref)...\(target.ref)"]
+        }
+    }
+
+    static func parseCompareFiles(numstatRaw: String, nameStatusRaw: String) -> [CompareFileStat] {
+        var orderedStatus: [(status: String, oldPath: String?, path: String)] = []
+        let statusTokens = nameStatusRaw
+            .split(separator: "\0", omittingEmptySubsequences: false)
+            .map(String.init)
+        var sIdx = 0
+        while sIdx < statusTokens.count {
+            let code = statusTokens[sIdx]
+            if code.isEmpty {
+                sIdx += 1
+                continue
+            }
+            let letter = String(code.prefix(1))
+            if (letter == "R" || letter == "C") && sIdx + 2 < statusTokens.count {
+                let oldPath = statusTokens[sIdx + 1]
+                let newPath = statusTokens[sIdx + 2]
+                orderedStatus.append((status: letter, oldPath: oldPath, path: newPath))
+                sIdx += 3
+            } else if sIdx + 1 < statusTokens.count {
+                let filePath = statusTokens[sIdx + 1]
+                orderedStatus.append((status: letter, oldPath: nil, path: filePath))
+                sIdx += 2
+            } else {
+                break
+            }
+        }
+
+        var numstatMap: [String: (additions: Int, deletions: Int, isBinary: Bool, oldPath: String?)] = [:]
+        var numstatOrder: [String] = []
+        let numTokens = numstatRaw
+            .split(separator: "\0", omittingEmptySubsequences: false)
+            .map(String.init)
+        var nIdx = 0
+        while nIdx < numTokens.count {
+            let entry = numTokens[nIdx]
+            if entry.isEmpty {
+                nIdx += 1
+                continue
+            }
+            let parts = entry.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
+            guard parts.count >= 3 else {
+                nIdx += 1
+                continue
+            }
+            let addStr = String(parts[0])
+            let delStr = String(parts[1])
+            let pathPart = String(parts[2])
+            let isBinary = (addStr == "-" || delStr == "-")
+            let additions = Int(addStr) ?? 0
+            let deletions = Int(delStr) ?? 0
+
+            if pathPart.isEmpty && nIdx + 2 < numTokens.count {
+                let oldPath = numTokens[nIdx + 1]
+                let newPath = numTokens[nIdx + 2]
+                numstatMap[newPath] = (additions, deletions, isBinary, oldPath)
+                numstatOrder.append(newPath)
+                nIdx += 3
+            } else {
+                numstatMap[pathPart] = (additions, deletions, isBinary, nil)
+                numstatOrder.append(pathPart)
+                nIdx += 1
+            }
+        }
+
+        if !orderedStatus.isEmpty {
+            return orderedStatus.map { item in
+                let stat = numstatMap[item.path]
+                return CompareFileStat(
+                    path: item.path,
+                    oldPath: item.oldPath ?? stat?.oldPath,
+                    status: item.status,
+                    additions: stat?.additions ?? 0,
+                    deletions: stat?.deletions ?? 0,
+                    isBinary: stat?.isBinary ?? false
+                )
+            }
+        }
+
+        return numstatOrder.compactMap { filePath in
+            guard let stat = numstatMap[filePath] else { return nil }
+            return CompareFileStat(
+                path: filePath,
+                oldPath: stat.oldPath,
+                status: stat.oldPath != nil ? "R" : "M",
+                additions: stat.additions,
+                deletions: stat.deletions,
+                isBinary: stat.isBinary
+            )
+        }
+    }
+
+    static func compareFiles(
+        at path: String,
+        base: CompareEndpoint,
+        target: CompareEndpoint,
+        mode: CompareDiffMode
+    ) async throws -> [CompareFileStat] {
+        let spec = compareSpecArgs(base: base, target: target, mode: mode)
+        guard !spec.isEmpty else { return [] }
+
+        async let numstatRes = GitRunner.shared.run(
+            args: ["diff", "--numstat", "-M", "-z"] + spec,
+            in: path,
+            allowFailure: true
+        )
+        async let nameStatusRes = GitRunner.shared.run(
+            args: ["diff", "--name-status", "-M", "-z"] + spec,
+            in: path,
+            allowFailure: true
+        )
+        let numstat = try await numstatRes
+        let nameStatus = try await nameStatusRes
+        guard numstat.succeeded || nameStatus.succeeded else { return [] }
+        let numRaw = numstat.stdout
+        let nameRaw = nameStatus.stdout
+        return await Task.detached(priority: .userInitiated) {
+            Self.parseCompareFiles(numstatRaw: numRaw, nameStatusRaw: nameRaw)
+        }.value
+    }
+
+    static func compareFileDiff(
+        at path: String,
+        base: CompareEndpoint,
+        target: CompareEndpoint,
+        mode: CompareDiffMode,
+        filePath: String,
+        oldPath: String? = nil
+    ) async throws -> [DiffFile] {
+        let spec = compareSpecArgs(base: base, target: target, mode: mode)
+        guard !spec.isEmpty else { return [] }
+        var args = ["diff", "--no-color", "--unified=3", "-M"] + spec + ["--", filePath]
+        if let oldPath, !oldPath.isEmpty, oldPath != filePath {
+            args.append(oldPath)
+        }
+        let result = try await GitRunner.shared.run(args: args, in: path, allowFailure: true)
+        let raw = result.stdout
+        return await Task.detached(priority: .userInitiated) {
+            DiffParser.parse(diffText: raw)
+        }.value
+    }
+
+    static func compareCommits(
+        at path: String,
+        baseRef: String,
+        targetRef: String,
+        limit: Int = 200
+    ) async throws -> (ahead: [GitCommit], behindCount: Int) {
+        let format = "%H%x1f%h%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%D%x1f%s%x1f%b%x1e"
+        async let aheadRes = GitRunner.shared.run(
+            args: ["log", "--format=\(format)", "-n", "\(limit)", "\(baseRef)..\(targetRef)"],
+            in: path,
+            allowFailure: true
+        )
+        async let behindRes = GitRunner.shared.run(
+            args: ["rev-list", "--count", "\(targetRef)..\(baseRef)"],
+            in: path,
+            allowFailure: true
+        )
+        let aheadResult = try await aheadRes
+        let behindResult = try await behindRes
+
+        let aheadRaw = aheadResult.succeeded ? aheadResult.stdout : ""
+        let aheadCommits = await Task.detached(priority: .userInitiated) { () -> [GitCommit] in
+            var commits: [GitCommit] = []
+            let records = aheadRaw.split(separator: "\u{1e}", omittingEmptySubsequences: true)
+            for record in records {
+                let clean = record.trimmingCharacters(in: .newlines)
+                let fields = clean.split(separator: "\u{1f}", maxSplits: 8, omittingEmptySubsequences: false).map(String.init)
+                guard fields.count >= 8 else { continue }
+                commits.append(GitCommit(
+                    hash: fields[0],
+                    shortHash: fields[1],
+                    parents: fields[2].split(separator: " ").map(String.init),
+                    authorName: fields[3],
+                    authorEmail: fields[4],
+                    authorDate: Date(timeIntervalSince1970: TimeInterval(fields[5]) ?? 0),
+                    subject: fields[7],
+                    body: fields.count > 8 ? fields[8].trimmingCharacters(in: .whitespacesAndNewlines) : "",
+                    refs: Self.parseRefs(fields[6], currentBranch: nil)
+                ))
+            }
+            return commits
+        }.value
+
+        let behindCount = behindResult.succeeded
+            ? (Int(behindResult.stdout.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0)
+            : 0
+        return (ahead: aheadCommits, behindCount: behindCount)
+    }
+
+    static func compareSummary(
+        at path: String,
+        base: CompareEndpoint,
+        target: CompareEndpoint,
+        mode: CompareDiffMode
+    ) async throws -> CompareSummary {
+        if base.isWorkingTree || target.isWorkingTree {
+            let files = try await compareFiles(at: path, base: base, target: target, mode: mode)
+            return CompareSummary(files: files, commitsAhead: [], commitsBehindCount: 0)
+        }
+        async let filesTask = compareFiles(at: path, base: base, target: target, mode: mode)
+        async let commitsTask = compareCommits(at: path, baseRef: base.ref, targetRef: target.ref)
+        let files = try await filesTask
+        let commitsInfo = try await commitsTask
+        return CompareSummary(
+            files: files,
+            commitsAhead: commitsInfo.ahead,
+            commitsBehindCount: commitsInfo.behindCount
+        )
+    }
 }
