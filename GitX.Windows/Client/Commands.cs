@@ -34,6 +34,7 @@ internal static class Commands
         };
         foreach (var arg in args) start.ArgumentList.Add(arg);
         start.Environment["GIT_TERMINAL_PROMPT"] = "0";
+        start.Environment["GIT_EDITOR"] = "true";
         using var process = Process.Start(start) ?? throw new IOException(executable);
         void Stop()
         {
