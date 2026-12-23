@@ -57,6 +57,34 @@ struct GitFileChange: Identifiable, Hashable, Sendable {
     var isUnstaged: Bool
     var isUntracked: Bool
     var isConflicted: Bool
+    var conflictCode: String? = nil
+
+    var conflictKind: GitConflictKind? {
+        guard isConflicted else { return nil }
+        return GitConflictKind(code: conflictCode ?? "UU")
+    }
+
+    init(
+        path: String,
+        oldPath: String?,
+        indexKind: GitChangeKind?,
+        workTreeKind: GitChangeKind?,
+        isStaged: Bool,
+        isUnstaged: Bool,
+        isUntracked: Bool,
+        isConflicted: Bool,
+        conflictCode: String? = nil
+    ) {
+        self.path = path
+        self.oldPath = oldPath
+        self.indexKind = indexKind
+        self.workTreeKind = workTreeKind
+        self.isStaged = isStaged
+        self.isUnstaged = isUnstaged
+        self.isUntracked = isUntracked
+        self.isConflicted = isConflicted
+        self.conflictCode = conflictCode
+    }
 
     var fileName: String {
         (path as NSString).lastPathComponent

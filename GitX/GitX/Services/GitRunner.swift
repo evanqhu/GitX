@@ -76,7 +76,8 @@ actor GitRunner {
         in directory: String,
         stdinData: Data? = nil,
         allowFailure: Bool = false,
-        executableOverride: String? = nil
+        executableOverride: String? = nil,
+        extraEnvironment: [String: String] = [:]
     ) async throws -> GitCommandResult {
         guard let executable = executableOverride ?? gitExecutablePath else {
             throw GitError.gitNotFound
@@ -89,7 +90,15 @@ actor GitRunner {
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = args
         process.currentDirectoryURL = URL(fileURLWithPath: directory)
-        process.environment = baseEnvironment
+        if extraEnvironment.isEmpty {
+            process.environment = baseEnvironment
+        } else {
+            var merged = baseEnvironment
+            for (k, v) in extraEnvironment {
+                merged[k] = v
+            }
+            process.environment = merged
+        }
 
         let stdoutPipe = Pipe()
         let stderrPipe = Pipe()

@@ -89,7 +89,8 @@ enum GitService {
                         isStaged: false,
                         isUnstaged: true,
                         isUntracked: false,
-                        isConflicted: true
+                        isConflicted: true,
+                        conflictCode: parts[1]
                     ))
                 }
             } else if record.hasPrefix("? ") {
@@ -1422,5 +1423,130 @@ enum GitService {
 
     static func pruneWorktrees(at path: String) async throws {
         try await GitRunner.shared.run(args: ["worktree", "prune"], in: path)
+    }
+
+    // MARK: - Conflict Resolution & In-Progress Operations
+
+    static func operationInProgress(at path: String) -> GitOperationInProgress? {
+        guard let gitDir = resolveGitDirectory(at: path) else { return nil }
+        let fm = FileManager.default
+
+        func readTrimmed(_ relativePath: String) -> String? {
+            let filePath = (gitDir as NSString).appendingPathComponent(relativePath)
+            guard let text = try? String(contentsOfFile: filePath, encoding: .utf8) else { return nil }
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+
+        let rebaseMerge = (gitDir as NSString).appendingPathComponent("rebase-merge")
+        let rebaseApply = (gitDir as NSString).appendingPathComponent("rebase-apply")
+        if fm.fileExists(atPath: rebaseMerge) || fm.fileExists(atPath: rebaseApply) {
+            let folder = fm.fileExists(atPath: rebaseMerge) ? "rebase-merge" : "rebase-apply"
+            let headName = readTrimmed("\(folder)/head-name")?.replacingOccurrences(of: "refs/heads/", with: "")
+            let msgNum = readTrimmed("\(folder)/msgnum")
+            let endNum = readTrimmed("\(folder)/end")
+            let label: String?
+            if let headName, let msgNum, let endNum {
+                label = "\(headName) (\(msgNum)/\(endNum))"
+            } else if let msgNum, let endNum {
+                label = "\(msgNum)/\(endNum)"
+            } else {
+                label = headName
+            }
+            return GitOperationInProgress(
+                kind: .rebase,
+                sourceLabel: label,
+                defaultCommitMessage: readTrimmed("MERGE_MSG")
+            )
+        }
+
+        let mergeHead = (gitDir as NSString).appendingPathComponent("MERGE_HEAD")
+        if fm.fileExists(atPath: mergeHead) {
+            let mergeMsg = readTrimmed("MERGE_MSG")
+            let source: String? = mergeMsg.flatMap { msg in
+                let firstLine = msg.components(separatedBy: .newlines).first ?? ""
+                if let range = firstLine.range(of: "'([^']+)'", options: .regularExpression) {
+                    return String(firstLine[range]).trimmingCharacters(in: CharacterSet(charactersIn: "'"))
+                }
+                return nil
+            }
+            return GitOperationInProgress(
+                kind: .merge,
+                sourceLabel: source,
+                defaultCommitMessage: mergeMsg
+            )
+        }
+
+        let cherryPickHead = (gitDir as NSString).appendingPathComponent("CHERRY_PICK_HEAD")
+        if fm.fileExists(atPath: cherryPickHead) {
+            let hash = readTrimmed("CHERRY_PICK_HEAD").map { String($0.prefix(7)) }
+            return GitOperationInProgress(
+                kind: .cherryPick,
+                sourceLabel: hash,
+                defaultCommitMessage: readTrimmed("MERGE_MSG")
+            )
+        }
+
+        let revertHead = (gitDir as NSString).appendingPathComponent("REVERT_HEAD")
+        if fm.fileExists(atPath: revertHead) {
+            let hash = readTrimmed("REVERT_HEAD").map { String($0.prefix(7)) }
+            return GitOperationInProgress(
+                kind: .revert,
+                sourceLabel: hash,
+                defaultCommitMessage: readTrimmed("MERGE_MSG")
+            )
+        }
+
+        return nil
+    }
+
+    static func resolveConflictUsingOurs(at path: String, filePath: String) async throws {
+        try await GitRunner.shared.run(args: ["checkout", "--ours", "--", filePath], in: path)
+        try await GitRunner.shared.run(args: ["add", "--", filePath], in: path)
+    }
+
+    static func resolveConflictUsingTheirs(at path: String, filePath: String) async throws {
+        try await GitRunner.shared.run(args: ["checkout", "--theirs", "--", filePath], in: path)
+        try await GitRunner.shared.run(args: ["add", "--", filePath], in: path)
+    }
+
+    static func resolveConflictByDeleting(at path: String, filePath: String) async throws {
+        try await GitRunner.shared.run(args: ["rm", "-f", "--", filePath], in: path)
+    }
+
+    static func saveResolvedFileAndStage(at path: String, filePath: String, content: String) async throws {
+        let fullURL = URL(fileURLWithPath: path).appendingPathComponent(filePath)
+        let parent = fullURL.deletingLastPathComponent()
+        if !FileManager.default.fileExists(atPath: parent.path) {
+            try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+        }
+        try Data(content.utf8).write(to: fullURL, options: .atomic)
+        try await GitRunner.shared.run(args: ["add", "--", filePath], in: path)
+    }
+
+    static func abortOperation(at path: String, kind: GitOperationKind) async throws {
+        let args: [String]
+        switch kind {
+        case .merge: args = ["merge", "--abort"]
+        case .rebase: args = ["rebase", "--abort"]
+        case .cherryPick: args = ["cherry-pick", "--abort"]
+        case .revert: args = ["revert", "--abort"]
+        }
+        try await GitRunner.shared.run(args: args, in: path)
+    }
+
+    static func continueOperation(at path: String, kind: GitOperationKind) async throws {
+        let args: [String]
+        switch kind {
+        case .merge: args = ["-c", "core.editor=true", "commit", "--no-edit"]
+        case .rebase: args = ["-c", "core.editor=true", "rebase", "--continue"]
+        case .cherryPick: args = ["-c", "core.editor=true", "cherry-pick", "--continue"]
+        case .revert: args = ["-c", "core.editor=true", "revert", "--continue"]
+        }
+        try await GitRunner.shared.run(
+            args: args,
+            in: path,
+            extraEnvironment: ["GIT_EDITOR": "true", "EDITOR": "true"]
+        )
     }
 }
