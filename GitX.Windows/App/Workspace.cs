@@ -88,7 +88,7 @@ public sealed partial class MainWindow
 
     private void AddTools()
     {
-        if (repo != null) { GitMenus(); ChangesMenu(); }
+        if (repo != null) { GitMenus(); ChangesMenu(); IntegrationMenus(); }
     }
 
     private MenuFlyout Menu(string title)

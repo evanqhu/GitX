@@ -151,6 +151,42 @@ try
     await repo.CommitList(groups, "docs", "only docs", groupSnapshot);
     Check((await repo.Status(token)).Changes.Any(c => c.Path == "lines.txt" && c.Staged)
         && (await repo.Preview((await repo.History(token)).First(), token)).All(l => l.Text != "lines.txt"), "list-only commit preserves other index entries");
+    var treesRoot = Path.Combine(root, "tree 另一个");
+    await repo.AddTree(treesRoot, "temporary-tree", "HEAD", false);
+    var trees = await repo.Worktrees(token);
+    var tree = trees.Single(t => !t.Main);
+    Check(tree.Branch == "temporary-tree" && (await Repository.Open(treesRoot, token, bridge)).Root == tree.Path, "create and open linked worktree");
+    await repo.ManageTree(tree, "lock");
+    var locked = (await repo.Worktrees(token)).Single(t => !t.Main);
+    Check(locked.Locked, "lock worktree");
+    await repo.ManageTree(locked, "unlock");
+    await repo.ManageTree(tree, "move", treesRoot + "-moved");
+    await repo.ManageTree((await repo.Worktrees(token)).Single(t => !t.Main), "remove");
+    Check((await repo.Worktrees(token)).Length == 1, "move and safely remove worktree");
+    var diff3 = ConflictText.Parse("before\r\n<<<<<<< A\r\nleft\r\n||||||| base\r\nbase\r\n=======\r\nright\r\n>>>>>>> B\r\nafter");
+    Check(diff3.Blocks.Single().Base == "base\r\n" && diff3.Resolve(["ok\r\n"]) == "before\r\nok\r\nafter", "diff3 preserves CRLF and context");
+    await Git("add", "-A");
+    await Git("commit", "-qm", "before conflict");
+    await repo.Action("create", "incoming");
+    await File.WriteAllTextAsync(linesPath, "incoming\n");
+    await Git("commit", "-qam", "incoming");
+    await repo.Action("switch", "main");
+    await File.WriteAllTextAsync(linesPath, "ours\n");
+    await Git("commit", "-qam", "ours");
+    async Task Conflict()
+    {
+        try { await repo.Action("merge", "incoming"); throw new Exception("missing merge conflict"); }
+        catch (IOException) { Check(await repo.Operation(token) == "merge", "detect interrupted merge"); }
+    }
+    await Conflict();
+    await repo.Finish("merge", true);
+    Check(await repo.Operation(token) == null && await File.ReadAllTextAsync(linesPath) == "ours\n", "abort merge");
+    await Conflict();
+    var unresolved = (await repo.Status(token)).Changes.Single(c => c.Conflict);
+    var doc = (await repo.ReadConflict(unresolved))!;
+    await repo.Resolve(unresolved, "edit", doc, doc.Resolve(["combined\n"]));
+    await repo.Finish("merge", false);
+    Check(await repo.Operation(token) == null && await File.ReadAllTextAsync(linesPath) == "combined\n", "resolve, stage and finish merge");
     using var cancelled = new CancellationTokenSource();
     cancelled.Cancel();
     try { await repo.History(cancelled.Token); throw new Exception("Expected cancellation"); }

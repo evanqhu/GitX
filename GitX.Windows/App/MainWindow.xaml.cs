@@ -104,6 +104,7 @@ public sealed partial class MainWindow : Window
         var token = lifetime.Token;
         var status = await candidate.Status(token);
         var log = await candidate.History(token);
+        operation = await candidate.Operation(token);
         token.ThrowIfCancellationRequested();
         bool switching = repo?.Root != candidate.Root;
         if (switching)
@@ -123,6 +124,11 @@ public sealed partial class MainWindow : Window
         int total = status.Changes.Select(c => c.Path).Distinct().Count();
         StatusTab.Text = T($"文件状态 ({total})", $"Changes ({total})");
         Notice.Text = T($"{total} 个变更文件   ·   最近 {log.Length} 条提交", $"{total} changed files   ·   {log.Length} recent commits");
+        if (operation != null || status.Changes.Any(c => c.Conflict))
+        {
+            int conflicts = status.Changes.Count(c => c.Conflict);
+            Notice.Text = operation + T($"   {conflicts} 个冲突 · 请从冲突菜单继续或中止", $"   {conflicts} conflicts · See Conflicts menu");
+        }
         if (switching)
         {
             ActivateTab(candidate.Root);

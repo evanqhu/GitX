@@ -35,7 +35,7 @@ public record Snapshot(string Branch, string Head, List<Change> Changes)
                 if (fields.Length != count || fields[1].Length != 2 || fields[^1].Length == 0)
                     throw new InvalidDataException("git status --porcelain=v2");
                 string path = fields[^1];
-                if (row[0] == 'u') { changes.Add(new(path, null, 'U', false)); continue; }
+                if (row[0] == 'u') { changes.Add(new(path, null, 'U', false, string.Join(":", fields[7..10]))); continue; }
                 string? old = null;
                 if (row[0] == '2')
                 {
