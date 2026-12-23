@@ -21,7 +21,7 @@
 
 ---
 
-## New on `main` ([unreleased](CHANGELOG.md#unreleased))
+## New in [v0.1.3](CHANGELOG.md#013---2026-12-23)
 
 ### Work on two branches at once
 

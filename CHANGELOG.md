@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-23
+
 ### Added
 
 - **Git worktrees** — Create a linked worktree from a branch or commit, open it in a tab or window, and switch to the worktree that already has a branch checked out. The Worktrees tab supports locking, unlocking, moving, removing, and pruning stale records.
