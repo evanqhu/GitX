@@ -21,6 +21,12 @@
 
 ---
 
+## New in [v0.1.4](CHANGELOG.md#014---2026-12-23)
+
+Release notes now display formatted headings, lists, and links. GitX closes the update dialog before restarting and pauses installation if the app cannot quit.
+
+**Upgrading from v0.1.2 or v0.1.3?** You can upgrade directly. To avoid the old updater’s restart issue, save your work, quit GitX, and drag the new GitX.app from the DMG into Applications. If an older window stays open after an in-app update, follow the prompts in the new window to close it.
+
 ## New in [v0.1.3](CHANGELOG.md#013---2026-12-23)
 
 ### Work on two branches at once

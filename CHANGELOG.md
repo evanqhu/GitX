@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-23
+
+### Changed
+
+- The update window now renders Markdown headings, lists, links, quotes, and code blocks. It also hides duplicate version titles and gives release notes more room.
+
 ### Fixed
 
 - GitX now dismisses the update sheet before quitting and cancels installation if the running app fails to exit.
