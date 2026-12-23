@@ -156,6 +156,9 @@ try
     var trees = await repo.Worktrees(token);
     var tree = trees.Single(t => !t.Main);
     Check(tree.Branch == "temporary-tree" && (await Repository.Open(treesRoot, token, bridge)).Root == tree.Path, "create and open linked worktree");
+    var stats = await Repository.Statistics([root, treesRoot], token);
+    Check(stats.Projects == 1 && stats.Weeks.Length == 53 && stats.Weeks.Sum() == stats.Authors.Values.Sum()
+        && stats.Files.Keys.Any(k => k.EndsWith("lines.txt")), "deduplicate worktrees in statistics");
     await repo.ManageTree(tree, "lock");
     var locked = (await repo.Worktrees(token)).Single(t => !t.Main);
     Check(locked.Locked, "lock worktree");
