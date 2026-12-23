@@ -8,6 +8,14 @@ struct GitCommandResult: Sendable {
     var succeeded: Bool { exitCode == 0 }
 }
 
+struct GitRawCommandResult: Sendable {
+    let stdoutData: Data
+    let stderr: String
+    let exitCode: Int32
+
+    var succeeded: Bool { exitCode == 0 }
+}
+
 enum GitError: LocalizedError, Sendable {
     case gitNotFound
     case commandFailed(args: [String], exitCode: Int32, stderr: String)
@@ -165,6 +173,93 @@ actor GitRunner {
                         stdinPipe.fileHandleForWriting.write(stdinData)
                         try? stdinPipe.fileHandleForWriting.close()
                     }
+                }
+            }
+        } onCancel: {
+            if process.isRunning {
+                process.terminate()
+            }
+        }
+    }
+
+    @discardableResult
+    func runRawData(
+        args: [String],
+        in directory: String,
+        allowFailure: Bool = false,
+        executableOverride: String? = nil,
+        extraEnvironment: [String: String] = [:]
+    ) async throws -> GitRawCommandResult {
+        guard let executable = executableOverride ?? gitExecutablePath else {
+            throw GitError.gitNotFound
+        }
+        guard FileManager.default.fileExists(atPath: directory) else {
+            throw GitError.directoryNotFound(directory)
+        }
+
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = args
+        process.currentDirectoryURL = URL(fileURLWithPath: directory)
+        if extraEnvironment.isEmpty {
+            process.environment = baseEnvironment
+        } else {
+            var merged = baseEnvironment
+            for (k, v) in extraEnvironment {
+                merged[k] = v
+            }
+            process.environment = merged
+        }
+
+        let stdoutPipe = Pipe()
+        let stderrPipe = Pipe()
+        process.standardOutput = stdoutPipe
+        process.standardError = stderrPipe
+
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let outBox = DataBox()
+                let errBox = DataBox()
+                let group = DispatchGroup()
+
+                process.terminationHandler = { terminatedProcess in
+                    group.notify(queue: DispatchQueue.global(qos: .userInitiated)) {
+                        let stderrStr = String(data: errBox.data, encoding: .utf8)
+                            ?? String(decoding: errBox.data, as: UTF8.self)
+                        let result = GitRawCommandResult(
+                            stdoutData: outBox.data,
+                            stderr: stderrStr,
+                            exitCode: terminatedProcess.terminationStatus
+                        )
+                        if !allowFailure && !result.succeeded {
+                            continuation.resume(throwing: GitError.commandFailed(
+                                args: args,
+                                exitCode: result.exitCode,
+                                stderr: stderrStr
+                            ))
+                        } else {
+                            continuation.resume(returning: result)
+                        }
+                    }
+                }
+
+                do {
+                    try process.run()
+                } catch {
+                    continuation.resume(throwing: error)
+                    return
+                }
+
+                group.enter()
+                DispatchQueue.global(qos: .userInitiated).async {
+                    outBox.data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+                    group.leave()
+                }
+
+                group.enter()
+                DispatchQueue.global(qos: .userInitiated).async {
+                    errBox.data = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+                    group.leave()
                 }
             }
         } onCancel: {
