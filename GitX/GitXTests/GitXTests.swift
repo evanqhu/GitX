@@ -1865,3 +1865,200 @@ struct GitWorktreeIntegrationTests {
         #expect(!branches.contains { $0.name == "feat/demo" })
     }
 }
+
+// MARK: - Conflict Resolver Tests
+
+struct ConflictParserTests {
+    @Test func parsesAndRendersStandardTwoWayConflictPreservingLineEndings() {
+        let crlfInput = [
+            "# Demo",
+            "<<<<<<< HEAD",
+            "line-ours",
+            "=======",
+            "line-theirs",
+            ">>>>>>> feat/x",
+            "middle",
+            "<<<<<<< HEAD",
+            "a1",
+            "=======",
+            "b1",
+            ">>>>>>> feat/x",
+            "footer"
+        ].joined(separator: "\r\n") + "\r\n"
+
+        var parsed = ConflictParser.parse(text: crlfInput, path: "README.md")
+        #expect(parsed.lineEnding == "\r\n")
+        #expect(parsed.hasTrailingNewline == true)
+        #expect(parsed.totalConflictCount == 2)
+        #expect(parsed.allResolved == false)
+        #expect(ConflictParser.render(file: parsed) == nil)
+
+        // Apply ours on block 1, custom edit on block 2
+        for idx in parsed.segments.indices {
+            if case var .conflict(block) = parsed.segments[idx] {
+                block.choice = block.id == 1 ? .bothOursFirst : .custom("a1 + b1")
+                parsed.segments[idx] = .conflict(block)
+            }
+        }
+        #expect(parsed.allResolved == true)
+        let rendered = ConflictParser.render(file: parsed)
+        #expect(rendered == "# Demo\r\nline-ours\r\nline-theirs\r\nmiddle\r\na1 + b1\r\nfooter\r\n")
+        #expect(ConflictParser.containsConflictMarkers(rendered ?? "") == false)
+        #expect(ConflictParser.containsConflictMarkers(crlfInput) == true)
+    }
+
+    @Test func parsesDiff3ConflictAndDropsBaseOnRender() {
+        let input = [
+            "top",
+            "<<<<<<< HEAD",
+            "ours",
+            "||||||| base",
+            "common-base",
+            "=======",
+            "theirs",
+            ">>>>>>> branch-b",
+            "bottom"
+        ].joined(separator: "\n")
+
+        var parsed = ConflictParser.parse(text: input, path: "app.swift")
+        #expect(parsed.hasTrailingNewline == false)
+        #expect(parsed.totalConflictCount == 1)
+        let block = parsed.blocks[0]
+        #expect(block.baseLines == ["common-base"])
+        #expect(block.oursLines == ["ours"])
+        #expect(block.theirsLines == ["theirs"])
+
+        for idx in parsed.segments.indices {
+            if case var .conflict(b) = parsed.segments[idx] {
+                b.choice = .theirs
+                parsed.segments[idx] = .conflict(b)
+            }
+        }
+        #expect(ConflictParser.render(file: parsed) == "top\ntheirs\nbottom")
+    }
+
+    @Test func handlesUnclosedMarkerAndPorcelainConflictCodes() {
+        let unclosed = "before\n<<<<<<< HEAD\nline1\n"
+        let parsed = ConflictParser.parse(text: unclosed, path: "broken.txt")
+        #expect(parsed.totalConflictCount == 0)
+        #expect(parsed.allResolved == true)
+        #expect(ConflictParser.render(file: parsed) == unclosed)
+
+        let rawStatus = [
+            "# branch.head main",
+            "u UU N... 100644 100644 100644 100644 a b c both.txt",
+            "u DU N... 000000 100644 100644 100644 0 b c del_us.txt",
+            "u UD N... 100644 000000 100644 100644 a 0 c del_them.txt"
+        ].joined(separator: "\0") + "\0"
+        let status = GitService.parsePorcelainV2Status(rawStatus)
+        #expect(status.changes.count == 3)
+        #expect(status.changes[0].conflictKind == .bothModified)
+        #expect(status.changes[1].conflictKind == .deletedByUs)
+        #expect(status.changes[1].conflictKind?.isDeleteModify == true)
+        #expect(status.changes[2].conflictKind == .deletedByThem)
+        #expect(status.changes[2].conflictKind?.hasTheirsVersion == false)
+    }
+}
+
+@MainActor
+struct GitConflictResolutionIntegrationTests {
+    @Test func resolvesTextConflictContinuesAndAbortsMerge() async throws {
+        let tempBase = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("GitXConflictE2E-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempBase, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempBase) }
+
+        let repoPath = tempBase.path
+        _ = try await GitRunner.shared.run(args: ["init", "-b", "main"], in: repoPath)
+        _ = try await GitRunner.shared.run(args: ["config", "user.name", "Tester"], in: repoPath)
+        _ = try await GitRunner.shared.run(args: ["config", "user.email", "tester@example.com"], in: repoPath)
+
+        let fileURL = tempBase.appendingPathComponent("README.md")
+        try "# Demo\nbase\n".write(to: fileURL, atomically: true, encoding: .utf8)
+        _ = try await GitRunner.shared.run(args: ["add", "README.md"], in: repoPath)
+        _ = try await GitRunner.shared.run(args: ["commit", "-m", "init"], in: repoPath)
+
+        // Create branch feat-b with conflicting line
+        _ = try await GitRunner.shared.run(args: ["checkout", "-b", "feat-b"], in: repoPath)
+        try "# Demo\n222\n".write(to: fileURL, atomically: true, encoding: .utf8)
+        _ = try await GitRunner.shared.run(args: ["commit", "-am", "feat-b edit"], in: repoPath)
+
+        // Modify main with conflicting line
+        _ = try await GitRunner.shared.run(args: ["checkout", "main"], in: repoPath)
+        try "# Demo\n111\n".write(to: fileURL, atomically: true, encoding: .utf8)
+        _ = try await GitRunner.shared.run(args: ["commit", "-am", "main edit"], in: repoPath)
+
+        // Trigger merge conflict -> abort
+        let firstMerge = try await GitRunner.shared.run(args: ["merge", "feat-b"], in: repoPath, allowFailure: true)
+        #expect(!firstMerge.succeeded)
+        let detected = GitService.operationInProgress(at: repoPath)
+        #expect(detected?.kind == .merge)
+        #expect(detected?.sourceLabel == "feat-b")
+
+        try await GitService.abortOperation(at: repoPath, kind: .merge)
+        #expect(GitService.operationInProgress(at: repoPath) == nil)
+        let afterAbort = try String(contentsOf: fileURL, encoding: .utf8)
+        #expect(afterAbort == "# Demo\n111\n")
+
+        // Trigger merge conflict again -> resolve with custom micro-edit -> save & stage -> continue
+        let secondMerge = try await GitRunner.shared.run(args: ["merge", "feat-b"], in: repoPath, allowFailure: true)
+        #expect(!secondMerge.succeeded)
+
+        var parsed = ConflictParser.loadFromDisk(repoPath: repoPath, filePath: "README.md")
+        #expect(parsed.totalConflictCount == 1)
+        for idx in parsed.segments.indices {
+            if case var .conflict(block) = parsed.segments[idx] {
+                block.choice = .custom("111 + 222")
+                parsed.segments[idx] = .conflict(block)
+            }
+        }
+        let rendered = try #require(ConflictParser.render(file: parsed))
+        try await GitService.saveResolvedFileAndStage(at: repoPath, filePath: "README.md", content: rendered)
+
+        let working = try await GitService.workingChanges(at: repoPath)
+        #expect(working.changes.allSatisfy { !$0.isConflicted })
+
+        try await GitService.continueOperation(at: repoPath, kind: .merge)
+        #expect(GitService.operationInProgress(at: repoPath) == nil)
+        let finalContent = try String(contentsOf: fileURL, encoding: .utf8)
+        #expect(finalContent == "# Demo\n111 + 222\n")
+    }
+
+    @Test func resolvesDeleteModifyConflict() async throws {
+        let tempBase = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("GitXConflictDU-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempBase, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempBase) }
+
+        let repoPath = tempBase.path
+        _ = try await GitRunner.shared.run(args: ["init", "-b", "main"], in: repoPath)
+        _ = try await GitRunner.shared.run(args: ["config", "user.name", "Tester"], in: repoPath)
+        _ = try await GitRunner.shared.run(args: ["config", "user.email", "tester@example.com"], in: repoPath)
+
+        let fileURL = tempBase.appendingPathComponent("target.txt")
+        try "v1\n".write(to: fileURL, atomically: true, encoding: .utf8)
+        _ = try await GitRunner.shared.run(args: ["add", "target.txt"], in: repoPath)
+        _ = try await GitRunner.shared.run(args: ["commit", "-m", "init"], in: repoPath)
+
+        // Branch modifies file
+        _ = try await GitRunner.shared.run(args: ["checkout", "-b", "modify-branch"], in: repoPath)
+        try "v2-modified\n".write(to: fileURL, atomically: true, encoding: .utf8)
+        _ = try await GitRunner.shared.run(args: ["commit", "-am", "modify target"], in: repoPath)
+
+        // Main deletes file
+        _ = try await GitRunner.shared.run(args: ["checkout", "main"], in: repoPath)
+        _ = try await GitRunner.shared.run(args: ["rm", "target.txt"], in: repoPath)
+        _ = try await GitRunner.shared.run(args: ["commit", "-m", "delete target"], in: repoPath)
+
+        let mergeRes = try await GitRunner.shared.run(args: ["merge", "modify-branch"], in: repoPath, allowFailure: true)
+        #expect(!mergeRes.succeeded)
+        let working = try await GitService.workingChanges(at: repoPath)
+        #expect(working.changes.first?.conflictKind == .deletedByUs)
+
+        // Accept incoming modified version
+        try await GitService.resolveConflictUsingTheirs(at: repoPath, filePath: "target.txt")
+        try await GitService.continueOperation(at: repoPath, kind: .merge)
+        #expect(GitService.operationInProgress(at: repoPath) == nil)
+        #expect(try String(contentsOf: fileURL, encoding: .utf8) == "v2-modified\n")
+    }
+}
