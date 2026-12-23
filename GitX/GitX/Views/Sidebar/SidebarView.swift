@@ -18,6 +18,8 @@ struct SidebarView: View {
     @State private var dropTargetUngrouped = false
     @State private var dropTargetPinned = false
     @State private var dropTargetRepoId: UUID?
+    @State private var expandedWorktreeParentIds: Set<UUID> = []
+    @State private var sidebarRemoveTarget: SidebarRemoveWorktreeTarget?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -178,7 +180,7 @@ struct SidebarView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 3) {
                     // Pinned repositories
-                    let pinned = filteredRepos(store.repositories.filter(\.isPinned))
+                    let pinned = filteredRepos(store.topLevelRepositories.filter(\.isPinned))
                     if !pinned.isEmpty {
                         sectionHeader(lang.t("已置顶", "Pinned"), count: pinned.count, isDropTargeted: dropTargetPinned)
                             .onDrop(
@@ -198,7 +200,7 @@ struct SidebarView: View {
 
                     // Grouped repositories (placed above ungrouped so folders are immediately visible)
                     ForEach(store.groups) { group in
-                        let groupRepos = filteredRepos(store.repositories.filter { $0.groupId == group.id && !$0.isPinned })
+                        let groupRepos = filteredRepos(store.topLevelRepositories.filter { $0.groupId == group.id && !$0.isPinned })
                         let isGroupTargeted = dropTargetGroupId == group.id
 
                         if !groupRepos.isEmpty || sidebarSearch.isEmpty {
@@ -320,7 +322,7 @@ struct SidebarView: View {
                     }
 
                     // Ungrouped repositories (always show header when groups exist so users can drag out)
-                    let ungrouped = filteredRepos(store.repositories.filter { $0.groupId == nil && !$0.isPinned })
+                    let ungrouped = filteredRepos(store.topLevelRepositories.filter { $0.groupId == nil && !$0.isPinned })
                     if !ungrouped.isEmpty || !store.groups.isEmpty {
                         sectionHeader(
                             store.groups.isEmpty ? lang.t("本地仓库", "Repositories") : lang.t("未分组", "Ungrouped"),
@@ -341,7 +343,7 @@ struct SidebarView: View {
                         }
                     }
 
-                    if store.repositories.isEmpty {
+                    if store.topLevelRepositories.isEmpty {
                         VStack(spacing: 8) {
                             Image(systemName: "tray")
                                 .font(.system(size: 22))
@@ -435,6 +437,9 @@ struct SidebarView: View {
             GitXTheme.sidebarBackground(scheme: scheme)
                 .ignoresSafeArea()
         }
+        .sheet(item: $sidebarRemoveTarget) { target in
+            RemoveWorktreeSheet(model: target.model, worktree: target.worktree)
+        }
     }
 
     private func makeDropDelegate(
@@ -468,7 +473,17 @@ struct SidebarView: View {
     private func filteredRepos(_ list: [SavedRepository]) -> [SavedRepository] {
         let q = sidebarSearch.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !q.isEmpty else { return list }
-        return list.filter { $0.name.lowercased().contains(q) || $0.path.lowercased().contains(q) }
+        return list.filter { repo in
+            if repo.name.lowercased().contains(q) || repo.path.lowercased().contains(q) {
+                return true
+            }
+            return store.childWorktrees(for: repo.id).contains { child in
+                let branch = store.statusSummaries[child.id]?.currentBranch.lowercased() ?? ""
+                return child.name.lowercased().contains(q)
+                    || child.path.lowercased().contains(q)
+                    || branch.contains(q)
+            }
+        }
     }
 
     private func quickNavCard(
@@ -546,143 +561,282 @@ struct SidebarView: View {
         let summary = store.statusSummaries[repo.id]
         let isInsertTarget = dropTargetRepoId == repo.id
         let accent = GitXTheme.accentColor(for: repo.accentIndex)
+        let children = store.childWorktrees(for: repo.id)
+        let query = sidebarSearch.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let searchMatchedChildren: [SavedRepository] = query.isEmpty ? children : children.filter { child in
+            let branch = store.statusSummaries[child.id]?.currentBranch.lowercased() ?? ""
+            return child.name.lowercased().contains(query)
+                || child.path.lowercased().contains(query)
+                || branch.contains(query)
+        }
+        let hasSelectedChild = children.contains { session.selectedDestination == .repository($0.id) }
+        let isExpanded = !children.isEmpty && (
+            expandedWorktreeParentIds.contains(repo.id)
+                || hasSelectedChild
+                || (!query.isEmpty && !searchMatchedChildren.isEmpty)
+        )
+        let visibleChildren = (!query.isEmpty && !searchMatchedChildren.isEmpty) ? searchMatchedChildren : children
 
-        return SidebarHoverableRow(isSelected: isSelected, accentColor: accent) {
-            HStack(spacing: 9) {
-                RepoAvatarBadge(name: repo.name, accentIndex: repo.accentIndex, size: 26, cornerRadius: 7, imagePath: store.iconPath(for: repo))
+        return VStack(alignment: .leading, spacing: 2) {
+            SidebarHoverableRow(isSelected: isSelected, accentColor: accent) {
+                HStack(spacing: 9) {
+                    RepoAvatarBadge(name: repo.name, accentIndex: repo.accentIndex, size: 26, cornerRadius: 7, imagePath: store.iconPath(for: repo))
 
-                VStack(alignment: .leading, spacing: 1.5) {
-                    Text(repo.name)
-                        .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
-                        .foregroundStyle(summary?.isMissing == true ? .secondary : .primary)
-                        .lineLimit(1)
-                    if let summary, !summary.isMissing {
-                        Text(summary.currentBranch)
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(.tertiary)
+                    VStack(alignment: .leading, spacing: 1.5) {
+                        Text(repo.name)
+                            .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                            .foregroundStyle(summary?.isMissing == true ? .secondary : .primary)
                             .lineLimit(1)
-                    } else if summary?.isMissing == true {
-                        Text(lang.t("路径失效", "Missing Path"))
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(Color(hex: 0xF59E0B))
+                        HStack(spacing: 5) {
+                            if let summary, !summary.isMissing {
+                                Text(summary.currentBranch)
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .foregroundStyle(.tertiary)
+                                    .lineLimit(1)
+                            } else if summary?.isMissing == true {
+                                Text(lang.t("路径失效", "Missing Path"))
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(Color(hex: 0xF59E0B))
+                            }
+                            if !children.isEmpty {
+                                Button {
+                                    withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
+                                        if expandedWorktreeParentIds.contains(repo.id) {
+                                            expandedWorktreeParentIds.remove(repo.id)
+                                        } else {
+                                            expandedWorktreeParentIds.insert(repo.id)
+                                        }
+                                    }
+                                } label: {
+                                    HStack(spacing: 2.5) {
+                                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                                            .font(.system(size: 7.5, weight: .bold))
+                                        Image(systemName: "rectangle.stack")
+                                            .font(.system(size: 8.5, weight: .semibold))
+                                        Text("\(children.count)")
+                                            .font(.system(size: 9, weight: .bold, design: .rounded))
+                                    }
+                                    .foregroundStyle(Color(hex: 0x0EA5E9))
+                                    .padding(.horizontal, 4.5)
+                                    .padding(.vertical, 1)
+                                    .background(Color(hex: 0x0EA5E9).opacity(scheme == .dark ? 0.18 : 0.12), in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .help(lang.t("展开/折叠关联工作树", "Expand/Collapse Linked Worktrees"))
+                            }
+                        }
+                    }
+
+                    Spacer(minLength: 4)
+
+                    if let summary {
+                        if summary.isMissing {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(Color(hex: 0xF59E0B))
+                        } else {
+                            HStack(spacing: 3) {
+                                if summary.aheadCount > 0 {
+                                    Text("↑\(summary.aheadCount)")
+                                        .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                                        .foregroundStyle(Color(hex: 0x3B82F6))
+                                }
+                                if summary.totalDirtyCount > 0 {
+                                    Text("\(summary.totalDirtyCount)")
+                                        .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 5.5)
+                                        .padding(.vertical, 1.5)
+                                        .background(Color(hex: 0xF06A4E), in: Capsule())
+                                }
+                            }
+                        }
                     }
                 }
+                .padding(.leading, 8 + indent)
+                .padding(.trailing, 8)
+                .padding(.vertical, 6.5)
+            }
+            .overlay(alignment: .top) {
+                if isInsertTarget {
+                    Capsule()
+                        .fill(Color(hex: 0x3B82F6))
+                        .frame(height: 2)
+                        .padding(.leading, 8 + indent)
+                        .padding(.trailing, 8)
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .onTapGesture {
+                session.selectedDestination = .repository(repo.id)
+            }
+            .onDrag {
+                draggingRepoId = repo.id
+                return NSItemProvider(object: repo.id.uuidString as NSString)
+            } preview: {
+                HStack(spacing: 7) {
+                    RepoAvatarBadge(name: repo.name, accentIndex: repo.accentIndex, size: 20, cornerRadius: 5, imagePath: store.iconPath(for: repo))
+                    Text(repo.name)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.primary)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(GitXTheme.cardSurface(scheme: scheme), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(GitXTheme.cardBorder(scheme: scheme), lineWidth: 1)
+                }
+            }
+            .onDrop(
+                of: [.plainText],
+                delegate: makeDropDelegate(
+                    toGroup: repo.groupId,
+                    before: repo.id,
+                    pin: repo.isPinned,
+                    onTargetChange: { targeted in
+                        withAnimation(.easeInOut(duration: 0.12)) {
+                            dropTargetRepoId = targeted ? repo.id : (dropTargetRepoId == repo.id ? nil : dropTargetRepoId)
+                        }
+                    }
+                )
+            )
+            .contextMenu {
+                Button(lang.t("在新窗口中打开", "Open in New Window")) {
+                    let newId = store.openNewWindow(with: repo.id)
+                    openWindow(id: "workspace-window", value: newId)
+                }
+                Divider()
+                Button(repo.isPinned ? lang.t("取消置顶", "Unpin Repository") : lang.t("置顶仓库", "Pin Repository")) {
+                    store.togglePin(repo.id)
+                }
+                Button(lang.t("设置项目图标...", "Set Project Icon...")) {
+                    store.chooseRepositoryIconPanel(for: repo.id)
+                }
+                if repo.iconFileName != nil {
+                    Button(lang.t("恢复默认图标", "Reset to Default Icon")) {
+                        store.resetRepositoryIcon(for: repo.id)
+                    }
+                }
+                Button(lang.t("在 Finder 中显示", "Reveal in Finder")) {
+                    store.openInFinder(repo)
+                }
+                Button(lang.t("在终端中打开", "Open in Terminal")) {
+                    store.openInTerminal(repo)
+                }
+                if !store.groups.isEmpty {
+                    Menu(lang.t("移动到分组", "Move to Group")) {
+                        Button(lang.t("未分组", "Ungrouped")) { store.moveRepository(repo.id, toGroup: nil) }
+                        Divider()
+                        ForEach(store.groups) { group in
+                            Button(group.name) { store.moveRepository(repo.id, toGroup: group.id) }
+                        }
+                    }
+                }
+                Divider()
+                Button(lang.t("抓取远端 (Fetch)", "Fetch Remote")) {
+                    Task { await store.fetchSingleRepository(repo) }
+                }
+                Button(lang.t("从列表移除", "Remove from List"), role: .destructive) {
+                    store.removeRepository(repo.id)
+                }
+            }
+
+            if isExpanded {
+                ForEach(visibleChildren) { child in
+                    worktreeChildRow(child, parent: repo, indent: indent + 16)
+                }
+            }
+        }
+        .id("\(repo.id.uuidString)-\(dropVersionByRepo[repo.id] ?? 0)")
+    }
+
+    private func worktreeChildRow(_ child: SavedRepository, parent: SavedRepository, indent: CGFloat) -> some View {
+        let isSelected = session.selectedDestination == .repository(child.id)
+        let summary = store.statusSummaries[child.id]
+        let label = (summary?.isMissing == false && !(summary?.currentBranch.isEmpty ?? true))
+            ? summary!.currentBranch
+            : child.name
+
+        return SidebarHoverableRow(isSelected: isSelected, accentColor: Color(hex: 0x0EA5E9)) {
+            HStack(spacing: 7) {
+                Image(systemName: summary?.isMissing == true ? "exclamationmark.triangle.fill" : "rectangle.stack")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(summary?.isMissing == true ? Color(hex: 0xF59E0B) : Color(hex: 0x0EA5E9))
+                    .frame(width: 16)
+
+                Text(label)
+                    .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                    .foregroundStyle(summary?.isMissing == true ? Color.secondary : Color.primary.opacity(0.9))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
 
                 Spacer(minLength: 4)
 
                 if let summary {
                     if summary.isMissing {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 11))
+                        Text(lang.t("缺失", "Missing"))
+                            .font(.system(size: 9, weight: .semibold))
                             .foregroundStyle(Color(hex: 0xF59E0B))
                     } else {
                         HStack(spacing: 3) {
                             if summary.aheadCount > 0 {
                                 Text("↑\(summary.aheadCount)")
-                                    .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                                    .font(.system(size: 9, weight: .bold, design: .rounded))
                                     .foregroundStyle(Color(hex: 0x3B82F6))
                             }
                             if summary.totalDirtyCount > 0 {
                                 Text("\(summary.totalDirtyCount)")
-                                    .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                                    .font(.system(size: 9, weight: .bold, design: .rounded))
                                     .foregroundStyle(.white)
-                                    .padding(.horizontal, 5.5)
-                                    .padding(.vertical, 1.5)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
                                     .background(Color(hex: 0xF06A4E), in: Capsule())
                             }
                         }
                     }
                 }
             }
-            .padding(.leading, 8 + indent)
+            .padding(.leading, 10 + indent)
             .padding(.trailing, 8)
-            .padding(.vertical, 6.5)
+            .padding(.vertical, 5)
         }
-        .overlay(alignment: .top) {
-            if isInsertTarget {
-                Capsule()
-                    .fill(Color(hex: 0x3B82F6))
-                    .frame(height: 2)
-                    .padding(.leading, 8 + indent)
-                    .padding(.trailing, 8)
-            }
-        }
-        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .help(child.abbreviatedPath)
         .onTapGesture {
-            session.selectedDestination = .repository(repo.id)
+            session.selectedDestination = .repository(child.id)
         }
-        .onDrag {
-            draggingRepoId = repo.id
-            return NSItemProvider(object: repo.id.uuidString as NSString)
-        } preview: {
-            HStack(spacing: 7) {
-                RepoAvatarBadge(name: repo.name, accentIndex: repo.accentIndex, size: 20, cornerRadius: 5, imagePath: store.iconPath(for: repo))
-                Text(repo.name)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.primary)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(GitXTheme.cardSurface(scheme: scheme), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(GitXTheme.cardBorder(scheme: scheme), lineWidth: 1)
-            }
-        }
-        .onDrop(
-            of: [.plainText],
-            delegate: makeDropDelegate(
-                toGroup: repo.groupId,
-                before: repo.id,
-                pin: repo.isPinned,
-                onTargetChange: { targeted in
-                    withAnimation(.easeInOut(duration: 0.12)) {
-                        dropTargetRepoId = targeted ? repo.id : (dropTargetRepoId == repo.id ? nil : dropTargetRepoId)
-                    }
-                }
-            )
-        )
         .contextMenu {
             Button(lang.t("在新窗口中打开", "Open in New Window")) {
-                let newId = store.openNewWindow(with: repo.id)
+                let newId = store.openNewWindow(with: child.id)
                 openWindow(id: "workspace-window", value: newId)
             }
             Divider()
-            Button(repo.isPinned ? lang.t("取消置顶", "Unpin Repository") : lang.t("置顶仓库", "Pin Repository")) {
-                store.togglePin(repo.id)
-            }
-            Button(lang.t("设置项目图标...", "Set Project Icon...")) {
-                store.chooseRepositoryIconPanel(for: repo.id)
-            }
-            if repo.iconFileName != nil {
-                Button(lang.t("恢复默认图标", "Reset to Default Icon")) {
-                    store.resetRepositoryIcon(for: repo.id)
-                }
-            }
             Button(lang.t("在 Finder 中显示", "Reveal in Finder")) {
-                store.openInFinder(repo)
+                store.openInFinder(child)
             }
             Button(lang.t("在终端中打开", "Open in Terminal")) {
-                store.openInTerminal(repo)
+                store.openInTerminal(child)
             }
-            if !store.groups.isEmpty {
-                Menu(lang.t("移动到分组", "Move to Group")) {
-                    Button(lang.t("未分组", "Ungrouped")) { store.moveRepository(repo.id, toGroup: nil) }
-                    Divider()
-                    ForEach(store.groups) { group in
-                        Button(group.name) { store.moveRepository(repo.id, toGroup: group.id) }
+            Divider()
+            Button(lang.t("从侧边栏隐藏（不删除目录）", "Hide from Sidebar (Keep Directory)")) {
+                store.removeRepository(child.id)
+            }
+            Button(lang.t("移除工作树...", "Remove Worktree..."), role: .destructive) {
+                Task {
+                    let parentModel = store.workspaceModel(for: parent)
+                    if parentModel.worktrees.isEmpty {
+                        await parentModel.loadWorktrees()
+                    }
+                    let canonicalChild = WorktreePathHelper.canonicalPath(child.path)
+                    if let matched = parentModel.worktrees.first(where: { WorktreePathHelper.canonicalPath($0.path) == canonicalChild }) {
+                        sidebarRemoveTarget = SidebarRemoveWorktreeTarget(model: parentModel, worktree: matched)
+                    } else {
+                        store.removeRepository(child.id)
                     }
                 }
             }
-            Divider()
-            Button(lang.t("抓取远端 (Fetch)", "Fetch Remote")) {
-                Task { await store.fetchSingleRepository(repo) }
-            }
-            Button(lang.t("从列表移除", "Remove from List"), role: .destructive) {
-                store.removeRepository(repo.id)
-            }
         }
-        .id("\(repo.id.uuidString)-\(dropVersionByRepo[repo.id] ?? 0)")
     }
 }
 
@@ -935,4 +1089,10 @@ private struct SidebarRepoDropDelegate: DropDelegate {
         }
         return true
     }
+}
+
+private struct SidebarRemoveWorktreeTarget: Identifiable {
+    let id = UUID()
+    let model: RepositoryWorkspaceModel
+    let worktree: GitWorktree
 }

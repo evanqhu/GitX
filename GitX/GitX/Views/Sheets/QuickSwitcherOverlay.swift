@@ -85,9 +85,14 @@ struct QuickSwitcherOverlay: View {
                                     HStack(spacing: 11) {
                                         RepoAvatarBadge(name: repo.name, accentIndex: repo.accentIndex, size: 28, cornerRadius: 7.5, imagePath: store.iconPath(for: repo))
                                         VStack(alignment: .leading, spacing: 1.5) {
-                                            Text(repo.name)
-                                                .font(.system(size: 13.5, weight: .semibold))
-                                                .foregroundStyle(.primary)
+                                            HStack(spacing: 6) {
+                                                Text(repo.name)
+                                                    .font(.system(size: 13.5, weight: .semibold))
+                                                    .foregroundStyle(.primary)
+                                                if repo.isLinkedWorktree {
+                                                    StatusBadgePill(text: "Worktree", icon: "rectangle.stack", tint: Color(hex: 0x0EA5E9))
+                                                }
+                                            }
                                             Text(repo.abbreviatedPath)
                                                 .font(.system(size: 11))
                                                 .foregroundStyle(.tertiary)

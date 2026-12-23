@@ -328,6 +328,13 @@ private struct ActiveRepoTabChip: View {
 
                 RepoAvatarBadge(name: repo.name, accentIndex: repo.accentIndex, size: 18, cornerRadius: 5, showShadow: false, imagePath: store.iconPath(for: repo))
 
+                if repo.isLinkedWorktree {
+                    Image(systemName: "rectangle.stack")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(Color(hex: 0x0EA5E9))
+                        .help(lang.t("关联工作树", "Linked Worktree"))
+                }
+
                 Text(repo.name)
                     .font(.system(size: 12.5, weight: isActive ? .semibold : .medium))
                     .foregroundStyle(isActive ? .primary : .secondary)

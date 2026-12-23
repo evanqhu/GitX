@@ -357,6 +357,11 @@ struct HistoryView: View {
                 model.tagTargetHash = row.commit.hash
                 model.showCreateTagSheet = true
             }
+            Button(lang.t("基于此提交新建工作树...", "New Worktree from Commit...")) {
+                model.worktreePresetBranch = nil
+                model.worktreeStartPoint = row.commit.hash
+                model.showCreateWorktreeSheet = true
+            }
             Divider()
             Button(lang.t("检出此提交 (Detached HEAD)", "Checkout Commit (Detached HEAD)")) {
                 Task { await model.checkoutBranch(row.commit.hash) }

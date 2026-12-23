@@ -1,15 +1,19 @@
+import AppKit
 import SwiftUI
 
 struct RepoRefDrawerView: View {
     @Bindable var model: RepositoryWorkspaceModel
     var width: CGFloat = WorkspaceLayoutMetrics.refDrawerRegularWidth
+    @Environment(AppStore.self) private var store
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.openWindow) private var openWindow
     @Environment(\.appLanguage) private var lang
 
     @State private var localExpanded = true
     @State private var remoteExpanded = false
     @State private var stashesExpanded = true
     @State private var tagsExpanded = false
+    @State private var worktreesExpanded = false
 
     var body: some View {
         ScrollView {
@@ -28,6 +32,32 @@ struct RepoRefDrawerView: View {
                 } content: {
                     ForEach(model.localBranches) { branch in
                         branchRow(branch)
+                    }
+                }
+
+                // Worktrees
+                drawerSection(
+                    title: lang.t("工作树", "Worktrees"),
+                    icon: "rectangle.stack",
+                    count: model.worktrees.count,
+                    tint: Color(hex: 0x0EA5E9),
+                    isExpanded: $worktreesExpanded,
+                    addHelp: lang.t("新建工作树", "New Worktree")
+                ) {
+                    model.worktreeStartPoint = nil
+                    model.worktreePresetBranch = nil
+                    model.showCreateWorktreeSheet = true
+                } content: {
+                    if model.worktrees.isEmpty {
+                        Text(lang.t("暂无工作树", "No worktrees"))
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.tertiary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                    } else {
+                        ForEach(model.worktrees) { worktree in
+                            worktreeRow(worktree)
+                        }
                     }
                 }
 
@@ -99,6 +129,18 @@ struct RepoRefDrawerView: View {
         }
         .frame(width: width)
         .glassCard(cornerRadius: 16, padding: 0)
+        .onAppear {
+            if model.worktrees.count > 1 {
+                worktreesExpanded = true
+            }
+        }
+        .onChange(of: model.worktrees.count) { _, newCount in
+            if newCount > 1 && !worktreesExpanded {
+                withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                    worktreesExpanded = true
+                }
+            }
+        }
     }
 
     private func drawerSection<Content: View>(
@@ -160,7 +202,9 @@ struct RepoRefDrawerView: View {
     }
 
     private func branchRow(_ branch: GitBranch) -> some View {
-        DrawerHoverRow(isActive: branch.isCurrent) {
+        let occupied = (!branch.isRemote && !branch.isCurrent) ? model.worktreeByBranch[branch.name] : nil
+
+        return DrawerHoverRow(isActive: branch.isCurrent) {
             HStack(spacing: 6.5) {
                 Image(systemName: branch.isCurrent ? "checkmark.circle.fill" : (branch.isRemote ? "cloud" : "arrow.triangle.branch"))
                     .font(.system(size: 10.5))
@@ -172,6 +216,12 @@ struct RepoRefDrawerView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer(minLength: 2)
+                if let occupied {
+                    Image(systemName: "rectangle.stack")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(Color(hex: 0x0EA5E9))
+                        .help(lang.t("已在工作树检出：\(occupied.abbreviatedPath)", "Checked out at \(occupied.abbreviatedPath)"))
+                }
                 if branch.ahead > 0 {
                     Text("↑\(branch.ahead)")
                         .font(.system(size: 9.5, weight: .bold, design: .rounded))
@@ -188,14 +238,33 @@ struct RepoRefDrawerView: View {
         }
         .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
         .onTapGesture(count: 2) {
-            if !branch.isCurrent {
+            if let occupied {
+                Task { _ = await store.openWorktree(occupied, from: model.repository, inNewWindow: false) }
+            } else if !branch.isCurrent {
                 Task { await model.checkoutBranch(branch.name) }
             }
         }
         .contextMenu {
-            if !branch.isCurrent {
+            if let occupied {
+                Button(lang.t("跳转到工作树", "Open Worktree")) {
+                    Task { _ = await store.openWorktree(occupied, from: model.repository, inNewWindow: false) }
+                }
+                Button(lang.t("基于此分支新建工作树...", "New Worktree from Branch...")) {
+                    model.worktreeStartPoint = nil
+                    model.worktreePresetBranch = branch
+                    model.showCreateWorktreeSheet = true
+                }
+                Button(lang.t("合并到当前分支", "Merge into Current Branch")) {
+                    Task { await model.mergeBranch(branch.name) }
+                }
+            } else if !branch.isCurrent {
                 Button(lang.t("切换到此分支", "Checkout Branch")) {
                     Task { await model.checkoutBranch(branch.name) }
+                }
+                Button(lang.t("基于此分支新建工作树...", "New Worktree from Branch...")) {
+                    model.worktreeStartPoint = nil
+                    model.worktreePresetBranch = branch
+                    model.showCreateWorktreeSheet = true
                 }
                 Button(lang.t("合并到当前分支", "Merge into Current Branch")) {
                     Task { await model.mergeBranch(branch.name) }
@@ -211,11 +280,155 @@ struct RepoRefDrawerView: View {
                     model.branchStartPoint = nil
                     model.showCreateBranchSheet = true
                 }
+                Button(lang.t("基于此分支新建工作树...", "New Worktree from Branch...")) {
+                    model.worktreeStartPoint = nil
+                    model.worktreePresetBranch = branch
+                    model.showCreateWorktreeSheet = true
+                }
             }
             Divider()
             Button(lang.t("复制分支名", "Copy Branch Name")) {
                 model.copyToClipboard(branch.name, label: lang.t("已复制分支名", "Copied branch name"))
             }
+        }
+    }
+
+    private func worktreeRow(_ worktree: GitWorktree) -> some View {
+        let rowIcon: String = worktree.isPrunable
+            ? "exclamationmark.triangle.fill"
+            : (worktree.isMain ? "house.fill" : "rectangle.stack.fill")
+        let rowTint: Color = worktree.isPrunable
+            ? Color(hex: 0xF59E0B)
+            : (worktree.isCurrent ? Color(hex: 0x10B981) : Color(hex: 0x0EA5E9))
+
+        return DrawerHoverRow(isActive: worktree.isCurrent) {
+            HStack(spacing: 6) {
+                Image(systemName: rowIcon)
+                    .font(.system(size: 10))
+                    .foregroundStyle(rowTint)
+                    .frame(width: 13)
+                Text(worktree.displayTitle)
+                    .font(.system(size: 11.5, weight: worktree.isCurrent ? .bold : .regular))
+                    .foregroundStyle(worktree.isPrunable ? Color(hex: 0xD97706) : (worktree.isCurrent ? Color.primary : Color.primary.opacity(0.84)))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 2)
+                if worktree.isLocked {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 8.5))
+                        .foregroundStyle(Color(hex: 0xF59E0B))
+                        .help(worktree.lockReason ?? lang.t("已锁定", "Locked"))
+                }
+                if let dirty = worktree.dirtyCount, dirty > 0 {
+                    Circle()
+                        .fill(Color(hex: 0xF06A4E))
+                        .frame(width: 5.5, height: 5.5)
+                        .help(lang.t("\(dirty) 处改动", "\(dirty) uncommitted changes"))
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5.5)
+        }
+        .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .help(worktree.abbreviatedPath)
+        .onTapGesture(count: 2) {
+            if !worktree.isCurrent && !worktree.isPrunable && !worktree.isBare {
+                Task { _ = await store.openWorktree(worktree, from: model.repository, inNewWindow: false) }
+            }
+        }
+        .glassContextMenu {
+            var entries: [GlassMenuEntry] = []
+            if !worktree.isPrunable && !worktree.isBare {
+                if !worktree.isCurrent {
+                    entries.append(.action(GlassMenuAction(
+                        title: lang.t("在当前窗口打开", "Open in Current Window"),
+                        icon: "rectangle.stack",
+                        tint: Color(hex: 0x0EA5E9),
+                        action: {
+                            Task { _ = await store.openWorktree(worktree, from: model.repository, inNewWindow: false) }
+                        }
+                    )))
+                }
+                entries.append(.action(GlassMenuAction(
+                    title: lang.t("在新窗口打开", "Open in New Window"),
+                    icon: "macwindow.badge.plus",
+                    tint: Color(hex: 0x3B82F6),
+                    action: {
+                        Task {
+                            if let sessionId = await store.openWorktree(worktree, from: model.repository, inNewWindow: true) {
+                                openWindow(id: "workspace-window", value: sessionId)
+                            }
+                        }
+                    }
+                )))
+            }
+            if worktree.existsOnDisk {
+                entries.append(.action(GlassMenuAction(
+                    title: lang.t("在 Finder 中显示", "Reveal in Finder"),
+                    icon: "folder",
+                    tint: Color(hex: 0x64748B),
+                    action: {
+                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: worktree.path)])
+                    }
+                )))
+                entries.append(.action(GlassMenuAction(
+                    title: lang.t("在终端中打开", "Open in Terminal"),
+                    icon: "terminal",
+                    tint: Color(hex: 0x64748B),
+                    action: {
+                        let terminalURL = URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app")
+                        NSWorkspace.shared.open([URL(fileURLWithPath: worktree.path)], withApplicationAt: terminalURL, configuration: NSWorkspace.OpenConfiguration())
+                    }
+                )))
+            }
+            entries.append(.action(GlassMenuAction(
+                title: lang.t("复制路径", "Copy Path"),
+                icon: "doc.on.doc",
+                tint: Color(hex: 0x64748B),
+                action: {
+                    model.copyToClipboard(worktree.path, label: lang.t("已复制工作树路径", "Copied worktree path"))
+                }
+            )))
+            if !worktree.isMain {
+                entries.append(.divider())
+                if worktree.isLocked {
+                    entries.append(.action(GlassMenuAction(
+                        title: lang.t("解锁工作树", "Unlock Worktree"),
+                        icon: "lock.open",
+                        tint: Color(hex: 0x10B981),
+                        action: {
+                            Task { await model.unlockWorktree(worktree) }
+                        }
+                    )))
+                } else {
+                    entries.append(.action(GlassMenuAction(
+                        title: lang.t("锁定工作树...", "Lock Worktree..."),
+                        icon: "lock.fill",
+                        tint: Color(hex: 0xF59E0B),
+                        action: {
+                            model.pendingLockWorktree = worktree
+                        }
+                    )))
+                }
+                entries.append(.action(GlassMenuAction(
+                    title: lang.t("移除工作树...", "Remove Worktree..."),
+                    icon: "trash",
+                    tint: Color(hex: 0xEF4444),
+                    isDestructive: true,
+                    action: {
+                        model.pendingRemoveWorktree = worktree
+                    }
+                )))
+            }
+            return GlassContextMenuContent(
+                header: GlassMenuHeader(
+                    title: worktree.displayTitle,
+                    subtitle: worktree.abbreviatedPath,
+                    icon: .symbol(rowIcon, rowTint)
+                ),
+                width: 236,
+                entries: entries
+            )
         }
     }
 

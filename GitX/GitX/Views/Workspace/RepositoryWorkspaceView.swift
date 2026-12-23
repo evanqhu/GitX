@@ -130,6 +130,18 @@ struct RepositoryWorkspaceView: View {
         .sheet(item: $model.editingChangeList) { list in
             ChangeListSheet(model: model, editingList: list)
         }
+        .sheet(isPresented: $model.showCreateWorktreeSheet, onDismiss: {
+            model.worktreeStartPoint = nil
+            model.worktreePresetBranch = nil
+        }) {
+            CreateWorktreeSheet(model: model)
+        }
+        .sheet(item: $model.pendingRemoveWorktree) { worktree in
+            RemoveWorktreeSheet(model: model, worktree: worktree)
+        }
+        .sheet(item: $model.pendingLockWorktree) { worktree in
+            LockWorktreeSheet(model: model, worktree: worktree)
+        }
         .confirmationDialog(
             lang.t("确认使用 --force-with-lease 强制推送？", "Confirm force push with --force-with-lease?"),
             isPresented: $confirmForcePush,
@@ -174,12 +186,55 @@ struct RepositoryWorkspaceView: View {
                                 .lineLimit(1)
                                 .truncationMode(.tail)
 
+                            if model.isLinkedWorktree {
+                                Menu {
+                                    if let mainWt = model.mainWorktree {
+                                        Button {
+                                            Task { _ = await store.openWorktree(mainWt, from: repository, inNewWindow: false) }
+                                        } label: {
+                                            Label(lang.t("回到主工作树", "Go to Main Worktree"), systemImage: "house")
+                                        }
+                                    }
+                                    Button {
+                                        model.branchesSubTab = .worktrees
+                                        model.selectedTab = .branches
+                                    } label: {
+                                        Label(lang.t("管理所有工作树", "Manage Worktrees"), systemImage: "rectangle.stack")
+                                    }
+                                } label: {
+                                    HStack(spacing: 3.5) {
+                                        Image(systemName: "rectangle.stack")
+                                            .font(.system(size: 9.5, weight: .semibold))
+                                        if !iconOnlySecondaryActions {
+                                            Text("Worktree")
+                                                .font(.system(size: 10.5, weight: .semibold))
+                                                .lineLimit(1)
+                                        }
+                                    }
+                                    .foregroundStyle(Color(hex: 0x0EA5E9))
+                                    .padding(.horizontal, iconOnlySecondaryActions ? 6 : 7.5)
+                                    .padding(.vertical, 3.5)
+                                    .background(Color(hex: 0x0EA5E9).opacity(0.14), in: Capsule())
+                                    .overlay {
+                                        Capsule()
+                                            .strokeBorder(Color(hex: 0x0EA5E9).opacity(0.28), lineWidth: 1)
+                                    }
+                                }
+                                .menuStyle(.borderlessButton)
+                                .menuIndicator(.hidden)
+                                .fixedSize()
+                                .help(lang.t("当前为关联工作树，点击查看主工作树或管理全部工作树", "Linked worktree — click to jump to main or manage all worktrees"))
+                            }
+
                             // Branch quick switcher menu
                             Menu {
                                 Section(lang.t("本地分支", "Local Branches")) {
                                     ForEach(model.localBranches) { branch in
+                                        let occupied = branch.isCurrent ? nil : model.worktreeByBranch[branch.name]
                                         Button {
-                                            if !branch.isCurrent {
+                                            if let occupied {
+                                                Task { _ = await store.openWorktree(occupied, from: repository, inNewWindow: false) }
+                                            } else if !branch.isCurrent {
                                                 Task { await model.checkoutBranch(branch.name) }
                                             }
                                         } label: {
@@ -187,6 +242,8 @@ struct RepositoryWorkspaceView: View {
                                                 Text(branch.name)
                                                 if branch.isCurrent {
                                                     Image(systemName: "checkmark")
+                                                } else if occupied != nil {
+                                                    Image(systemName: "rectangle.stack")
                                                 }
                                             }
                                         }

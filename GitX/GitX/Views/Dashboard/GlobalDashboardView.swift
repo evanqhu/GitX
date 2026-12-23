@@ -81,7 +81,7 @@ struct GlobalDashboardView: View {
                     HStack(spacing: 12) {
                         HeroKPITile(
                             title: lang.t("全部仓库", "All Repositories"),
-                            value: "\(store.repositories.count)",
+                            value: "\(store.topLevelRepositories.count)",
                             subtitle: store.missingCount > 0 ? lang.t("\(store.missingCount) 个失效", "\(store.missingCount) missing") : lang.t("全部正常", "All healthy")
                         )
                         HeroKPITile(
@@ -209,7 +209,7 @@ struct GlobalDashboardView: View {
                 }
 
                 // Repository Cards or Compact List
-                if store.repositories.isEmpty {
+                if store.topLevelRepositories.isEmpty {
                     emptyOnboardingCard
                 } else if store.filteredRepositories.isEmpty {
                     Text(lang.t("当前筛选条件下没有匹配的仓库", "No repositories match the current filter"))
