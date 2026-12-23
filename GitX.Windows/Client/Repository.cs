@@ -54,7 +54,7 @@ public record Snapshot(string Branch, string Head, List<Change> Changes)
     }
 }
 
-public sealed class Repository
+public sealed partial class Repository
 {
     private readonly string git = Commands.FindGit();
     private readonly string bridge;

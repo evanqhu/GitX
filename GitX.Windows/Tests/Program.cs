@@ -93,6 +93,15 @@ try
     var longFile = (await repo.Status(token)).Changes.Single(c => c.Path == "long.txt");
     var truncated = await repo.Preview(longFile, token);
     Check(truncated.Any(l => l.Kind == "truncated") && truncated.Count(l => l.Kind == "addition") == 6000, "long diff limit");
+    var state = new WorkspaceState();
+    state.Remember(root).Group = "团队";
+    state.Remember(root + Path.DirectorySeparatorChar).Pinned = true;
+    string settings = Path.Combine(root, "local", "state.json");
+    state.Save(settings);
+    var project = WorkspaceState.Load(settings).Projects.Single();
+    Check(project.Pinned && project.Group == "团队", "persistent groups and normalized tab identity");
+    Check(WorkspaceState.Scan(root).Single() == root, "repository discovery");
+    Check((await repo.WatchPaths(token)).Contains(repo.Root), "watch active working tree");
     using var cancelled = new CancellationTokenSource();
     cancelled.Cancel();
     try { await repo.History(cancelled.Token); throw new Exception("Expected cancellation"); }

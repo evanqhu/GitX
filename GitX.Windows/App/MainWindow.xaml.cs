@@ -16,13 +16,13 @@ public sealed partial class MainWindow : Window
     private Commit[] commits = [];
     private CancellationTokenSource? preview;
     private readonly CancellationTokenSource lifetime = new();
-    private readonly Dictionary<string, string> drafts = new(StringComparer.OrdinalIgnoreCase);
+
     private bool busy;
     private bool updating;
     private bool showingHistory => Mode.SelectedItem == HistoryTab;
 
     private static string T(string zh, string en) =>
-        CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh" ? zh : en;
+        (State.Language.Length == 0 ? CultureInfo.CurrentUICulture.TwoLetterISOLanguageName : State.Language) == "zh" ? zh : en;
 
     public MainWindow()
     {
@@ -33,6 +33,13 @@ public sealed partial class MainWindow : Window
             SystemBackdrop = new MicaBackdrop();
             Shell.Background = null;
         }
+        InitializeWorkspace();
+        Localize();
+        Closed += (_, _) => { lifetime.Cancel(); preview?.Cancel(); StopWatching(); SaveDraft(); Save(); };
+    }
+
+    private void Localize()
+    {
         RepoName.Text = T("本地工作区", "Local workspace");
         WelcomeTitle.Text = T("打开 Git 仓库", "Open a Git repository");
         WelcomeBody.Text = T("选择一个本地目录，查看改动和提交历史。", "Choose a local folder to review changes and history.");
@@ -44,7 +51,7 @@ public sealed partial class MainWindow : Window
         HistoryTab.Text = T("提交历史", "History");
         Message.PlaceholderText = T("提交说明", "Commit message");
         Notice.Text = T("打开仓库  Ctrl+O     刷新  F5", "Open  Ctrl+O     Refresh  F5");
-        Closed += (_, _) => { lifetime.Cancel(); preview?.Cancel(); };
+        BuildToolbar();
     }
 
     private async void OpenClicked(object sender, RoutedEventArgs args)
@@ -68,6 +75,7 @@ public sealed partial class MainWindow : Window
 
     private void SetControlsEnabled(bool enabled)
     {
+        Toolbar.IsHitTestVisible = Tabs.IsHitTestVisible = enabled;
         OpenButton.IsEnabled = ChooseButton.IsEnabled = Mode.IsEnabled = Filter.IsEnabled = enabled;
         Message.IsEnabled = Files.IsEnabled = History.IsEnabled = enabled;
         RefreshButton.IsEnabled = enabled && repo != null;
@@ -97,10 +105,11 @@ public sealed partial class MainWindow : Window
         var status = await candidate.Status(token);
         var log = await candidate.History(token);
         token.ThrowIfCancellationRequested();
-        if (repo?.Root != candidate.Root)
+        bool switching = repo?.Root != candidate.Root;
+        if (switching)
         {
-            if (repo != null) drafts[repo.Root] = Message.Text;
-            Message.Text = drafts.GetValueOrDefault(candidate.Root, "");
+            SaveDraft();
+            Message.Text = State.Remember(candidate.Root).Draft;
             Filter.Text = "";
         }
         repo = candidate;
@@ -114,6 +123,11 @@ public sealed partial class MainWindow : Window
         int total = status.Changes.Select(c => c.Path).Distinct().Count();
         StatusTab.Text = T($"文件状态 ({total})", $"Changes ({total})");
         Notice.Text = T($"{total} 个变更文件   ·   最近 {log.Length} 条提交", $"{total} changed files   ·   {log.Length} recent commits");
+        if (switching)
+        {
+            ActivateTab(candidate.Root);
+            await Watch(candidate);
+        }
         Populate();
     }
 
