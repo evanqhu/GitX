@@ -295,7 +295,7 @@ struct CompareRevisionsSheet: View {
             // Endpoint selector bar
             HStack(spacing: 10) {
                 endpointPicker(
-                    roleLabel: "Base",
+                    roleHelp: lang.t("基准版本（对比起点），点击切换", "Base revision (starting point), click to change"),
                     endpoint: vm.base,
                     tint: Color(hex: 0x8B5CF6),
                     includeWorkingTree: true
@@ -314,7 +314,7 @@ struct CompareRevisionsSheet: View {
                 }
 
                 endpointPicker(
-                    roleLabel: "Target",
+                    roleHelp: lang.t("目标版本（对比终点），点击切换", "Target revision (ending point), click to change"),
                     endpoint: vm.target,
                     tint: accent,
                     includeWorkingTree: true
@@ -347,7 +347,7 @@ struct CompareRevisionsSheet: View {
                     Image(systemName: "equal.circle")
                         .font(.system(size: 34))
                         .foregroundStyle(.tertiary)
-                    Text(lang.t("Base 与 Target 指向同一版本", "Base and Target point to the same revision"))
+                    Text(lang.t("两侧指向同一版本", "Both sides point to the same revision"))
                         .font(.system(size: 13.5, weight: .semibold))
                     Text(lang.t("请在上方选择不同的分支、提交、标签或当前工作区进行对比", "Pick two different branches, commits, tags, or the working tree above"))
                         .font(.system(size: 12))
@@ -403,7 +403,7 @@ struct CompareRevisionsSheet: View {
     }
 
     private func endpointPicker(
-        roleLabel: String,
+        roleHelp: String,
         endpoint: CompareEndpoint,
         tint: Color,
         includeWorkingTree: Bool,
@@ -411,7 +411,7 @@ struct CompareRevisionsSheet: View {
     ) -> some View {
         CompareEndpointPickerButton(
             model: model,
-            roleLabel: roleLabel,
+            roleHelp: roleHelp,
             endpoint: endpoint,
             tint: tint,
             includeWorkingTree: includeWorkingTree,
@@ -554,7 +554,7 @@ struct CompareRevisionsSheet: View {
                         Image(systemName: "checkmark.circle")
                             .font(.system(size: 26))
                             .foregroundStyle(.tertiary)
-                        Text(lang.t("Target 相对 Base 没有新增提交", "No commits on Target ahead of Base"))
+                        Text(lang.t("目标版本相对基准版本没有新增提交", "No commits on target ahead of base"))
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                     }
@@ -694,7 +694,7 @@ struct CompareRevisionsSheet: View {
 
 private struct CompareEndpointPickerButton: View {
     @Bindable var model: RepositoryWorkspaceModel
-    let roleLabel: String
+    let roleHelp: String
     let endpoint: CompareEndpoint
     let tint: Color
     let includeWorkingTree: Bool
@@ -717,21 +717,17 @@ private struct CompareEndpointPickerButton: View {
             searchText = ""
             isPresented.toggle()
         } label: {
-            HStack(spacing: 6) {
-                Text(roleLabel)
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(tint)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(tint.opacity(0.14), in: Capsule())
-                    .fixedSize()
+            HStack(spacing: 7) {
+                Circle()
+                    .fill(tint)
+                    .frame(width: 6.5, height: 6.5)
 
                 Image(systemName: endpoint.kind.icon)
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(iconTint)
 
                 Text(endpoint.displayName)
-                    .font(.system(size: 12, weight: .semibold, design: endpoint.kind == .commit ? .monospaced : .default))
+                    .font(.system(size: 12.5, weight: .semibold, design: endpoint.kind == .commit ? .monospaced : .default))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -742,8 +738,8 @@ private struct CompareEndpointPickerButton: View {
                     .font(.system(size: 8.5, weight: .bold))
                     .foregroundStyle(.tertiary)
             }
-            .padding(.horizontal, 10)
-            .frame(minWidth: 170, idealWidth: 210, maxWidth: 280, minHeight: 32, maxHeight: 32, alignment: .leading)
+            .padding(.horizontal, 12)
+            .frame(minWidth: 160, idealWidth: 205, maxWidth: 280, minHeight: 32, maxHeight: 32, alignment: .leading)
             .background(
                 isHovered
                     ? (scheme == .dark ? Color.white.opacity(0.13) : Color.white)
@@ -760,6 +756,7 @@ private struct CompareEndpointPickerButton: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .help(roleHelp)
         .onHover { isHovered = $0 }
         .popover(isPresented: $isPresented, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 8) {

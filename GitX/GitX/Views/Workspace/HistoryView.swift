@@ -331,9 +331,9 @@ struct HistoryView: View {
             // Refs + Subject
             HStack(spacing: 5) {
                 if isBase {
-                    StatusBadgePill(text: "Base", tint: Color(hex: 0x8B5CF6), filled: true)
+                    StatusBadgePill(text: lang.t("基准", "Base"), tint: Color(hex: 0x8B5CF6), filled: true)
                 } else if isTarget {
-                    StatusBadgePill(text: "Target", tint: GitXTheme.accentColor(for: model.repository.accentIndex), filled: true)
+                    StatusBadgePill(text: lang.t("对比", "Target"), tint: GitXTheme.accentColor(for: model.repository.accentIndex), filled: true)
                 }
                 ForEach(row.commit.refs.prefix(4)) { ref in
                     refBadge(ref)
@@ -1987,7 +1987,7 @@ struct HistoryView: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    StatusBadgePill(text: "Base", tint: Color(hex: 0x8B5CF6), filled: true)
+                    StatusBadgePill(text: lang.t("基准", "Base"), tint: Color(hex: 0x8B5CF6), filled: true)
                     Text(base.shortHash)
                         .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                     Text(base.subject)
@@ -1996,7 +1996,7 @@ struct HistoryView: View {
                         .lineLimit(1)
                 }
                 HStack(spacing: 6) {
-                    StatusBadgePill(text: "Target", tint: accent, filled: true)
+                    StatusBadgePill(text: lang.t("对比", "Target"), tint: accent, filled: true)
                     Text(target.shortHash)
                         .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                     Text(target.subject)
