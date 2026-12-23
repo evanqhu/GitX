@@ -704,12 +704,15 @@ final class RepositoryWorkspaceModel {
             if let file = selectedFile {
                 await loadDiff(for: file, staged: selectedFileIsStaged)
             }
+            await loadBranchesAndMeta(force: true)
         case .history:
             await loadHistory(reset: true)
+            await loadBranchesAndMeta(force: true)
         case .branches:
             await loadBranchesAndMeta(force: true)
         case .stats:
             await loadStats(force: true)
+            await loadBranchesAndMeta(force: true)
         }
         if !statusSummary.isMissing {
             lastKnownRefsFingerprint = await GitService.refsFingerprint(
@@ -980,6 +983,7 @@ final class RepositoryWorkspaceModel {
             if historyLoadedOnce {
                 await loadHistory(reset: true)
             }
+            await loadBranchesAndMeta(force: true)
             if !statusSummary.isMissing {
                 lastKnownRefsFingerprint = await GitService.refsFingerprint(
                     at: repository.path,
@@ -1509,22 +1513,23 @@ final class RepositoryWorkspaceModel {
         await performAction(rebase ? "Pull (Rebase)" : L10n.t("拉取", "Pull")) {
             try await GitService.pull(at: self.repository.path, rebase: rebase)
             if self.historyLoadedOnce { await self.loadHistory(reset: true) }
-            if self.metaLoadedOnce { await self.loadBranchesAndMeta(force: true) }
+            await self.loadBranchesAndMeta(force: true)
         }
     }
 
     func push(tags: Bool = false, forceWithLease: Bool = false) async {
         await performAction(forceWithLease ? L10n.t("强推 (with-lease)", "Force push (with-lease)") : L10n.t("推送", "Push")) {
             try await GitService.push(at: self.repository.path, tags: tags, forceWithLease: forceWithLease)
-            if self.metaLoadedOnce { await self.loadBranchesAndMeta(force: true) }
+            if self.historyLoadedOnce { await self.loadHistory(reset: true, preserveSelection: true) }
+            await self.loadBranchesAndMeta(force: true)
         }
     }
 
     func fetch(prune: Bool = true) async {
         await performAction(L10n.t("抓取远端", "Fetch")) {
             try await GitService.fetch(at: self.repository.path, prune: prune)
-            if self.historyLoadedOnce { await self.loadHistory(reset: true) }
-            if self.metaLoadedOnce { await self.loadBranchesAndMeta(force: true) }
+            if self.historyLoadedOnce { await self.loadHistory(reset: true, preserveSelection: true) }
+            await self.loadBranchesAndMeta(force: true)
         }
     }
 
@@ -1683,6 +1688,7 @@ final class RepositoryWorkspaceModel {
         await performAction("Cherry-pick") {
             try await GitService.cherryPick(at: self.repository.path, hash: hash)
             await self.loadHistory(reset: true)
+            await self.loadBranchesAndMeta(force: true)
         }
     }
 
@@ -1690,6 +1696,7 @@ final class RepositoryWorkspaceModel {
         await performAction("Revert") {
             try await GitService.revertCommit(at: self.repository.path, hash: hash)
             await self.loadHistory(reset: true)
+            await self.loadBranchesAndMeta(force: true)
         }
     }
 
@@ -1697,6 +1704,7 @@ final class RepositoryWorkspaceModel {
         await performAction("Reset (\(mode))") {
             try await GitService.resetToCommit(at: self.repository.path, hash: hash, mode: mode)
             await self.loadHistory(reset: true)
+            await self.loadBranchesAndMeta(force: true)
         }
     }
 

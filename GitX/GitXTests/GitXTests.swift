@@ -1474,3 +1474,72 @@ struct WorkspaceLayoutMetricsTests {
         #expect(WorkspaceLayoutMetrics.isHistoryCompact(for: 580))
     }
 }
+
+struct BranchDrawerRefreshTests {
+    @Test @MainActor func commitPushAndRefreshUpdateLocalBranchAheadCountWithoutOpeningBranchesTab() async throws {
+        let tempBase = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("GitXBranchDrawerRefresh-\(UUID().uuidString)", isDirectory: true)
+        let remoteURL = tempBase.appendingPathComponent("remote.git", isDirectory: true)
+        let repoURL = tempBase.appendingPathComponent("repo", isDirectory: true)
+        let storeURL = tempBase.appendingPathComponent("store", isDirectory: true)
+        try FileManager.default.createDirectory(at: remoteURL, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: repoURL, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: storeURL, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempBase) }
+
+        let remotePath = remoteURL.path
+        let repoPath = repoURL.path
+        _ = try await GitRunner.shared.run(args: ["init", "--bare", "-b", "main"], in: remotePath)
+        _ = try await GitRunner.shared.run(args: ["init", "-b", "main"], in: repoPath)
+        _ = try await GitRunner.shared.run(args: ["config", "user.name", "Tester"], in: repoPath)
+        _ = try await GitRunner.shared.run(args: ["config", "user.email", "tester@example.com"], in: repoPath)
+        _ = try await GitRunner.shared.run(args: ["remote", "add", "origin", remotePath], in: repoPath)
+
+        // Initial commit pushed with upstream tracking
+        let fileURL = repoURL.appendingPathComponent("app.txt")
+        try "v1\n".write(to: fileURL, atomically: true, encoding: .utf8)
+        _ = try await GitRunner.shared.run(args: ["add", "app.txt"], in: repoPath)
+        _ = try await GitRunner.shared.run(args: ["commit", "-m", "initial commit"], in: repoPath)
+        _ = try await GitRunner.shared.run(args: ["push", "-u", "origin", "main"], in: repoPath)
+
+        let store = AppStore(persistence: RepoStorePersistence(baseDirectory: storeURL))
+        let savedRepo = SavedRepository(name: "BranchRefreshRepo", path: repoPath)
+        let model = RepositoryWorkspaceModel(repository: savedRepo, appStore: store)
+        defer { model.stopWatching() }
+
+        // Keep default .history tab so metaLoadedOnce stays false initially
+        #expect(model.selectedTab == .history)
+        await model.loadInitial()
+        #expect(model.localBranches.first(where: { $0.name == "main" })?.ahead == 0)
+
+        // Modify, stage, and commit via workspace model without pushing
+        try "v2\n".write(to: fileURL, atomically: true, encoding: .utf8)
+        await model.refreshStatusAndChanges()
+        model.setChangesViewMode(.staging)
+        await model.stageAll()
+        model.pushAfterCommit = false
+        model.commitSummary = "local commit"
+        await model.submitCommit()
+
+        #expect(model.statusSummary.aheadCount == 1)
+        #expect(model.localBranches.first(where: { $0.name == "main" })?.ahead == 1)
+
+        // Push via workspace model without ever switching to .branches tab
+        await model.push()
+        #expect(model.statusSummary.aheadCount == 0)
+        #expect(model.localBranches.first(where: { $0.name == "main" })?.ahead == 0)
+        #expect(model.commits.first?.refs.contains { $0.name == "origin/main" } == true)
+
+        // External commit without push -> refreshAll() while on .history updates branch ahead count
+        try "v3\n".write(to: fileURL, atomically: true, encoding: .utf8)
+        _ = try await GitRunner.shared.run(args: ["add", "app.txt"], in: repoPath)
+        _ = try await GitRunner.shared.run(args: ["commit", "-m", "external commit"], in: repoPath)
+        await model.refreshAll()
+        #expect(model.localBranches.first(where: { $0.name == "main" })?.ahead == 1)
+
+        // External push -> refreshAll() while on .history clears branch ahead count
+        _ = try await GitRunner.shared.run(args: ["push"], in: repoPath)
+        await model.refreshAll()
+        #expect(model.localBranches.first(where: { $0.name == "main" })?.ahead == 0)
+    }
+}
