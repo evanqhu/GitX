@@ -27,8 +27,11 @@ Inspect any file's evolution, line-by-line authorship, and complete historical r
 
 ### 1. File History
 
-Right-click any tracked file in **Changes** or **History** and choose **View File History**, or click the clock button in the diff header:
+**How to open** (automatically hidden for untracked files):
+- Fastest: click the **clock icon** in the top-right corner of any diff header;
+- Context menu: right-click any tracked file in **Changes** or **History** → **View File History**.
 
+**Key actions**:
 - Optional **Follow Renames (`--follow`)**, commit message filtering, and pagination;
 - Switch between **Diff**, **Source**, and **vs Working** previews (including cross-rename diffs);
 - Quick actions to **Blame** the revision, copy source, export locally, **Restore** to the working tree (with confirmation, preserving staged changes), or jump directly to the commit.
@@ -39,11 +42,13 @@ Right-click any tracked file in **Changes** or **History** and choose **View Fil
 
 ### 2. Git Blame
 
-Switch to the **Blame** tab in the inspector, right-click a file, or click the blame button in the diff header:
+**How to open**: switch to **Blame** in the inspector, right-click a tracked file, or click the **blame icon** in the diff header.
 
+**Tips & interactions**:
 - Virtualized `NSTableView` attribution with a **commit-age heat strip**, merged contiguous commit blocks (short hash, author, date), and orange `WIP` highlights for uncommitted lines;
-- Click any line to highlight all lines from the same commit and inspect its full message, author email, and actions in the bottom bar;
-- Live search across code, authors, and summaries with match stepping, plus **Blame Previous** navigation with a back stack.
+- **Click any line** to highlight all lines from the same commit and inspect its full message, author email, and actions in the bottom bar;
+- **Walk back in time**: click **Blame Previous** (in the bottom bar or context menu) to inspect the earlier revision, and step back with **Back**;
+- **Search & jump**: filter by code, author, or summary and step through matches with Enter or the arrow buttons.
 
 <p align="center">
   <img src="docs/images/git-blame.jpg" alt="GitX Git Blame View" width="100%">
@@ -51,10 +56,10 @@ Switch to the **Blame** tab in the inspector, right-click a file, or click the b
 
 ### 3. Historical File Tree Browser
 
-Select any commit in **History** and switch the detail panel to **File Tree**:
-
-- Browse the entire repository directory tree at that commit with search auto-expand, expand/collapse all, and file sizes;
-- Preview any file as **Source** or **Diff vs Working** (with binary detection and large-file truncation notices), or open its File History, Blame, copy, export, or restore it.
+1. Select any commit in **History**;
+2. Switch the bottom-left detail switcher to **File Tree** to browse the complete repository tree at that commit;
+3. Filter files with auto-expanding directories, expand/collapse all, and inspect file sizes;
+4. Select any file to preview **Source** or **Diff vs Working** (with binary detection and large-file truncation notices), open its File History or Blame, copy, export, or restore it.
 
 <p align="center">
   <img src="docs/images/historical-file-tree.jpg" alt="GitX Historical File Tree Browser" width="100%">
@@ -62,23 +67,29 @@ Select any commit in **History** and switch the detail panel to **File Tree**:
 
 ### 4. Branch & Revision Compare
 
-Click **Compare** in **History**, **Compare** in **Branches**, or pick a compare action from the context menu of any branch, tag, stash, or commit:
+**How to open**:
+- Click **Compare** in **History** or **Compare** in **Branches** (`⌥3`);
+- Right-click any local branch, remote branch, tag, or stash in the branch drawer (`⌥⌘B`) or **Branches** tab → **Compare**.
 
-- Searchable **Base / Target** popover pickers spanning **local branches, remote branches, tags, recent commits, stashes, and the working tree**, with one-click `⇄` swap;
-- Toggle between **Direct (`A..B`)** and **Branch Changes (`A...B`)** modes (PR-style diff against the merge base) with file count, `+add / -del`, and `↑ahead ↓behind` badges;
+**Key actions**:
+- Clean top selector pills show the branch/revision names directly and open a **searchable popover** covering local/remote branches, tags, recent commits, stashes, and the working tree — click **`⇄`** to swap direction;
+- Switch between **Direct (`A..B`)** and **Branch Changes (`A...B`)** modes (PR-style diff against the merge base, excluding unrelated base commits), with live file count, `+add / -del`, and `↑ahead ↓behind` badges;
 - Switch between **Files** and **Commits** on the left, filter by current or previous renamed path, toggle flat/tree views, and open nested File History or Blame right from the diff.
 
 <p align="center">
   <img src="docs/images/branch-compare.jpg" alt="GitX Branch and Revision Compare Sheet" width="100%">
 </p>
 
-### 5. Inline Two-Commit Comparison (`⌘`-Click)
+### 5. Inline Two-Commit Comparison (`⌘`-Click) & Pin as Compare Base
 
-Select one commit in **History**, then hold **`⌘`** and click a second commit to compare them inline:
+**Quick action 1: Inline two-commit compare**
+1. Open **History** (`⌥2`) and **click** the first commit normally;
+2. **Hold `⌘` (Command)** and click a second commit;
+3. The graph highlights both rows, automatically tags the older commit as **Base** and the newer one as **Target**, and opens the **inline comparison panel** below;
+4. Use the panel icons to swap direction, expand into the full Compare sheet, or exit (normal-clicking any commit or `⌘`-clicking a selected row also exits).
 
-- Automatically assigns the older commit as **`Base`** and the newer one as **`Target`** with colored graph badges and row highlights;
-- Swap direction, expand into the standalone compare sheet, or filter changed files inline while reusing the virtualized diff viewer on the right;
-- Any commit, branch, or tag context menu also offers **Pin as Compare Base** for quick cross-view comparisons.
+**Quick action 2: Pin as Compare Base across views**
+- When two revisions are far apart or of different types (e.g., **tag vs. branch**), right-click the first item and choose **Compare → Pin as Compare Base**, then right-click the second item and choose **Compare with "..."**.
 
 <p align="center">
   <img src="docs/images/commit-compare.jpg" alt="GitX Inline Two-Commit Comparison" width="100%">
@@ -200,6 +211,9 @@ GitX replaces cluttered legacy panels and gray system popups with a refined **fr
 | `⇧⌘W` | Close Current Repository Tab |
 | `⌘1` / `⌘2` | Global Overview / Statistics |
 | `⌥1` / `⌥2` / `⌥3` / `⌥4` | Changes / History / Branches & Stashes / Repository Stats |
+| `⌘ + Click Commit` | Select two commits in History for inline comparison |
+| `⌘C` | Copy selected lines in Diff, Historical Source, or Blame views |
+| `Esc` | Close File History, Blame, or Compare sheet |
 | `⌘\` | Toggle Sidebar |
 | `⌥⌘B` | Show / Hide Branch Drawer |
 | `⇧⌘D` | Toggle Dark / Light Mode |
