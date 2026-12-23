@@ -598,8 +598,9 @@ struct FileInspectorSheet: View {
                                 label: { $0.title(in: lang) },
                                 compact: true
                             )
+                            .fixedSize(horizontal: true, vertical: false)
 
-                            Spacer(minLength: 6)
+                            Spacer(minLength: 8)
 
                             Button {
                                 vm.jumpToBlame(
@@ -611,13 +612,20 @@ struct FileInspectorSheet: View {
                                 HStack(spacing: 4) {
                                     Image(systemName: "text.alignleft")
                                         .font(.system(size: 10))
-                                    Text(lang.t("Blame 此版本", "Blame"))
+                                    Text(lang.t("Blame", "Blame"))
                                 }
                             }
                             .buttonStyle(GlassSecondaryButtonStyle(size: .compact))
+                            .fixedSize()
                             .disabled(entry.changeStatus == "D")
+                            .help(lang.t("Blame 此版本", "Blame this revision"))
 
-                            Button {
+                            GlassCircleIconButton(
+                                symbol: "doc.on.doc",
+                                size: 26,
+                                iconSize: 11,
+                                help: lang.t("复制此版本源码", "Copy file content")
+                            ) {
                                 Task {
                                     do {
                                         let content = try await GitService.fileContent(
@@ -634,32 +642,25 @@ struct FileInspectorSheet: View {
                                         model.copyToClipboard(entry.commit.hash, label: lang.t("读取失败，已复制 Hash", "Read failed; copied hash"))
                                     }
                                 }
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "doc.on.doc")
-                                        .font(.system(size: 10))
-                                    Text(lang.t("复制", "Copy"))
-                                }
                             }
-                            .buttonStyle(GlassSecondaryButtonStyle(size: .compact))
                             .disabled(entry.changeStatus == "D")
+                            .opacity(entry.changeStatus == "D" ? 0.45 : 1)
 
-                            Button {
+                            GlassCircleIconButton(
+                                symbol: "square.and.arrow.down",
+                                size: 26,
+                                iconSize: 11,
+                                help: lang.t("导出到本地...", "Export...")
+                            ) {
                                 Task {
                                     await model.exportHistoricalFile(
                                         revision: entry.commit.hash,
                                         filePath: entry.filePath
                                     )
                                 }
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "square.and.arrow.down")
-                                        .font(.system(size: 10))
-                                    Text(lang.t("导出...", "Export..."))
-                                }
                             }
-                            .buttonStyle(GlassSecondaryButtonStyle(size: .compact))
                             .disabled(entry.changeStatus == "D")
+                            .opacity(entry.changeStatus == "D" ? 0.45 : 1)
 
                             Button {
                                 requestRestore(
@@ -676,16 +677,17 @@ struct FileInspectorSheet: View {
                                 }
                             }
                             .buttonStyle(GlassSecondaryButtonStyle(tint: Color(hex: 0xF59E0B), size: .compact))
+                            .fixedSize()
                             .disabled(entry.changeStatus == "D")
 
-                            Button {
+                            GlassCircleIconButton(
+                                symbol: "arrow.up.right.square",
+                                size: 26,
+                                iconSize: 11,
+                                help: lang.t("在提交历史中定位", "Show in Commit History")
+                            ) {
                                 Task { await model.navigateToCommit(hash: entry.commit.hash) }
-                            } label: {
-                                Image(systemName: "arrow.up.right.square")
-                                    .font(.system(size: 11))
                             }
-                            .buttonStyle(GlassSecondaryButtonStyle(size: .compact))
-                            .help(lang.t("在提交历史中定位", "Show in Commit History"))
                         }
 
                         Group {
