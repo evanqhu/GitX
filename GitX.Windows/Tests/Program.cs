@@ -1,0 +1,108 @@
+using System.Diagnostics;
+using GitX.Client;
+
+string bridge = Path.GetFullPath(args.Single());
+string root = Directory.CreateTempSubdirectory("GitX 内部测试 ").FullName;
+string file = Path.Combine(root, "-文件 [1].txt");
+var token = CancellationToken.None;
+int checks = 0;
+
+void Check(bool ok, string name)
+{
+    if (!ok) throw new Exception(name);
+    Console.WriteLine($"ok {++checks} - {name}");
+}
+
+async Task Git(params string[] arguments)
+{
+    var start = new ProcessStartInfo("git") { WorkingDirectory = root, UseShellExecute = false };
+    foreach (var arg in arguments) start.ArgumentList.Add(arg);
+    using var process = Process.Start(start)!;
+    await process.WaitForExitAsync();
+    if (process.ExitCode != 0) throw new Exception(string.Join(" ", arguments));
+}
+
+try
+{
+    await Git("init", "-q", "-b", "main");
+    await Git("config", "user.name", "GitX Test");
+    await Git("config", "user.email", "gitx@example.invalid");
+    await Git("config", "commit.gpgsign", "false");
+    await Git("config", "core.autocrlf", "false");
+    await Git("config", "core.hooksPath", ".git/empty-hooks");
+    var nested = Directory.CreateDirectory(Path.Combine(root, "nested"));
+    var repo = await Repository.Open(nested.FullName, token, bridge);
+    var initial = await repo.Status(token);
+    Check(initial.Unborn && initial.Branch == "main" && (await repo.History(token)).Length == 0, "unborn branch");
+    await File.WriteAllTextAsync(file, "第一行\r\n第二行\r\n");
+    var added = (await repo.Status(token)).Changes.Single();
+    Check(added.Code == '?' && added.Path == Path.GetFileName(file), "UTF-8, spaces and literal pathspecs");
+    Check((await repo.Preview(added, token)).Count(l => l.Kind == "addition") == 2, "untracked CRLF preview");
+    await repo.ToggleStage(added);
+    var staged = (await repo.Status(token)).Changes.Single();
+    Check(staged.Staged && staged.Code == 'A', "stage on unborn branch");
+    await repo.ToggleStage(staged);
+    Check(File.Exists(file) && (await repo.Status(token)).Changes.Single() == added, "unstage preserves new file");
+    await repo.ToggleStage(added);
+    await repo.CommitStaged("初次提交 🚀", await repo.Status(token));
+    var first = (await repo.History(token)).Single();
+    Check(first.Subject == "初次提交 🚀" && first.Lane == 0, "Swift commit graph and title");
+    Check((await repo.Preview(first, token)).Any(l => l.Text == "第二行"), "commit details");
+    await File.AppendAllTextAsync(file, "third\r\n");
+    await repo.ToggleStage((await repo.Status(token)).Changes.Single());
+    await File.AppendAllTextAsync(file, "fourth\r\n");
+    var split = await repo.Status(token);
+    Check(split.Changes.Count == 2, "same file staged and unstaged");
+    var cached = await repo.Preview(split.Changes.Single(c => c.Staged), token);
+    Check(cached.Any(l => l.Text == "third") && cached.All(l => l.Text != "fourth"), "index diff");
+    await repo.CommitStaged("only staged", split);
+    Check((await repo.Status(token)).Changes.Single().Staged == false, "commit leaves unstaged changes");
+    await Git("add", "-A");
+    await repo.CommitStaged("fourth", await repo.Status(token));
+    await Git("mv", "--", Path.GetFileName(file), "renamed.txt");
+    var rename = (await repo.Status(token)).Changes.Single();
+    Check(rename.Original == Path.GetFileName(file) && rename.Code == 'R', "rename pair");
+    await repo.ToggleStage(rename);
+    Check((await repo.Status(token)).Changes.All(c => !c.Staged) && File.Exists(Path.Combine(root, "renamed.txt")), "unstage both rename paths");
+    await Git("add", "-A");
+    var before = await repo.Status(token);
+    await File.AppendAllTextAsync(Path.Combine(root, "renamed.txt"), "index change\n");
+    await Git("add", "-A");
+    try
+    {
+        await repo.CommitStaged("should be rejected", before);
+        throw new Exception("Expected stale index rejection");
+    }
+    catch (InvalidOperationException) { Check(true, "reject modified index after review"); }
+    await repo.CommitStaged("rename", await repo.Status(token));
+    await Git("switch", "-q", "-c", "feature");
+    await File.WriteAllTextAsync(Path.Combine(root, "feature.txt"), "feature");
+    await Git("add", "-A");
+    await repo.CommitStaged("feature", await repo.Status(token));
+    await Git("switch", "-q", "main");
+    await Git("merge", "-q", "--no-ff", "-m", "merge", "feature");
+    var merged = await repo.History(token);
+    Check(merged[0].Outgoing.Length == 2 && merged.Any(row => row.Lane == 1), "merged history lanes");
+    Check((await repo.Preview(merged[0], token)).Any(l => l.Text == "feature"), "merge first-parent preview");
+    var conflict = Snapshot.Parse("u UU N... 100644 100644 100644 100644 aaa bbb ccc a b.txt\0").Changes.Single();
+    Check(conflict.Conflict && conflict.Path == "a b.txt", "conflict file with spaces");
+    await File.WriteAllBytesAsync(Path.Combine(root, "binary.bin"), [0, 255, 1, 0]);
+    var binary = (await repo.Status(token)).Changes.Single();
+    Check((await repo.Preview(binary, token)).All(l => l.Kind != "addition"), "binary preview");
+    await File.WriteAllTextAsync(Path.Combine(root, "long.txt"), string.Concat(Enumerable.Repeat("line\n", 6100)));
+    var longFile = (await repo.Status(token)).Changes.Single(c => c.Path == "long.txt");
+    var truncated = await repo.Preview(longFile, token);
+    Check(truncated.Any(l => l.Kind == "truncated") && truncated.Count(l => l.Kind == "addition") == 6000, "long diff limit");
+    using var cancelled = new CancellationTokenSource();
+    cancelled.Cancel();
+    try { await repo.History(cancelled.Token); throw new Exception("Expected cancellation"); }
+    catch (OperationCanceledException) { Check(true, "cancelled read"); }
+}
+finally
+{
+    // Windows Git marks object files read-only.
+    if (OperatingSystem.IsWindows())
+        foreach (var path in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+            File.SetAttributes(path, FileAttributes.Normal);
+    Directory.Delete(root, true);
+}

@@ -44,3 +44,10 @@ doc/GitX/
 id_rsa
 *.mobileprovision
 *.provisionprofile
+
+# Windows / .NET
+.vs/
+GitX.Windows/**/bin/
+GitX.Windows/**/obj/
+*.user
+*.suo

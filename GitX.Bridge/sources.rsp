@@ -1,0 +1,5 @@
+GitX/GitX/Models/GitDiff.swift
+GitX/GitX/Models/GitCommit.swift
+GitX/GitX/Services/DiffParser.swift
+GitX/GitX/Services/CommitGraphLayout.swift
+GitX.Bridge/main.swift
