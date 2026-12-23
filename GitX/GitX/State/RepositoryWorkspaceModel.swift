@@ -192,10 +192,26 @@ final class RepositoryWorkspaceModel {
     var selectedCommitFiles: [CommitFileStat] = []
     var selectedCommitFilePath: String?
     var selectedCommitDiffFiles: [DiffFile] = []
+    var commitDetailFilesTab: CommitDetailFilesTab = .changedFiles
+    var commitTreeEntries: [GitTreeEntry] = []
+    var commitTreeFilterText: String = "" {
+        didSet { rebuildCommitTreeRows() }
+    }
+    var collapsedCommitTreeDirs: Set<String> = [] {
+        didSet { rebuildCommitTreeRows() }
+    }
+    private(set) var commitTreeRows: [FlatHistoricalTreeRow] = []
+    var isLoadingCommitTree: Bool = false
+    var selectedTreeFileEntry: GitTreeEntry? = nil
+    var selectedTreePreviewMode: HistoricalFilePreviewMode = .source
+    var selectedTreeFileContent: HistoricalFileContent? = nil
+    var selectedTreeFileDiff: [DiffFile] = []
+    var isLoadingTreeFilePreview: Bool = false
     var isLoadingHistory: Bool = false
     var hasMoreCommits: Bool = true
     private var historyLoadedOnce: Bool = false
     private var hasLoadedInitial: Bool = false
+    private var loadedCommitTreeHash: String? = nil
 
     // Branches / Stashes / Tags / Worktrees / Remotes
     var branches: [GitBranch] = []
@@ -226,6 +242,7 @@ final class RepositoryWorkspaceModel {
     var worktreePresetBranch: GitBranch? = nil
     var pendingRemoveWorktree: GitWorktree? = nil
     var pendingLockWorktree: GitWorktree? = nil
+    var activeFileInspector: FileInspectorRequest? = nil
 
     var currentWorktree: GitWorktree? { worktrees.first(where: \.isCurrent) }
     var mainWorktree: GitWorktree? { worktrees.first(where: \.isMain) }
@@ -247,6 +264,8 @@ final class RepositoryWorkspaceModel {
     private var conflictLoadTask: Task<Void, Never>?
     private var commitSelectTask: Task<Void, Never>?
     private var commitFileDiffTask: Task<Void, Never>?
+    private var commitTreeLoadTask: Task<Void, Never>?
+    private var treeFilePreviewTask: Task<Void, Never>?
     private var worktreeStatusTask: Task<Void, Never>?
     private var lastKnownRefsFingerprint: String?
     private var lastAutoSyncAt: Date = .distantPast
@@ -347,6 +366,8 @@ final class RepositoryWorkspaceModel {
         conflictLoadTask?.cancel()
         commitSelectTask?.cancel()
         commitFileDiffTask?.cancel()
+        commitTreeLoadTask?.cancel()
+        treeFilePreviewTask?.cancel()
         worktreeStatusTask?.cancel()
     }
 
@@ -1973,6 +1994,8 @@ final class RepositoryWorkspaceModel {
         selectedCommit = nil
         commitSelectTask?.cancel()
         commitFileDiffTask?.cancel()
+        commitTreeLoadTask?.cancel()
+        treeFilePreviewTask?.cancel()
         if selectedFile == nil {
             autoSelectFirstFile()
         }
@@ -1980,11 +2003,22 @@ final class RepositoryWorkspaceModel {
 
     func selectCommit(_ commit: GitCommit) {
         isSelectingUncommittedInHistory = false
+        let commitChanged = selectedCommit?.hash != commit.hash
         selectedCommit = commit
         selectedCommitFilePath = nil
         selectedCommitDiffFiles = []
         commitSelectTask?.cancel()
         commitFileDiffTask?.cancel()
+        if commitChanged {
+            commitTreeLoadTask?.cancel()
+            treeFilePreviewTask?.cancel()
+            commitTreeEntries = []
+            commitTreeRows = []
+            loadedCommitTreeHash = nil
+            selectedTreeFileEntry = nil
+            selectedTreeFileContent = nil
+            selectedTreeFileDiff = []
+        }
         commitSelectTask = Task { [weak self] in
             guard let self else { return }
             do {
@@ -1999,11 +2033,15 @@ final class RepositoryWorkspaceModel {
                 self.selectedCommitFiles = []
             }
         }
+        if commitDetailFilesTab == .fullTree {
+            loadCommitTree(for: commit.hash)
+        }
     }
 
     func selectCommitFile(_ filePath: String) {
         guard let commit = selectedCommit else { return }
         selectedCommitFilePath = filePath
+        let oldPath = selectedCommitFiles.first(where: { $0.path == filePath })?.oldPath
         commitFileDiffTask?.cancel()
         commitFileDiffTask = Task { [weak self] in
             guard let self else { return }
@@ -2011,7 +2049,8 @@ final class RepositoryWorkspaceModel {
                 let diff = try await GitService.commitFileDiff(
                     at: self.repository.path,
                     hash: commit.hash,
-                    filePath: filePath
+                    filePath: filePath,
+                    oldPath: oldPath
                 )
                 guard !Task.isCancelled else { return }
                 self.selectedCommitDiffFiles = diff
@@ -2019,6 +2058,256 @@ final class RepositoryWorkspaceModel {
                 guard !Task.isCancelled else { return }
                 self.selectedCommitDiffFiles = []
             }
+        }
+    }
+
+    // MARK: - File Inspection (History, Blame, Historical File Tree)
+
+    func openFileHistory(path: String, revision: String? = nil) {
+        activeFileInspector = FileInspectorRequest(
+            mode: .history,
+            filePath: path,
+            initialRevision: revision
+        )
+    }
+
+    func openFileBlame(path: String, revision: String? = nil) {
+        activeFileInspector = FileInspectorRequest(
+            mode: .blame,
+            filePath: path,
+            initialRevision: revision
+        )
+    }
+
+    func setCommitDetailFilesTab(_ tab: CommitDetailFilesTab) {
+        commitDetailFilesTab = tab
+        if tab == .fullTree, let hash = selectedCommit?.hash, loadedCommitTreeHash != hash {
+            loadCommitTree(for: hash, selectingPath: selectedCommitFilePath)
+        }
+    }
+
+    func loadCommitTree(for hash: String, selectingPath preferredPath: String? = nil) {
+        commitTreeLoadTask?.cancel()
+        treeFilePreviewTask?.cancel()
+        isLoadingCommitTree = true
+        let repoPath = repository.path
+        commitTreeLoadTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.isLoadingCommitTree = false }
+            do {
+                let entries = try await GitService.commitTreeEntries(at: repoPath, hash: hash)
+                guard !Task.isCancelled, self.selectedCommit?.hash == hash else { return }
+                self.commitTreeEntries = entries
+                self.loadedCommitTreeHash = hash
+                self.rebuildCommitTreeRows()
+                if let preferredPath,
+                   let match = entries.first(where: { $0.path == preferredPath }) {
+                    self.expandParentDirectories(for: match.path)
+                    self.selectCommitTreeEntry(match)
+                } else if let current = self.selectedTreeFileEntry,
+                          let match = entries.first(where: { $0.path == current.path }) {
+                    self.selectCommitTreeEntry(match)
+                } else {
+                    self.selectedTreeFileEntry = nil
+                    self.selectedTreeFileContent = nil
+                    self.selectedTreeFileDiff = []
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.commitTreeEntries = []
+                self.commitTreeRows = []
+                self.loadedCommitTreeHash = nil
+            }
+        }
+    }
+
+    private func rebuildCommitTreeRows() {
+        commitTreeRows = FlatHistoricalTreeRow.buildAndFlatten(
+            entries: commitTreeEntries,
+            filterText: commitTreeFilterText,
+            collapsedDirectories: collapsedCommitTreeDirs
+        )
+    }
+
+    private func expandParentDirectories(for filePath: String) {
+        var dir = (filePath as NSString).deletingLastPathComponent
+        var changed = false
+        while !dir.isEmpty && dir != "." && dir != "/" {
+            if collapsedCommitTreeDirs.remove(dir) != nil {
+                changed = true
+            }
+            let next = (dir as NSString).deletingLastPathComponent
+            if next == dir { break }
+            dir = next
+        }
+        if changed {
+            rebuildCommitTreeRows()
+        }
+    }
+
+    func toggleCommitTreeDirectory(_ fullPath: String) {
+        if collapsedCommitTreeDirs.contains(fullPath) {
+            collapsedCommitTreeDirs.remove(fullPath)
+        } else {
+            collapsedCommitTreeDirs.insert(fullPath)
+        }
+    }
+
+    func expandAllCommitTreeDirs() {
+        collapsedCommitTreeDirs.removeAll()
+    }
+
+    func collapseAllCommitTreeDirs() {
+        var allDirs: Set<String> = []
+        for entry in commitTreeEntries {
+            var dir = (entry.path as NSString).deletingLastPathComponent
+            while !dir.isEmpty && dir != "." && dir != "/" {
+                allDirs.insert(dir)
+                let next = (dir as NSString).deletingLastPathComponent
+                if next == dir { break }
+                dir = next
+            }
+        }
+        collapsedCommitTreeDirs = allDirs
+    }
+
+    func selectCommitTreeEntry(_ entry: GitTreeEntry) {
+        selectedTreeFileEntry = entry
+        loadSelectedTreeFilePreview()
+    }
+
+    func setSelectedTreePreviewMode(_ mode: HistoricalFilePreviewMode) {
+        selectedTreePreviewMode = mode
+        loadSelectedTreeFilePreview()
+    }
+
+    private func loadSelectedTreeFilePreview() {
+        treeFilePreviewTask?.cancel()
+        guard let commit = selectedCommit, let entry = selectedTreeFileEntry else {
+            selectedTreeFileContent = nil
+            selectedTreeFileDiff = []
+            isLoadingTreeFilePreview = false
+            return
+        }
+        let repoPath = repository.path
+        let hash = commit.hash
+        let filePath = entry.path
+        let mode = selectedTreePreviewMode
+        isLoadingTreeFilePreview = true
+
+        treeFilePreviewTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.isLoadingTreeFilePreview = false }
+            do {
+                switch mode {
+                case .source:
+                    let content = try await GitService.fileContent(
+                        at: repoPath,
+                        revision: hash,
+                        filePath: filePath
+                    )
+                    guard !Task.isCancelled else { return }
+                    self.selectedTreeFileContent = content
+                case .diffWithWorkingTree:
+                    let diff = try await GitService.fileDiffBetweenRevisions(
+                        at: repoPath,
+                        filePath: filePath,
+                        oldRevision: hash,
+                        oldFilePath: filePath,
+                        newRevision: nil
+                    )
+                    guard !Task.isCancelled else { return }
+                    self.selectedTreeFileDiff = diff
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.selectedTreeFileContent = nil
+                self.selectedTreeFileDiff = []
+            }
+        }
+    }
+
+    func revealFileInCommitTree(_ path: String) {
+        commitDetailFilesTab = .fullTree
+        guard let hash = selectedCommit?.hash else { return }
+        if loadedCommitTreeHash == hash {
+            expandParentDirectories(for: path)
+            if let match = commitTreeEntries.first(where: { $0.path == path }) {
+                selectCommitTreeEntry(match)
+            }
+        } else {
+            loadCommitTree(for: hash, selectingPath: path)
+        }
+    }
+
+    func revealRelativePathInFinder(_ relativePath: String) {
+        let fullURL = URL(fileURLWithPath: repository.path).appendingPathComponent(relativePath)
+        guard FileManager.default.fileExists(atPath: fullURL.path) else {
+            appStore?.showToast(L10n.t("当前工作区中找不到该文件", "File not found in working tree"), isError: true)
+            return
+        }
+        NSWorkspace.shared.activateFileViewerSelecting([fullURL])
+    }
+
+    func restoreFileFromCommit(filePath: String, fromRevision revision: String, targetPath: String? = nil) async {
+        let name = ((targetPath ?? filePath) as NSString).lastPathComponent
+        await performAction(L10n.t("恢复「\(name)」", "Restore \"\(name)\"")) {
+            try await GitService.restoreFile(
+                at: self.repository.path,
+                filePath: filePath,
+                fromRevision: revision,
+                targetPath: targetPath
+            )
+            await self.refreshStatusAndChanges()
+        }
+    }
+
+    func exportHistoricalFile(revision: String, filePath: String) async {
+        do {
+            let data = try await GitService.fileContentData(
+                at: repository.path,
+                revision: revision,
+                filePath: filePath
+            )
+            let fileName = (filePath as NSString).lastPathComponent
+            let short = String(revision.prefix(7))
+            let panel = NSSavePanel()
+            panel.title = L10n.t("导出历史版本文件", "Export Historical File")
+            let ext = (fileName as NSString).pathExtension
+            let base = (fileName as NSString).deletingPathExtension
+            panel.nameFieldStringValue = ext.isEmpty ? "\(fileName)-\(short)" : "\(base)-\(short).\(ext)"
+            panel.canCreateDirectories = true
+            panel.isExtensionHidden = false
+            guard panel.runModal() == .OK, let destinationURL = panel.url else { return }
+            try data.write(to: destinationURL, options: .atomic)
+            appStore?.showToast(
+                L10n.t("已导出：\(destinationURL.lastPathComponent)", "Exported: \(destinationURL.lastPathComponent)")
+            )
+        } catch {
+            appStore?.showToast(error.localizedDescription, isError: true)
+        }
+    }
+
+    func navigateToCommit(hash: String) async {
+        activeFileInspector = nil
+        selectedTab = .history
+        if commits.isEmpty {
+            await loadHistory(reset: true)
+        }
+        if let match = commits.first(where: { $0.hash == hash || $0.hash.hasPrefix(hash) }) {
+            selectCommit(match)
+            appStore?.showToast(L10n.t("已定位到提交 \(match.shortHash)", "Jumped to commit \(match.shortHash)"))
+            return
+        }
+        do {
+            if let info = try await GitService.commitInfo(at: repository.path, hash: hash) {
+                selectCommit(info)
+                appStore?.showToast(L10n.t("已定位到提交 \(info.shortHash)", "Jumped to commit \(info.shortHash)"))
+            } else {
+                appStore?.showToast(L10n.t("未找到提交 \(hash.prefix(7))", "Commit \(hash.prefix(7)) not found"), isError: true)
+            }
+        } catch {
+            appStore?.showToast(error.localizedDescription, isError: true)
         }
     }
 

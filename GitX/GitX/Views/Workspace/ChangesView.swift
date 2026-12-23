@@ -169,6 +169,12 @@ struct ChangesView: View {
                             },
                             onDiscardHunk: { diffFile, hunk in
                                 Task { await model.discardHunk(file: diffFile, hunk: hunk) }
+                            },
+                            onShowFileHistory: file.isUntracked ? nil : {
+                                model.openFileHistory(path: file.path)
+                            },
+                            onShowBlame: file.isUntracked ? nil : {
+                                model.openFileBlame(path: file.path)
                             }
                         )
                     }
@@ -763,7 +769,13 @@ struct ChangesView: View {
             },
             onMoveToUnversioned: file.isUntracked ? {
                 model.moveFilesToUnversioned([file.path])
-            } : nil
+            } : nil,
+            onShowHistory: file.isUntracked ? nil : {
+                model.openFileHistory(path: file.path)
+            },
+            onShowBlame: file.isUntracked ? nil : {
+                model.openFileBlame(path: file.path)
+            }
         )
         .draggable(file.path)
     }
@@ -1340,6 +1352,12 @@ struct ChangesView: View {
             },
             onCopyPath: {
                 model.copyToClipboard(file.path, label: lang.t("已复制路径", "Copied path"))
+            },
+            onShowHistory: file.isUntracked ? nil : {
+                model.openFileHistory(path: file.path)
+            },
+            onShowBlame: file.isUntracked ? nil : {
+                model.openFileBlame(path: file.path)
             }
         )
     }
@@ -1529,6 +1547,8 @@ private struct ChangeFileRowView: View {
     let onDiscard: () -> Void
     let onSelect: () -> Void
     let onCopyPath: () -> Void
+    var onShowHistory: (() -> Void)? = nil
+    var onShowBlame: (() -> Void)? = nil
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.appLanguage) private var lang
@@ -1614,6 +1634,25 @@ private struct ChangeFileRowView: View {
                 )))
             }
             entries.append(.divider())
+            if let onShowHistory {
+                entries.append(.action(GlassMenuAction(
+                    title: lang.t("查看文件历史", "View File History"),
+                    icon: "clock.arrow.circlepath",
+                    tint: Color(hex: 0x4A8EF7),
+                    action: onShowHistory
+                )))
+            }
+            if let onShowBlame {
+                entries.append(.action(GlassMenuAction(
+                    title: lang.t("查看逐行追溯 (Blame)", "View Blame"),
+                    icon: "text.alignleft",
+                    tint: Color(hex: 0x8B5CF6),
+                    action: onShowBlame
+                )))
+            }
+            if onShowHistory != nil || onShowBlame != nil {
+                entries.append(.divider())
+            }
             entries.append(.action(GlassMenuAction(
                 title: lang.t("复制相对路径", "Copy Relative Path"),
                 icon: "link",
@@ -1659,6 +1698,8 @@ private struct ChangeListFileRowView: View {
     let onMoveToNewList: () -> Void
     var onMoveToUnversioned: (() -> Void)? = nil
     var onStageIntoChanges: (() -> Void)? = nil
+    var onShowHistory: (() -> Void)? = nil
+    var onShowBlame: (() -> Void)? = nil
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.appLanguage) private var lang
@@ -1833,6 +1874,26 @@ private struct ChangeListFileRowView: View {
             tint: Color(hex: 0x32B5AD),
             action: onRevealInFinder
         )))
+
+        if onShowHistory != nil || onShowBlame != nil {
+            entries.append(.divider())
+            if let onShowHistory {
+                entries.append(.action(GlassMenuAction(
+                    title: lang.t("查看文件历史", "View File History"),
+                    icon: "clock.arrow.circlepath",
+                    tint: Color(hex: 0x4A8EF7),
+                    action: onShowHistory
+                )))
+            }
+            if let onShowBlame {
+                entries.append(.action(GlassMenuAction(
+                    title: lang.t("查看逐行追溯 (Blame)", "View Blame"),
+                    icon: "text.alignleft",
+                    tint: Color(hex: 0x8B5CF6),
+                    action: onShowBlame
+                )))
+            }
+        }
 
         entries.append(.divider())
 

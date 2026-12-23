@@ -21,6 +21,47 @@
 
 ---
 
+## Upcoming: Code Inspection (Unreleased)
+
+Inspect any file's evolution, line-by-line authorship, and complete historical repository tree directly inside GitX — without switching branches.
+
+### 1. File History
+
+Right-click any tracked file in **Changes** or **History** and choose **View File History**, or click the clock button in the diff header:
+
+- Optional **Follow Renames (`--follow`)**, commit message filtering, and pagination;
+- Switch between **Diff**, **Source**, and **vs Working** previews (including cross-rename diffs);
+- Quick actions to **Blame** the revision, copy source, export locally, **Restore** to the working tree (with confirmation, preserving staged changes), or jump directly to the commit.
+
+<p align="center">
+  <img src="docs/images/file-history.jpg" alt="GitX File History Inspector" width="100%">
+</p>
+
+### 2. Git Blame
+
+Switch to the **Blame** tab in the inspector, right-click a file, or click the blame button in the diff header:
+
+- Virtualized `NSTableView` attribution with a **commit-age heat strip**, merged contiguous commit blocks (short hash, author, date), and orange `WIP` highlights for uncommitted lines;
+- Click any line to highlight all lines from the same commit and inspect its full message, author email, and actions in the bottom bar;
+- Live search across code, authors, and summaries with match stepping, plus **Blame Previous** navigation with a back stack.
+
+<p align="center">
+  <img src="docs/images/git-blame.jpg" alt="GitX Git Blame View" width="100%">
+</p>
+
+### 3. Historical File Tree Browser
+
+Select any commit in **History** and switch the detail panel to **File Tree**:
+
+- Browse the entire repository directory tree at that commit with search auto-expand, expand/collapse all, and file sizes;
+- Preview any file as **Source** or **Diff vs Working** (with binary detection and large-file truncation notices), or open its File History, Blame, copy, export, or restore it.
+
+<p align="center">
+  <img src="docs/images/historical-file-tree.jpg" alt="GitX Historical File Tree Browser" width="100%">
+</p>
+
+---
+
 ## New in [v0.1.4](CHANGELOG.md#014---2026-12-23)
 
 Release notes now display formatted headings, lists, and links. GitX closes the update dialog before restarting and pauses installation if the app cannot quit.
@@ -87,6 +128,7 @@ GitX replaces cluttered legacy panels and gray system popups with a refined **fr
 | **Changelists & Patches** | IDEA-style file changelists, "Do Not Commit" protection, exclusive group commit, collapsible file tree & Unified Patch export | Staging area only |
 | **Multi-Window & Tabs** | Pinned tabs, `⌃Tab` MRU switch, drag-to-tear-off windows, cross-window tab transfer & double-click titlebar zoom | Standard window tabs |
 | **Diff Rendering** | AppKit `NSTableView`-virtualized diff view, inline word highlights, fast large-file truncation | Standard diff viewer |
+| **Code Inspection** | File History (`--follow`), virtualized Git Blame (heat strip & back stack), full historical file tree & single-file restore | Basic log & blame |
 | **Built-in Analytics** | Global & per-repo 53-week Contribution Heatmap, streaks, trends, contributors & hot files | Not built-in |
 | **AI Commit Messages** | Built-in support for Ollama (local), OpenAI, DeepSeek & custom compatible APIs | Not built-in |
 | **Real-Time Sync** | Smart `FSEvents` classification (worktree vs. `.git` metadata), preserves selection | Basic polling / refresh |
@@ -111,6 +153,7 @@ GitX replaces cluttered legacy panels and gray system popups with a refined **fr
   - Collapsible Branch / Stash / Tag / Worktree drawer (`⌥⌘B`).
   - File-level and **hunk-level** stage, unstage, and discard with inline word-level diff highlights.
   - Virtualized `NSTableView` diff viewer built for large files, plus fast truncation previews for oversized untracked files.
+  - **Code Inspection & Historical File Tree**: Unified frosted-glass File Inspector sheet (File History with `--follow`, virtualized Git Blame with heat strip and previous-revision stack) plus a full repository **File Tree** browser inside Commit History with source preview, diff vs. working tree, export, and restore.
   - Amend, Cherry-pick, Revert, Reset, Merge, Pull (with optional rebase), Push (with tags / force-with-lease), Fetch (prune), and one-click **Fetch All** (`⇧⌘F`).
 - **Smart Real-Time Refresh (`FSEvents`)**: Native macOS `FSEvents` watcher that separates worktree edits from `.git` metadata updates, ignores transient `.lock` / `objects/` churn, automatically syncs external CLI/IDE commits, and preserves your active commit selection.
 - **Zero-Dependency Auto-Updates**: Checks GitHub Releases automatically on launch (configurable in Settings) or on demand from the app menu, displaying release notes in a frosted-glass update sheet, verifying downloaded `.dmg` packages via **SHA-256**, cleaning quarantine attributes, and performing atomic in-place app replacement & relaunch (with safe manual fallback outside writable install targets).
@@ -191,7 +234,7 @@ GitX/
 │   ├── Assets.xcassets/       # AppIcon and AccentColor
 │   ├── DesignSystem/          # Theme, GlassContextMenu, GlassConfirmSheet
 │   ├── Models/                # AppSettings, ChangeList, ContributionStats, GitBranch, GitCommit, GitDiff,
-│   │                          # GitConflict, GitFileChange, GitWorktree, Repository
+│   │                          # GitConflict, GitFileChange, GitFileInspection, GitWorktree, Repository
 │   ├── Services/              # GitRunner, GitService, AppUpdateService, DiffParser, CommitGraphLayout,
 │   │                          # DirectoryWatcher, StatsService, AICommitService, SourcetreeImporter,
 │   │                          # RepoStorePersistence, RepoIconCache, Localization
@@ -199,12 +242,12 @@ GitX/
 │   ├── Views/
 │   │   ├── Dashboard/         # GlobalDashboardView
 │   │   ├── Settings/          # SettingsView
-│   │   ├── Sheets/            # ChangeListSheet, UpdateSheet, CloneRepoSheet, QuickSwitcherOverlay,
+│   │   ├── Sheets/            # FileInspectorSheet, ChangeListSheet, UpdateSheet, CloneRepoSheet, QuickSwitcherOverlay,
 │   │   │                      # RepoActionSheets, ScanReposSheet, SourcetreeImportSheet, WorktreeSheets
 │   │   ├── Sidebar/           # SidebarView
 │   │   ├── Stats/             # ContributionHeatmapView, StatsDashboardView
-│   │   ├── Workspace/         # ActiveRepoTabBar, BranchesStashesView, ChangesView, DiffView, HistoryView,
-│   │   │                      # ConflictResolverView, RepoRefDrawerView, RepositoryWorkspaceView
+│   │   ├── Workspace/         # ActiveRepoTabBar, BlameTableView, BranchesStashesView, ChangesView, DiffView,
+│   │   │                      # HistoricalCodeView, HistoryView, ConflictResolverView, RepoRefDrawerView, RepositoryWorkspaceView
 │   │   ├── MainView.swift
 │   │   └── WindowTitlebarInteraction.swift
 │   ├── ContentView.swift

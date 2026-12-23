@@ -15,6 +15,8 @@ struct DiffView: View {
     var onStageHunk: ((DiffFile, DiffHunk) -> Void)? = nil
     var onUnstageHunk: ((DiffFile, DiffHunk) -> Void)? = nil
     var onDiscardHunk: ((DiffFile, DiffHunk) -> Void)? = nil
+    var onShowFileHistory: (() -> Void)? = nil
+    var onShowBlame: (() -> Void)? = nil
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.appLanguage) private var lang
@@ -39,6 +41,24 @@ struct DiffView: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Spacer()
+                    if let onShowFileHistory {
+                        GlassCircleIconButton(
+                            symbol: "clock.arrow.circlepath",
+                            size: 24,
+                            iconSize: 10.5,
+                            help: lang.t("查看文件历史", "File History"),
+                            action: onShowFileHistory
+                        )
+                    }
+                    if let onShowBlame {
+                        GlassCircleIconButton(
+                            symbol: "text.alignleft",
+                            size: 24,
+                            iconSize: 10.5,
+                            help: lang.t("逐行追溯 (Blame)", "Blame"),
+                            action: onShowBlame
+                        )
+                    }
                     if totalAdditions > 0 {
                         Text("+\(totalAdditions)")
                             .font(.system(size: 11, weight: .bold, design: .monospaced))

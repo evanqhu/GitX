@@ -152,6 +152,9 @@ struct RepositoryWorkspaceView: View {
         .sheet(item: $confirmAbortDialog) { data in
             GlassConfirmSheet(data: data)
         }
+        .sheet(item: $model.activeFileInspector) { request in
+            FileInspectorSheet(model: model, request: request)
+        }
         .confirmationDialog(
             lang.t("确认使用 --force-with-lease 强制推送？", "Confirm force push with --force-with-lease?"),
             isPresented: $confirmForcePush,
