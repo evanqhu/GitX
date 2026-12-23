@@ -21,9 +21,9 @@
 
 ---
 
-## 最新开发特性：代码追溯（Unreleased）
+## 最新开发特性：代码追溯与版本对比（Unreleased）
 
-无需切换分支，即可在 GitX 中直接追溯任意文件的演变历史、逐行作者归属以及历史提交时的完整仓库文件树。
+无需切换分支，即可在 GitX 中直接追溯任意文件的演变历史、逐行作者归属、历史提交时的完整仓库文件树，并对比任意分支、提交、标签、贮藏或当前工作区。
 
 ### 1. 文件历史（File History）
 
@@ -58,6 +58,30 @@
 
 <p align="center">
   <img src="docs/images/historical-file-tree.jpg" alt="GitX 历史完整文件树浏览器" width="100%">
+</p>
+
+### 4. 分支对比与任意版本对比（Compare Revisions）
+
+点击**提交历史**顶部的**对比**按钮、**分支贮藏**顶部的**对比分支**按钮，或在任意分支/标签/贮藏/提交的右键菜单中选择对比操作即可打开：
+
+- 顶部 **Base / Target** 支持带实时搜索的下拉弹窗，覆盖**本地分支、远程分支、标签、最近提交、贮藏与当前工作区**，支持一键 `⇄` 交换方向；
+- 支持切换**直接对比（`A..B`）**与**分支增量（`A...B`）**（类似 PR 视图，只展示相对共同祖先的新增改动），并实时显示文件数、`+add / -del` 及 `↑ahead ↓behind` 计数；
+- 左侧支持**差异文件 / 差异提交**切换、关键词过滤（同时匹配重命名前旧路径）及平铺/目录树切换，右键文件可直接嵌套打开文件历史或 Blame。
+
+<p align="center">
+  <img src="docs/images/branch-compare.jpg" alt="GitX 分支与版本对比弹窗" width="100%">
+</p>
+
+### 5. 提交历史 `⌘` 双选内联对比（Two-Commit Compare）
+
+在**提交历史**中先选中一条提交，再按住 **`⌘`** 点击第二条提交即可进入内联双提交对比：
+
+- 提交图谱自动按先后顺序为较早提交标记 **`Base`**、较新提交标记 **`Target`** 并高亮两行；
+- 左下角面板支持交换方向、在独立对比窗口展开、过滤差异文件，右侧直接复用虚拟化 Diff 视图；
+- 任意提交、分支、标签右键菜单还支持**设为对比基准（Base）→ 与基准对比**，跨处快速对比任意两个版本。
+
+<p align="center">
+  <img src="docs/images/commit-compare.jpg" alt="GitX 双提交内联对比视图" width="100%">
 </p>
 
 ---
@@ -129,6 +153,7 @@ GitX 告别拥挤陈旧的传统多栏界面与灰旧系统弹窗，采用全新
 | **多窗口与标签** | 标签固定置顶、`⌃Tab` 秒切最近项目、拖拽撕离独立窗口、跨窗口移入与双击标题栏最大化/还原 | 常规窗口标签页 |
 | **Diff 渲染性能** | AppKit `NSTableView` 虚拟化大文件 Diff、行内词级高亮、大未跟踪文件快速截断预览 | 常规 Diff 视图 |
 | **代码追溯与历史浏览** | 内置文件历史（`--follow` 跟踪重命名）、虚拟化 Git Blame（热度条与回溯栈）、任意提交完整文件树与单文件恢复 | 基础日志与 Blame |
+| **分支与版本对比** | 统一对比弹窗（本地/远程分支、标签、提交、贮藏、工作区）、两点/三点模式、`⌘` 双选内联对比与对比基准固定 | 基础两提交对比 |
 | **数据统计洞察** | 内置全局与单仓库 53 周提交热力图、连续提交天数、周趋势、贡献者与热点文件排行 | 无内置统计看板 |
 | **AI 提交信息** | 内置支持 Ollama 本地模型、OpenAI、DeepSeek 及自定义兼容接口生成规范提交信息 | 无内置能力 |
 | **实时自动刷新** | 原生 `FSEvents` 分类监听（工作区 vs. `.git` 元数据），自动同步外部提交并保留选区 | 基础刷新机制 |
@@ -154,6 +179,7 @@ GitX 告别拥挤陈旧的传统多栏界面与灰旧系统弹窗，采用全新
   - 支持文件级与 **Hunk 代码块级** 暂存、取消暂存与丢弃改动，提供行内词级高亮。
   - 基于 AppKit `NSTableView` 虚拟化的 Diff 渲染器，大文件滚动流畅；超大未跟踪文件自动快速截断预览。
   - **代码追溯与历史文件树**：内置统一毛玻璃文件检视弹窗（支持 `--follow` 文件历史、带热度色带与前溯导航栈的虚拟化 Git Blame），以及提交详情内的**完整文件树浏览器**与单文件源码预览、对比、导出和恢复。
+  - **分支与任意版本对比**：支持在统一毛玻璃弹窗中对比任意分支、远程分支、标签、提交、贮藏或当前工作区（可切换 `A..B` / `A...B` 模式并带搜索过滤器），也支持在提交历史中按住 `⌘` 双选提交进行**内联对比**或使用**设为对比基准**跨菜单对比。
   - 支持 Amend、Cherry-pick、Revert、Reset、Merge、Pull（可选 Rebase）、Push（可选推送标签 / Force-with-lease）、Fetch（自动 prune）以及一键 **Fetch All**（`⇧⌘F`）。
 - **智能实时刷新（`FSEvents`）**：基于 macOS 原生 `FSEvents` 区分工作区文件变更与 `.git` 元数据变动，自动过滤 `.lock`、`objects/` 等瞬态噪声；在终端或 IDE 完成外部提交后自动同步并保留当前选中的提交记录。
 - **零依赖应用内自动更新**：直连 GitHub Releases 检查最新版本（支持启动自动检查、菜单栏/设置页手动检查与跳过指定版本），在毛玻璃更新弹窗中展示更新日志与下载进度，自动完成 **SHA-256 完整性校验**、隔离属性清理与原子替换重启（非可写安装路径时自动安全降级为打开 `.dmg`）。
@@ -233,7 +259,7 @@ GitX/
 ├── GitX/
 │   ├── Assets.xcassets/       # 应用图标 AppIcon 与强调色
 │   ├── DesignSystem/          # Theme、GlassContextMenu（毛玻璃悬浮菜单）、GlassConfirmSheet（确认弹窗）
-│   ├── Models/                # AppSettings、ChangeList、ContributionStats、GitBranch、GitCommit、GitDiff、
+│   ├── Models/                # AppSettings、ChangeList、ContributionStats、GitBranch、GitCommit、GitCompare、GitDiff、
 │   │                          # GitConflict、GitFileChange、GitFileInspection、GitWorktree、Repository
 │   ├── Services/              # GitRunner、GitService、AppUpdateService、DiffParser、CommitGraphLayout、
 │   │                          # DirectoryWatcher、StatsService、AICommitService、SourcetreeImporter、
@@ -242,7 +268,7 @@ GitX/
 │   ├── Views/
 │   │   ├── Dashboard/         # GlobalDashboardView（全局总览）
 │   │   ├── Settings/          # SettingsView（设置窗口与软件更新卡片）
-│   │   ├── Sheets/            # 文件检视（历史/Blame）、工作树管理、变更列表、自动更新、克隆、扫描、快速切换、Sourcetree 导入等弹窗
+│   │   ├── Sheets/            # 版本对比、文件检视（历史/Blame）、工作树管理、变更列表、自动更新、克隆、扫描、快速切换、Sourcetree 导入等弹窗
 │   │   ├── Sidebar/           # SidebarView（分组侧边栏与新版本徽标）
 │   │   ├── Stats/             # ContributionHeatmapView、StatsDashboardView（统计与热力图）
 │   │   ├── Workspace/         # 活跃标签栏、分支贮藏、文件状态/变更列表、Diff、Blame、历史源码预览、冲突解决、提交历史、分支抽屉与工作区主视图
