@@ -173,37 +173,54 @@ struct AmbientCanvasBackground: View {
 struct GlassCardModifier: ViewModifier {
     var cornerRadius: CGFloat = 18
     var padding: CGFloat = 16
+    var clipContent: Bool? = nil
     @Environment(\.colorScheme) private var scheme
 
     func body(content: Content) -> some View {
-        content
-            .padding(padding)
-            .background {
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(GitXTheme.cardSurface(scheme: scheme))
-                    .shadow(
-                        color: Color.black.opacity(scheme == .dark ? 0.28 : 0.06),
-                        radius: 14,
-                        x: 0,
-                        y: 6
-                    )
-                    .shadow(
-                        color: Color.black.opacity(scheme == .dark ? 0.15 : 0.025),
-                        radius: 2,
-                        x: 0,
-                        y: 1
-                    )
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let shouldClip = clipContent ?? (padding == 0)
+
+        Group {
+            if shouldClip {
+                content
+                    .padding(padding)
+                    .clipShape(shape)
+            } else {
+                content
+                    .padding(padding)
             }
-            .overlay {
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(GitXTheme.cardBorder(scheme: scheme), lineWidth: 1)
-            }
+        }
+        .background {
+            shape
+                .fill(GitXTheme.cardSurface(scheme: scheme))
+                .shadow(
+                    color: Color.black.opacity(scheme == .dark ? 0.28 : 0.06),
+                    radius: 14,
+                    x: 0,
+                    y: 6
+                )
+                .shadow(
+                    color: Color.black.opacity(scheme == .dark ? 0.15 : 0.025),
+                    radius: 2,
+                    x: 0,
+                    y: 1
+                )
+        }
+        .overlay {
+            shape
+                .strokeBorder(GitXTheme.cardBorder(scheme: scheme), lineWidth: 1)
+                .allowsHitTesting(false)
+        }
     }
 }
 
 extension View {
-    func glassCard(cornerRadius: CGFloat = 18, padding: CGFloat = 16) -> some View {
-        modifier(GlassCardModifier(cornerRadius: cornerRadius, padding: padding))
+    func glassCard(
+        cornerRadius: CGFloat = 18,
+        padding: CGFloat = 16,
+        clipContent: Bool? = nil
+    ) -> some View {
+        modifier(GlassCardModifier(cornerRadius: cornerRadius, padding: padding, clipContent: clipContent))
     }
 }
 
