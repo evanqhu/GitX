@@ -248,7 +248,29 @@ try
         "git environment returns executable path and version");
     var connAi = new Assistant();
     using (var testHttp = new HttpClient(new FakeAssistant()))
+    {
         Check(await connAi.TestConnection(testHttp, "", token) == "feat: example", "assistant test connection succeeds with gateway response");
+        var models = await connAi.ListModels(testHttp, "", token);
+        Check(models.SequenceEqual(["deepseek-chat", "gpt-4o-mini"]), "assistant list models deduplicates and sorts gateway response");
+    }
+    var redactedErr = Assistant.BuildApiError(401, "invalid key sk-secret-12345", "sk-secret-12345");
+    Check(redactedErr.Message.Contains("[REDACTED]") && !redactedErr.Message.Contains("sk-secret-12345"),
+        "assistant api error redacts secret API key");
+    var profState = new WorkspaceState();
+    profState.Assistant = new Assistant { Endpoint = "https://api.openai.com/v1", Model = "gpt-4o-mini", ApiKey = "sk-a" };
+    var firstSuggested = profState.SuggestedAIProfileName();
+    profState.SaveAIProfile(firstSuggested);
+    var dupSuggested = profState.SuggestedAIProfileName();
+    profState.Assistant = new Assistant { Endpoint = "https://api.deepseek.com/v1", Model = "deepseek-chat", ApiKey = "sk-b" };
+    profState.SaveAIProfile("DeepSeek");
+    profState.SelectAIProfile(profState.AIProfiles.First());
+    Check(firstSuggested == "api.openai.com" && dupSuggested == "api.openai.com (2)"
+        && profState.CurrentAIProfile()?.Name == "api.openai.com"
+        && profState.Assistant.Model == "gpt-4o-mini",
+        "workspace saves, suggests unique names and switches AI profiles");
+    profState.DeleteAIProfile("api.openai.com");
+    Check(profState.AIProfiles.Count == 1 && profState.Assistant.Endpoint == "" && profState.Assistant.ApiKey == "",
+        "deleting active AI profile clears current credentials");
     connAi.Endpoint = "http://example.invalid/v1";
     try { using var badConnHttp = new HttpClient(new FakeAssistant()); await connAi.TestConnection(badConnHttp, "", token); throw new Exception("Expected HTTPS enforcement"); }
     catch (InvalidOperationException) { Check(true, "assistant test connection rejects non-local HTTP endpoint"); }

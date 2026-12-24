@@ -21,6 +21,11 @@ public sealed partial class MainWindow
         bool isTestingAi = false;
         string? aiTestMessage = null;
         bool aiTestOk = false;
+        bool isLoadingModels = false;
+        string[] availableModels = [];
+        string modelFilter = "";
+        string? modelLoadError = null;
+        string profileNameDraft = "";
         bool dialogClosed = false;
 
         // Editable AI draft state preserved across tab/theme/language re-renders.
@@ -459,7 +464,135 @@ public sealed partial class MainWindow
             }
             else
             {
-                // AI Assistant tab
+                // AI Assistant tab: Saved Profiles card
+                var currentProfile = State.CurrentAIProfile();
+                var profileNames = State.AIProfiles.Select(p => p.Name).ToArray();
+                var profileCombo = new ComboBox
+                {
+                    PlaceholderText = profileNames.Length == 0 ? T("暂无已保存配置", "No saved profiles") : T("选择已保存配置…", "Select saved profile…"),
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    FontSize = 12, CornerRadius = new CornerRadius(8),
+                    IsEnabled = profileNames.Length > 0
+                };
+                foreach (var pn in profileNames)
+                    profileCombo.Items.Add(currentProfile != null && pn == currentProfile.Name ? $"{pn}  ✓" : pn);
+                if (currentProfile != null)
+                    profileCombo.SelectedIndex = Array.IndexOf(profileNames, currentProfile.Name);
+                profileCombo.SelectionChanged += (_, _) =>
+                {
+                    if (profileCombo.SelectedIndex < 0 || profileCombo.SelectedIndex >= State.AIProfiles.Count) return;
+                    var picked = State.AIProfiles[profileCombo.SelectedIndex];
+                    if (currentProfile != null && string.Equals(currentProfile.Name, picked.Name, StringComparison.Ordinal)) return;
+                    State.SelectAIProfile(picked);
+                    aiEndpoint = State.Assistant.Endpoint;
+                    aiModel = State.Assistant.Model;
+                    aiKey = State.Assistant.ApiKey;
+                    aiPresetIndex = Array.IndexOf(presetEndpoints, aiEndpoint);
+                    if (aiPresetIndex < 0) aiPresetIndex = 3;
+                    profileNameDraft = picked.Name;
+                    availableModels = [];
+                    modelLoadError = null;
+                    aiTestMessage = null;
+                    Save();
+                    Render();
+                };
+
+                var newProfileBtn = new Button
+                {
+                    Content = T("新建空白", "New Blank"),
+                    FontSize = 11.5, Padding = new Thickness(10, 5, 10, 5), CornerRadius = new CornerRadius(8)
+                };
+                newProfileBtn.Click += (_, _) =>
+                {
+                    aiEndpoint = "";
+                    aiModel = "";
+                    aiKey = "";
+                    aiPresetIndex = 3;
+                    profileNameDraft = "";
+                    availableModels = [];
+                    modelLoadError = null;
+                    aiTestMessage = null;
+                    PersistAiDraft();
+                    Render();
+                };
+
+                var deleteProfileBtn = new Button
+                {
+                    Content = T("删除", "Delete"),
+                    IsEnabled = currentProfile != null,
+                    FontSize = 11.5, Padding = new Thickness(10, 5, 10, 5), CornerRadius = new CornerRadius(8),
+                    Foreground = currentProfile != null ? new SolidColorBrush(Color.FromArgb(255, 0xDC, 0x26, 0x26)) : GitXPalette.TextSecondary(dark)
+                };
+                deleteProfileBtn.Click += (_, _) =>
+                {
+                    if (currentProfile == null) return;
+                    State.DeleteAIProfile(currentProfile.Name);
+                    aiEndpoint = State.Assistant.Endpoint;
+                    aiModel = State.Assistant.Model;
+                    aiKey = State.Assistant.ApiKey;
+                    aiPresetIndex = 3;
+                    profileNameDraft = "";
+                    availableModels = [];
+                    modelLoadError = null;
+                    aiTestMessage = null;
+                    Save();
+                    Render();
+                };
+
+                var profileSelectRow = new Grid { ColumnSpacing = 6 };
+                profileSelectRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                profileSelectRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                profileSelectRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                profileSelectRow.Children.Add(profileCombo);
+                Grid.SetColumn(newProfileBtn, 1);
+                profileSelectRow.Children.Add(newProfileBtn);
+                Grid.SetColumn(deleteProfileBtn, 2);
+                profileSelectRow.Children.Add(deleteProfileBtn);
+
+                var suggested = State.SuggestedAIProfileName();
+                var profileNameBox = new TextBox
+                {
+                    Text = profileNameDraft,
+                    PlaceholderText = suggested.Length > 0 ? T($"配置名称（留空默认：{suggested}）", $"Profile name (default: {suggested})") : T("输入配置名称，例如：工作 OpenAI", "Profile name, e.g. Work OpenAI"),
+                    FontSize = 12, CornerRadius = new CornerRadius(8)
+                };
+                profileNameBox.TextChanged += (_, _) => profileNameDraft = profileNameBox.Text;
+                var saveProfileBtn = new Button
+                {
+                    Content = T("保存配置", "Save Profile"),
+                    FontSize = 11.5, Padding = new Thickness(11, 5, 11, 5), CornerRadius = new CornerRadius(8)
+                };
+                saveProfileBtn.Click += (_, _) =>
+                {
+                    PersistAiDraft();
+                    var targetName = profileNameDraft.Trim().Length > 0 ? profileNameDraft.Trim() : State.SuggestedAIProfileName();
+                    if (targetName.Length == 0 || string.IsNullOrWhiteSpace(State.Assistant.Model))
+                    {
+                        aiTestOk = false;
+                        aiTestMessage = T("请先填写有效的 Base URL 和模型名称", "Enter a valid Base URL and model first");
+                        Render();
+                        return;
+                    }
+                    State.SaveAIProfile(targetName);
+                    profileNameDraft = targetName;
+                    Save();
+                    aiTestOk = true;
+                    aiTestMessage = T($"已保存配置：{targetName}", $"Saved profile: {targetName}");
+                    Render();
+                };
+                var profileSaveRow = new Grid { ColumnSpacing = 6 };
+                profileSaveRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                profileSaveRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                profileSaveRow.Children.Add(profileNameBox);
+                Grid.SetColumn(saveProfileBtn, 1);
+                profileSaveRow.Children.Add(saveProfileBtn);
+
+                bodyHost.Children.Add(MakeCard(
+                    T("已保存配置", "Saved Profiles"), "\uE77B",
+                    Color.FromArgb(255, 0x3B, 0x82, 0xF6),
+                    [profileSelectRow, profileSaveRow]));
+
+                // Connection & Model card
                 var presetSeg = SegmentedControl(
                     [("0", "Ollama"), ("1", "OpenAI"), ("2", "DeepSeek"), ("3", T("自定义", "Custom"))],
                     aiPresetIndex.ToString(),
@@ -473,7 +606,11 @@ public sealed partial class MainWindow
                             aiEndpoint = presetEndpoints[next];
                             aiModel = presetModels[next];
                             if (!string.Equals(prevHost, HostOf(aiEndpoint), StringComparison.OrdinalIgnoreCase))
+                            {
                                 aiKey = "";
+                                availableModels = [];
+                                modelLoadError = null;
+                            }
                         }
                         aiTestMessage = null;
                         PersistAiDraft();
@@ -486,17 +623,53 @@ public sealed partial class MainWindow
                     FontFamily = new FontFamily("Consolas"), FontSize = 12,
                     CornerRadius = new CornerRadius(8), Width = 320
                 };
-                var modelBox = new TextBox
-                {
-                    Text = aiModel, PlaceholderText = "qwen2.5-coder:7b",
-                    FontFamily = new FontFamily("Consolas"), FontSize = 12,
-                    CornerRadius = new CornerRadius(8), Width = 320
-                };
                 var keyBox = new PasswordBox
                 {
                     Password = aiKey, PlaceholderText = T("Ollama 本地可留空", "Optional for local Ollama"),
                     FontSize = 12, CornerRadius = new CornerRadius(8), Width = 320
                 };
+                var modelBox = new TextBox
+                {
+                    Text = aiModel, PlaceholderText = "qwen2.5-coder:7b",
+                    FontFamily = new FontFamily("Consolas"), FontSize = 12,
+                    CornerRadius = new CornerRadius(8)
+                };
+                var refreshModelsBtn = new Button
+                {
+                    Content = isLoadingModels ? T("拉取中…", "Loading…") : T("刷新模型", "Load Models"),
+                    IsEnabled = !isLoadingModels,
+                    FontSize = 11.5, Padding = new Thickness(10, 5, 10, 5), CornerRadius = new CornerRadius(8)
+                };
+                refreshModelsBtn.Click += async (_, _) =>
+                {
+                    PersistAiDraft();
+                    isLoadingModels = true;
+                    modelLoadError = null;
+                    Render();
+                    try
+                    {
+                        var fetched = await State.Assistant.ListModels(AssistantHttp, State.Assistant.ApiKey, lifetime.Token);
+                        availableModels = fetched;
+                        modelLoadError = fetched.Length == 0 ? T("未返回可用模型", "No models returned") : null;
+                    }
+                    catch (Exception ex)
+                    {
+                        availableModels = [];
+                        modelLoadError = ex.Message;
+                    }
+                    finally
+                    {
+                        isLoadingModels = false;
+                        Render();
+                    }
+                };
+                var modelInputGrid = new Grid { ColumnSpacing = 6, Width = 320 };
+                modelInputGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                modelInputGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                modelInputGrid.Children.Add(modelBox);
+                Grid.SetColumn(refreshModelsBtn, 1);
+                modelInputGrid.Children.Add(refreshModelsBtn);
+
                 urlBox.TextChanged += (_, _) =>
                 {
                     var oldHost = HostOf(aiEndpoint);
@@ -505,11 +678,112 @@ public sealed partial class MainWindow
                     {
                         aiKey = "";
                         keyBox.Password = "";
+                        availableModels = [];
+                        modelLoadError = null;
                     }
                     PersistAiDraft();
                 };
                 modelBox.TextChanged += (_, _) => { aiModel = modelBox.Text; PersistAiDraft(); };
                 keyBox.PasswordChanged += (_, _) => { aiKey = keyBox.Password; PersistAiDraft(); };
+
+                var connRows = new List<UIElement>
+                {
+                    SettingRow(T("服务预设", "Provider Preset"), null, presetSeg),
+                    SettingRow("Base URL", null, urlBox),
+                    SettingRow("API Key", null, keyBox),
+                    SettingRow(T("模型名称", "Model Name"), null, modelInputGrid)
+                };
+
+                if (!string.IsNullOrEmpty(modelLoadError))
+                {
+                    connRows.Add(new Border
+                    {
+                        Background = new SolidColorBrush(Color.FromArgb(24, 0xEF, 0x44, 0x44)),
+                        BorderBrush = new SolidColorBrush(Color.FromArgb(72, 0xEF, 0x44, 0x44)),
+                        BorderThickness = new Thickness(1),
+                        CornerRadius = new CornerRadius(8),
+                        Padding = new Thickness(10, 6, 10, 6),
+                        Child = new TextBlock
+                        {
+                            Text = modelLoadError, FontSize = 11,
+                            Foreground = new SolidColorBrush(Color.FromArgb(255, 0xDC, 0x26, 0x26)),
+                            TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true
+                        }
+                    });
+                }
+
+                if (availableModels.Length > 0)
+                {
+                    var filterBox = new TextBox
+                    {
+                        Text = modelFilter,
+                        PlaceholderText = T($"筛选 {availableModels.Length} 个模型…", $"Filter {availableModels.Length} models…"),
+                        FontSize = 11.5, CornerRadius = new CornerRadius(8)
+                    };
+                    var modelsHost = new StackPanel { Spacing = 2 };
+                    void FillModels()
+                    {
+                        modelsHost.Children.Clear();
+                        var q = filterBox.Text.Trim();
+                        var matches = availableModels
+                            .Where(m => q.Length == 0 || m.Contains(q, StringComparison.OrdinalIgnoreCase))
+                            .Take(80).ToArray();
+                        foreach (var m in matches)
+                        {
+                            var modelId = m;
+                            bool active = string.Equals(aiModel, modelId, StringComparison.Ordinal);
+                            var pickBtn = new Button
+                            {
+                                Content = active ? $"{modelId}  ✓" : modelId,
+                                HorizontalAlignment = HorizontalAlignment.Stretch,
+                                HorizontalContentAlignment = HorizontalAlignment.Left,
+                                FontFamily = new FontFamily("Consolas"), FontSize = 11,
+                                Padding = new Thickness(8, 4, 8, 4), CornerRadius = new CornerRadius(6),
+                                BorderThickness = new Thickness(0),
+                                Background = active ? GitXPalette.AccentSoftBrush(dark) : new SolidColorBrush(Colors.Transparent),
+                                Foreground = active ? GitXPalette.AccentBrush(dark) : GitXPalette.TextPrimary(dark)
+                            };
+                            pickBtn.Click += (_, _) =>
+                            {
+                                aiModel = modelId;
+                                modelBox.Text = modelId;
+                                PersistAiDraft();
+                                FillModels();
+                            };
+                            modelsHost.Children.Add(pickBtn);
+                        }
+                        if (matches.Length == 0)
+                            modelsHost.Children.Add(new TextBlock
+                            {
+                                Text = T("无匹配模型", "No matching models"), FontSize = 11,
+                                Foreground = GitXPalette.TextSecondary(dark), Margin = new Thickness(8, 4, 8, 4)
+                            });
+                    }
+                    filterBox.TextChanged += (_, _) => { modelFilter = filterBox.Text; FillModels(); };
+                    FillModels();
+                    connRows.Add(new StackPanel
+                    {
+                        Spacing = 6,
+                        Children =
+                        {
+                            filterBox,
+                            new Border
+                            {
+                                Background = GitXPalette.PillBrush(dark),
+                                BorderBrush = GitXPalette.BorderBrush(dark),
+                                BorderThickness = new Thickness(1),
+                                CornerRadius = new CornerRadius(8),
+                                Padding = new Thickness(4),
+                                Child = new ScrollViewer
+                                {
+                                    MaxHeight = 140,
+                                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                                    Content = modelsHost
+                                }
+                            }
+                        }
+                    });
+                }
 
                 var testRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
                 var testBtn = new Button
@@ -535,7 +809,7 @@ public sealed partial class MainWindow
                     catch (Exception ex)
                     {
                         aiTestOk = false;
-                        aiTestMessage = T($"失败：{ex.Message}", $"Failed: {ex.Message}");
+                        aiTestMessage = ex.Message;
                     }
                     finally
                     {
@@ -550,20 +824,15 @@ public sealed partial class MainWindow
                         aiTestOk ? Color.FromArgb(255, 0x05, 0x96, 0x69) : Color.FromArgb(255, 0xDC, 0x26, 0x26),
                         aiTestOk ? Color.FromArgb(28, 0x10, 0xB9, 0x81) : Color.FromArgb(28, 0xEF, 0x44, 0x44),
                         10.5);
-                    if (badge.Child is TextBlock tb) { tb.MaxWidth = 310; tb.TextTrimming = TextTrimming.CharacterEllipsis; }
+                    if (badge.Child is TextBlock tb) { tb.MaxWidth = 340; tb.TextWrapping = TextWrapping.Wrap; }
                     testRow.Children.Add(badge);
                 }
+                connRows.Add(testRow);
 
                 bodyHost.Children.Add(MakeCard(
                     T("AI 自动生成提交信息", "AI Commit Message Generation"), "\uE945",
                     Color.FromArgb(255, 0x8A, 0x63, 0xF2),
-                    [
-                        SettingRow(T("服务预设", "Provider Preset"), null, presetSeg),
-                        SettingRow("Base URL", null, urlBox),
-                        SettingRow(T("模型名称", "Model Name"), null, modelBox),
-                        SettingRow("API Key", null, keyBox),
-                        testRow
-                    ]));
+                    connRows));
 
                 var promptHeader = new Grid();
                 promptHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });

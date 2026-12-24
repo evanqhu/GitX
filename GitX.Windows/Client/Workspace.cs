@@ -19,11 +19,59 @@ public sealed class WorkspaceState
     public List<string> Groups { get; init; } = [];
     public HashSet<string> CollapsedGroups { get; init; } = [];
     public Assistant Assistant { get; set; } = new();
+    public List<AIProfile> AIProfiles { get; init; } = [];
     public bool CheckUpdates { get; set; } = true;
     public bool AutoRefresh { get; set; } = true;
     public string SkippedVersion { get; set; } = "";
     public string Theme { get; set; } = "Default";
     public string Language { get; set; } = "";
+
+    public AIProfile? CurrentAIProfile() => AIProfiles.FirstOrDefault(p =>
+        string.Equals(p.Endpoint, Assistant.Endpoint.Trim(), StringComparison.Ordinal)
+        && string.Equals(p.Model, Assistant.Model.Trim(), StringComparison.Ordinal)
+        && string.Equals(p.ApiKey, Assistant.ApiKey.Trim(), StringComparison.Ordinal));
+
+    public string SuggestedAIProfileName()
+    {
+        if (!Uri.TryCreate(Assistant.Endpoint.Trim(), UriKind.Absolute, out var uri) || string.IsNullOrEmpty(uri.Host))
+            return "";
+        var host = uri.Host;
+        if (!AIProfiles.Any(p => string.Equals(p.Name, host, StringComparison.OrdinalIgnoreCase))) return host;
+        int n = 2;
+        while (AIProfiles.Any(p => string.Equals(p.Name, $"{host} ({n})", StringComparison.OrdinalIgnoreCase))) n++;
+        return $"{host} ({n})";
+    }
+
+    public void SaveAIProfile(string name)
+    {
+        var trimmed = name.Trim();
+        if (trimmed.Length == 0 || string.IsNullOrWhiteSpace(Assistant.Endpoint) || string.IsNullOrWhiteSpace(Assistant.Model)) return;
+        var profile = new AIProfile(trimmed, Assistant.Endpoint.Trim(), Assistant.Model.Trim(), Assistant.ApiKey.Trim());
+        var idx = AIProfiles.FindIndex(p => string.Equals(p.Name, trimmed, StringComparison.OrdinalIgnoreCase));
+        if (idx >= 0) AIProfiles[idx] = profile;
+        else AIProfiles.Add(profile);
+    }
+
+    public void SelectAIProfile(AIProfile profile)
+    {
+        Assistant = new Assistant
+        {
+            Endpoint = profile.Endpoint,
+            Model = profile.Model,
+            ApiKey = profile.ApiKey,
+            Prompt = Assistant.Prompt
+        };
+    }
+
+    public void DeleteAIProfile(string name)
+    {
+        var current = CurrentAIProfile();
+        if (current != null && string.Equals(current.Name, name, StringComparison.OrdinalIgnoreCase))
+        {
+            Assistant = new Assistant { Endpoint = "", Model = "", ApiKey = "", Prompt = Assistant.Prompt };
+        }
+        AIProfiles.RemoveAll(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
+    }
 
     public void AddGroup(string name)
     {
