@@ -5,6 +5,21 @@ import Testing
 
 @MainActor
 struct AISettingsLayoutTests {
+    @Test func modelPickerKeepsTheSearchFieldVisibleAndLimitsTheListToSevenRows() {
+        let models = (1...100).map { "provider/long-model-name-\($0)" }
+        for scheme in [ColorScheme.light, .dark] {
+            for count in [0, 1, 7, 100] {
+                let picker = AIModelPicker(models: Array(models.prefix(count)), loading: false,
+                                           selection: models[0], select: { _ in })
+                    .environment(\.colorScheme, scheme)
+                let size = NSHostingView(rootView: picker).fittingSize
+                #expect(size.width == 382)
+                #expect(size.height > 75 && size.height <= 302)
+                if count >= 7 { #expect(size.height == 301) }
+            }
+        }
+    }
+
     @Test func longNamesFitTheSettingsCardInBothLanguagesAndThemes() {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

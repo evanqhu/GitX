@@ -609,11 +609,7 @@ struct SettingsView: View {
                     .scrollContentBackground(.hidden)
                     .frame(height: 132)
                     .padding(10)
-                    .background(GitXTheme.subtleFill(scheme: scheme), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(GitXTheme.cardBorder(scheme: scheme), lineWidth: 1)
-                    }
+                    .glassFieldSurface()
                     .onChange(of: store.settings.aiConfig.systemPrompt) { _, _ in
                         store.saveSettings()
                     }
@@ -724,11 +720,7 @@ private struct SettingsInputRow<Field: View>: View {
             field
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)
-                .background(GitXTheme.subtleFill(scheme: scheme), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(GitXTheme.cardBorder(scheme: scheme), lineWidth: 1)
-                }
+                .glassFieldSurface()
         }
     }
 }

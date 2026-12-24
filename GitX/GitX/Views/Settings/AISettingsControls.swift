@@ -5,7 +5,6 @@ private let aiAccent = GitXTheme.accentColor(for: 5)
 struct AIProfileRow: View {
     @Environment(AppStore.self) private var store
     @Environment(\.appLanguage) private var lang
-    @Environment(\.colorScheme) private var scheme
     @State private var choosing = false
     @State private var naming = false
     @State private var name = ""
@@ -25,7 +24,7 @@ struct AIProfileRow: View {
                                 : lang.t("选择已保存的配置", "Choose a saved profile"),
                            presented: $choosing)
                 .disabled(store.settings.aiProfiles.isEmpty)
-                .popover(isPresented: $choosing, arrowEdge: .bottom) { profileList }
+                .popover(isPresented: $choosing, arrowEdge: .bottom) { profileList.glassPopoverSurface() }
             if current == nil {
                 Button {
                     name = store.settings.suggestedAIProfileName
@@ -35,7 +34,7 @@ struct AIProfileRow: View {
                 }
                 .buttonStyle(GlassSecondaryButtonStyle(tint: aiAccent, size: .compact))
                 .disabled(config.validEndpoint == nil || config.model.isEmpty)
-                .popover(isPresented: $naming, arrowEdge: .bottom) { nameEditor }
+                .popover(isPresented: $naming, arrowEdge: .bottom) { nameEditor.glassPopoverSurface() }
             } else {
                 Button {
                     store.settings.startNewAIProfile()
@@ -78,8 +77,7 @@ struct AIProfileRow: View {
                 .font(.system(size: 13, weight: .semibold))
             TextField(lang.t("配置名称", "Profile name"), text: $name)
                 .textFieldStyle(.plain)
-                .padding(9)
-                .background(GitXTheme.subtleFill(scheme: scheme), in: RoundedRectangle(cornerRadius: 9))
+                .modifier(GlassMenuSearchField(focused: false))
             Text(replacing
                  ? lang.t("已有同名配置，更新后将替换原配置。", "Updating will replace the existing profile with this name.")
                  : lang.t("保存服务地址、API Key 和当前模型。", "Save the endpoint, API key and selected model."))
@@ -122,15 +120,10 @@ struct AIProfileRow: View {
 
 struct AIModelRow: View {
     @Environment(\.appLanguage) private var lang
-    @Environment(\.colorScheme) private var scheme
     @Binding var selection: String
     let list: AIModelList
     let refresh: () -> Void
     @State private var choosing = false
-    @State private var search = ""
-    @FocusState private var searching: Bool
-
-    private var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -139,8 +132,12 @@ struct AIModelRow: View {
                            placeholder: list.loading ? lang.t("正在加载模型…", "Loading models…")
                               : lang.t("选择或输入模型 ID", "Select or enter a model ID"),
                            presented: $choosing)
-                .popover(isPresented: $choosing, arrowEdge: .bottom) { modelList }
-                .onChange(of: choosing) { _, open in if !open { search = "" } }
+                .popover(isPresented: $choosing, arrowEdge: .bottom) {
+                    AIModelPicker(models: list.models, loading: list.loading, selection: selection) { model in
+                        selection = model
+                        choosing = false
+                    }
+                }
             if list.loading {
                 ProgressView().controlSize(.small).frame(width: 28, height: 28)
             } else {
@@ -150,12 +147,28 @@ struct AIModelRow: View {
             }
         }
     }
+}
 
-    private var modelList: some View {
-        let matches = list.models.filter { query.isEmpty || $0.localizedCaseInsensitiveContains(query) }
-        return VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 7) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+struct AIModelPicker: View {
+    let models: [String]
+    let loading: Bool
+    let selection: String
+    let select: (String) -> Void
+
+    @Environment(\.appLanguage) private var lang
+    @State private var search = ""
+    @State private var hoveredModel: String?
+    @FocusState private var searching: Bool
+
+    private var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        let matches = models.filter { query.isEmpty || $0.localizedCaseInsensitiveContains(query) }
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(searching ? aiAccent : Color.secondary)
                 TextField(lang.t("搜索或输入模型 ID", "Search or enter a model ID"), text: $search)
                     .textFieldStyle(.plain)
                     .focused($searching)
@@ -165,43 +178,75 @@ struct AIModelRow: View {
                         else if let match = matches.first { select(match) }
                         else if !query.isEmpty { select(query) }
                     }
+                if !search.isEmpty {
+                    Button {
+                        search = ""
+                        searching = true
+                    } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(lang.t("清空搜索", "Clear search"))
+                }
             }
-            .font(.system(size: 12))
-            .padding(.horizontal, 10)
-            .frame(height: 31)
-            .background(GitXTheme.subtleFill(scheme: scheme), in: RoundedRectangle(cornerRadius: 9))
+            .modifier(GlassMenuSearchField(focused: searching))
 
             if !matches.isEmpty {
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(spacing: 2) {
                             ForEach(matches, id: \.self) { model in
-                                AIChoiceRow(title: model, selected: model == selection) { select(model) }
+                                option(model)
                             }
                         }
                     }
-                    .frame(height: min(224, CGFloat(matches.count) * 32))
+                    .scrollContentBackground(.hidden)
+                    .frame(height: min(238, CGFloat(matches.count) * 34) - 2)
                     .onAppear { proxy.scrollTo(selection, anchor: .center) }
                     .onChange(of: search) { _, _ in
                         if let first = matches.first { proxy.scrollTo(first, anchor: .top) }
                     }
                 }
             } else if query.isEmpty {
-                Text(list.loading ? lang.t("正在加载模型…", "Loading models…")
+                Text(loading ? lang.t("正在加载模型…", "Loading models…")
                      : lang.t("暂无可选模型，可在上方输入模型 ID。", "No models available. Enter a model ID above."))
                     .font(.system(size: 11.5)).foregroundStyle(.secondary).padding(7)
             }
-            if !query.isEmpty && !list.models.contains(query) {
-                AIChoiceRow(title: lang.t("使用「\(query)」", "Use “\(query)”"), selected: false) { select(query) }
+            if !query.isEmpty && !models.contains(query) {
+                option(query, label: lang.t("使用「\(query)」", "Use “\(query)”"))
             }
         }
         .frame(width: 360)
-        .padding(10)
+        .padding(11)
+        .glassPopoverSurface()
     }
 
-    private func select(_ model: String) {
-        selection = model
-        choosing = false
+    private func option(_ model: String, label: String? = nil) -> some View {
+        let selected = model == selection
+        let hovered = hoveredModel == model
+        return Button { select(model) } label: {
+            HStack(spacing: 8) {
+                Text(verbatim: label ?? model)
+                    .font(.system(size: 12.5, weight: selected ? .semibold : .regular))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 4)
+                if selected {
+                    GlassMenuCheckmark()
+                }
+            }
+            .padding(.horizontal, 11)
+            .frame(height: 32)
+            .background { GlassMenuHighlight(hovered: hovered, selected: selected) }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(model)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .onHover { inside in
+            if inside { hoveredModel = model }
+            else if hoveredModel == model { hoveredModel = nil }
+        }
     }
 }
 
@@ -220,7 +265,6 @@ private struct AIChoiceButton: View {
     let value: String?
     let placeholder: String
     @Binding var presented: Bool
-    @Environment(\.colorScheme) private var scheme
     @State private var hovered = false
 
     var body: some View {
@@ -239,11 +283,7 @@ private struct AIChoiceButton: View {
             .font(.system(size: 12, weight: .medium))
             .padding(.horizontal, 10)
             .frame(maxWidth: .infinity, minHeight: 31)
-            .background(GitXTheme.subtleFill(scheme: scheme), in: RoundedRectangle(cornerRadius: 10))
-            .overlay {
-                RoundedRectangle(cornerRadius: 10)
-                    .strokeBorder(presented || hovered ? aiAccent.opacity(0.55) : GitXTheme.cardBorder(scheme: scheme))
-            }
+            .glassFieldSurface(border: presented || hovered ? aiAccent.opacity(0.55) : nil)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -259,7 +299,6 @@ private struct AIChoiceRow: View {
     let selected: Bool
     let action: () -> Void
     @State private var hovered = false
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         Button(action: action) {
@@ -273,18 +312,17 @@ private struct AIChoiceRow: View {
                 .lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 4)
                 if selected {
-                    Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(aiAccent)
+                    GlassMenuCheckmark()
                 }
             }
             .padding(.horizontal, 10)
             .frame(height: detail == nil ? 30 : 46)
-            .background(selected ? aiAccent.opacity(scheme == .dark ? 0.24 : 0.12)
-                        : hovered ? GitXTheme.subtleFill(scheme: scheme) : Color.clear,
-                        in: RoundedRectangle(cornerRadius: 8))
+            .background { GlassMenuHighlight(hovered: hovered, selected: selected) }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .onHover { hovered = $0 }
     }
 }
