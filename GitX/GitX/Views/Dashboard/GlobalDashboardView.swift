@@ -392,24 +392,22 @@ private struct DashboardRepoCardView: View {
         .onTapGesture {
             session.selectedDestination = .repository(repo.id)
         }
-        .contextMenu {
-            Button(lang.t("设置项目图标...", "Set Project Icon...")) {
+        .glassActions {
+            Button(lang.t("设置项目图标...", "Set Project Icon..."), systemImage: "photo") {
                 store.chooseRepositoryIconPanel(for: repo.id)
             }
             if repo.iconFileName != nil {
-                Button(lang.t("恢复默认图标", "Reset to Default Icon")) {
+                Button(lang.t("恢复默认图标", "Reset to Default Icon"), systemImage: "arrow.counterclockwise") {
                     store.resetRepositoryIcon(for: repo.id)
                 }
             }
             Divider()
-            Button(lang.t("在 Finder 中显示", "Reveal in Finder")) {
+            Button(lang.t("在 Finder 中显示", "Reveal in Finder"), systemImage: "folder") {
                 store.openInFinder(repo)
             }
-            Button(lang.t("在终端中打开", "Open in Terminal")) {
-                store.openInTerminal(repo)
-            }
+            RepositoryExternalAppActions(store: store, path: repo.path)
             Divider()
-            Button(lang.t("从列表移除", "Remove from List"), role: .destructive) {
+            Button(lang.t("从列表移除", "Remove from List"), systemImage: "minus.circle", role: .destructive) {
                 store.removeRepository(repo.id)
             }
         }
@@ -422,12 +420,14 @@ private struct DashboardRepoCardView: View {
                     quickIcon("folder", help: "Finder") {
                         store.openInFinder(repo)
                     }
-                    quickIcon("terminal", help: lang.t("终端", "Terminal")) {
-                        store.openInTerminal(repo)
+                    if store.installedRepositoryApps.contains(where: { $0.app == .terminal }) {
+                        quickIcon("terminal", help: lang.t("终端", "Terminal")) {
+                            store.openInTerminal(repo)
+                        }
                     }
                 }
                 .padding(4)
-                .background(.ultraThinMaterial, in: Capsule())
+                .glassFloatingSurface(in: Capsule())
                 .padding(8)
                 .transition(.opacity)
             }
@@ -547,17 +547,17 @@ private struct DashboardCompactRepoRow: View {
         .onTapGesture {
             session.selectedDestination = .repository(repo.id)
         }
-        .contextMenu {
-            Button(lang.t("设置项目图标...", "Set Project Icon...")) {
+        .glassActions {
+            Button(lang.t("设置项目图标...", "Set Project Icon..."), systemImage: "photo") {
                 store.chooseRepositoryIconPanel(for: repo.id)
             }
             if repo.iconFileName != nil {
-                Button(lang.t("恢复默认图标", "Reset to Default Icon")) {
+                Button(lang.t("恢复默认图标", "Reset to Default Icon"), systemImage: "arrow.counterclockwise") {
                     store.resetRepositoryIcon(for: repo.id)
                 }
             }
             Divider()
-            Button(lang.t("从列表移除", "Remove from List"), role: .destructive) {
+            Button(lang.t("从列表移除", "Remove from List"), systemImage: "minus.circle", role: .destructive) {
                 store.removeRepository(repo.id)
             }
         }

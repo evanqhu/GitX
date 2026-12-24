@@ -12,6 +12,8 @@ struct SettingsView: View {
     @State private var testResultText: String?
     @State private var testSucceeded = false
     @State private var isTestingAI = false
+    @State private var modelList = AIModelList()
+    @State private var modelRefresh = 0
 
     private enum SettingsTab: String, CaseIterable, Identifiable {
         case general
@@ -96,6 +98,9 @@ struct SettingsView: View {
         .frame(width: 620, height: 520)
         .background(SettingsWindowConfigurator(themeMode: store.settings.themeMode))
         .animation(.spring(response: 0.28, dampingFraction: 0.86), value: selectedTab)
+        .onChange(of: store.settings.aiConfig) { _, _ in
+            testResultText = nil
+        }
         .task {
             gitPathText = await GitRunner.shared.gitPath ?? ""
             gitVersionText = await GitRunner.shared.versionString()
@@ -456,7 +461,8 @@ struct SettingsView: View {
 
     private var aiContent: some View {
         @Bindable var bindableStore = store
-        let aiTint = Color(hex: 0x8A63F2)
+        let aiTint = GitXTheme.accentColor(for: 5)
+        let request = AIModelRequest(store.settings.aiConfig, refresh: modelRefresh)
 
         return VStack(alignment: .leading, spacing: 14) {
             // Card 1: AI Commit Message Generation
@@ -477,6 +483,8 @@ struct SettingsView: View {
                         }
                 }
 
+                AIProfileRow()
+
                 // Service Preset Row
                 HStack(spacing: 12) {
                     Text(lang.t("服务预设", "Provider Preset"))
@@ -489,9 +497,9 @@ struct SettingsView: View {
                             get: { store.settings.aiConfig.preset },
                             set: { newPreset in
                                 withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                                    guard store.settings.aiConfig.preset != newPreset else { return }
                                     store.settings.aiConfig.preset = newPreset
-                                    store.settings.aiConfig.baseURL = newPreset.defaultBaseURL
-                                    store.settings.aiConfig.model = newPreset.defaultModel
+                                    store.settings.aiConfig.editBaseURL(newPreset == .custom ? "" : newPreset.defaultBaseURL)
                                     store.saveSettings()
                                 }
                             }
@@ -506,28 +514,36 @@ struct SettingsView: View {
                 // Styled Input Fields
                 VStack(spacing: 10) {
                     SettingsInputRow(label: "Base URL") {
-                        TextField("http://localhost:11434/v1", text: $bindableStore.settings.aiConfig.baseURL)
+                        TextField("http://localhost:11434/v1", text: Binding(
+                            get: { store.settings.aiConfig.baseURL },
+                            set: { store.settings.aiConfig.editBaseURL($0); store.saveSettings() }
+                        ))
                             .textFieldStyle(.plain)
                             .font(.system(size: 12, design: .monospaced))
-                            .onChange(of: store.settings.aiConfig.baseURL) { _, _ in store.saveSettings() }
-                    }
-
-                    SettingsInputRow(label: lang.t("模型名称", "Model Name")) {
-                        TextField(store.settings.aiConfig.preset.defaultModel, text: $bindableStore.settings.aiConfig.model)
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 12, design: .monospaced))
-                            .onChange(of: store.settings.aiConfig.model) { _, _ in store.saveSettings() }
                     }
 
                     SettingsInputRow(label: "API Key") {
                         SecureField(
                             lang.t("Ollama 本地可留空", "Optional for local Ollama"),
-                            text: $bindableStore.settings.aiConfig.apiKey
+                            text: Binding(
+                                get: { store.settings.aiConfig.apiKey },
+                                set: { store.settings.aiConfig.editAPIKey($0); store.saveSettings() }
+                            )
                         )
                         .textFieldStyle(.plain)
                         .font(.system(size: 12, design: .monospaced))
-                        .onChange(of: store.settings.aiConfig.apiKey) { _, _ in store.saveSettings() }
                     }
+
+                    AIModelRow(selection: Binding(
+                        get: { store.settings.aiConfig.model },
+                        set: { store.settings.aiConfig.model = $0; store.saveSettings() }
+                    ), list: modelList) {
+                        modelRefresh += 1
+                    }
+                }
+
+                if let error = modelList.error {
+                    aiErrorDetails(error)
                 }
 
                 cardDivider
@@ -551,18 +567,21 @@ struct SettingsView: View {
                         }
                     }
                     .buttonStyle(GlassPrimaryButtonStyle(accentIndex: 5, size: .regular))
-                    .disabled(isTestingAI)
+                    .disabled(isTestingAI || store.settings.aiConfig.model.isEmpty || store.settings.aiConfig.validEndpoint == nil)
 
-                    if let testResultText {
+                    if testSucceeded, let testResultText {
                         StatusBadgePill(
                             text: testResultText,
-                            icon: testSucceeded ? "checkmark.circle.fill" : "exclamationmark.triangle.fill",
-                            tint: testSucceeded ? Color(hex: 0x10B981) : Color(hex: 0xEF4444)
+                            icon: "checkmark.circle.fill",
+                            tint: Color(hex: 0x10B981)
                         )
-                        .lineLimit(2)
                     }
 
                     Spacer()
+                }
+
+                if !testSucceeded, let testResultText {
+                    aiErrorDetails(testResultText)
                 }
             }
             .glassCard(cornerRadius: 18, padding: 16)
@@ -590,20 +609,34 @@ struct SettingsView: View {
                     .scrollContentBackground(.hidden)
                     .frame(height: 132)
                     .padding(10)
-                    .background(GitXTheme.subtleFill(scheme: scheme), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(GitXTheme.cardBorder(scheme: scheme), lineWidth: 1)
-                    }
+                    .glassFieldSurface()
                     .onChange(of: store.settings.aiConfig.systemPrompt) { _, _ in
                         store.saveSettings()
                     }
             }
             .glassCard(cornerRadius: 18, padding: 16)
         }
+        .task(id: request) {
+            await modelList.load(request)
+        }
     }
 
     // MARK: - Helpers
+
+    private func aiErrorDetails(_ message: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .accessibilityHidden(true)
+            Text(verbatim: message)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+        }
+        .font(.system(size: 12, weight: .medium))
+        .foregroundStyle(Color(hex: 0xEF4444))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .background(Color(hex: 0xEF4444).opacity(0.13), in: RoundedRectangle(cornerRadius: 10))
+    }
 
     private var cardDivider: some View {
         Rectangle()
@@ -629,15 +662,18 @@ struct SettingsView: View {
     }
 
     private func testAIConnection() async {
+        let config = store.settings.aiConfig
         isTestingAI = true
         testResultText = nil
         testSucceeded = false
         defer { isTestingAI = false }
         do {
-            let reply = try await AICommitService.testConnection(config: store.settings.aiConfig)
+            let reply = try await AICommitService.testConnection(config: config)
+            guard config == store.settings.aiConfig else { return }
             testSucceeded = true
             testResultText = lang.t("连接成功：\(reply.prefix(40))", "Connected: \(reply.prefix(40))")
         } catch {
+            guard config == store.settings.aiConfig else { return }
             testSucceeded = false
             testResultText = lang.t("失败：\(error.localizedDescription)", "Failed: \(error.localizedDescription)")
         }
@@ -684,11 +720,7 @@ private struct SettingsInputRow<Field: View>: View {
             field
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)
-                .background(GitXTheme.subtleFill(scheme: scheme), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(GitXTheme.cardBorder(scheme: scheme), lineWidth: 1)
-                }
+                .glassFieldSurface()
         }
     }
 }
