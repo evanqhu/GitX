@@ -424,6 +424,22 @@ try
     groupState.DeleteGroup("Utilities");
     Check(groupState.Groups.Count == 0 && gp.Group == "" && groupState.CollapsedGroups.Count == 0,
         "delete group clears group assignment and collapsed state");
+    var clProject = new Project { Root = compareRoot };
+    var clFile = new Change("src/app.cs", null, 'M', false);
+    clProject.AddList("feature");
+    clProject.Assign(clFile, "feature");
+    clProject.Drafts["feature"] = "feat: wip";
+    clProject.CollapsedLists.Add("feature");
+    clProject.RenameList("feature", "backend");
+    Check(clProject.Lists.Contains("backend") && !clProject.Lists.Contains("feature")
+        && clProject.GroupOf(clFile) == "backend"
+        && clProject.Drafts.GetValueOrDefault("backend") == "feat: wip"
+        && clProject.CollapsedLists.Contains("backend"),
+        "rename changelist migrates assignments, drafts and collapsed state");
+    clProject.DeleteList("backend");
+    Check(clProject.Lists.Count == 0 && clProject.GroupOf(clFile) == ""
+        && clProject.Drafts.Count == 0 && clProject.CollapsedLists.Count == 0,
+        "delete changelist resets assignments and clears metadata");
     var okSummary = await Repository.QuickSummary(compareRoot, token);
     var missingSummary = await Repository.QuickSummary(Path.Combine(compareRoot, "does-not-exist"), token);
     Check(okSummary.Available && okSummary.Branch == "main" && okSummary.DirtyCount == 1

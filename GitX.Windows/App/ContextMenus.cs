@@ -33,9 +33,10 @@ public sealed partial class MainWindow
         SidebarScroll.ContextFlyout = sidebarMenu;
         SidebarPanel.ContextFlyout = sidebarMenu;
 
-        var filesMenu = new MenuFlyout();
-        filesMenu.Opening += (_, _) => BuildFilesContextMenu(filesMenu);
-        Files.ContextFlyout = filesMenu;
+        var blankChangesMenu = new MenuFlyout();
+        blankChangesMenu.Opening += (_, _) => BuildChangesBlankMenu(blankChangesMenu);
+        ChangesScroll.ContextFlyout = blankChangesMenu;
+        ChangesListHost.ContextFlyout = blankChangesMenu;
 
         var historyMenu = new MenuFlyout();
         historyMenu.Opening += (_, _) => BuildHistoryContextMenu(historyMenu);
@@ -116,16 +117,57 @@ public sealed partial class MainWindow
         });
     }
 
-    private void BuildFilesContextMenu(MenuFlyout menu)
+    private void BuildChangesBlankMenu(MenuFlyout menu)
     {
         menu.Items.Clear();
         if (repo == null || snapshot == null) return;
-        if (Files.SelectedItem is not FileItem item)
+        Entry(menu, T("新建更改列表…", "New changelist…"), () => CreateChangelistDialog());
+        Entry(menu, T("展开全部分组", "Expand all groups"), () => SetAllChangelistsCollapsed(false));
+        Entry(menu, T("折叠全部分组", "Collapse all groups"), () => SetAllChangelistsCollapsed(true));
+        var canStage = snapshot.Changes.Any(c => !c.Conflict && !c.Staged && !ActiveProject.IsProtected(c));
+        var canUnstage = snapshot.Changes.Any(c => !c.Conflict && c.Staged);
+        if (canStage || canUnstage)
         {
-            Entry(menu, T("刷新", "Refresh"), () => Load(repo));
-            return;
+            menu.Items.Add(new MenuFlyoutSeparator());
+            if (canStage)
+                Entry(menu, T("暂存全部文件", "Stage all files"), () => StageChangesBatchAsync(snapshot.Changes, true));
+            if (canUnstage)
+                Entry(menu, T("取消暂存全部文件", "Unstage all files"), () => StageChangesBatchAsync(snapshot.Changes, false));
         }
-        var c = item.Value;
+        menu.Items.Add(new MenuFlyoutSeparator());
+        Entry(menu, T("刷新", "Refresh"), () => Load(repo));
+    }
+
+    private void BuildChangelistGroupMenu(MenuFlyout menu, string key, Change[] items, bool isCustomList, bool isProtected)
+    {
+        menu.Items.Clear();
+        if (repo == null || snapshot == null) return;
+        if (!isProtected && items.Length > 0)
+        {
+            Entry(menu, T("只提交此变更列表…", "Commit this changelist…"), () => CommitSpecificListAsync(key));
+            if (items.Any(c => !c.Conflict && !c.Staged))
+                Entry(menu, T("暂存此组全部文件", "Stage all in list"), () => StageChangesBatchAsync(items, true));
+            if (items.Any(c => !c.Conflict && c.Staged))
+                Entry(menu, T("取消暂存此组全部文件", "Unstage all in list"), () => StageChangesBatchAsync(items, false));
+        }
+        if (items.Length > 0)
+            Entry(menu, T("导出此组补丁…", "Export list patch…"), () => ExportListPatchAsync(key));
+        if (menu.Items.Count > 0) menu.Items.Add(new MenuFlyoutSeparator());
+        Entry(menu, T("新建更改列表…", "New changelist…"), () => CreateChangelistDialog());
+        if (isCustomList)
+        {
+            Entry(menu, T("重命名变更列表…", "Rename changelist…"), () => RenameChangelistDialog(key));
+            Entry(menu, T("删除变更列表", "Delete changelist"), () => DeleteChangelistDialog(key));
+        }
+        menu.Items.Add(new MenuFlyoutSeparator());
+        Entry(menu, T("展开全部分组", "Expand all groups"), () => SetAllChangelistsCollapsed(false));
+        Entry(menu, T("折叠全部分组", "Collapse all groups"), () => SetAllChangelistsCollapsed(true));
+    }
+
+    private void BuildFileContextMenu(MenuFlyout menu, Change c)
+    {
+        menu.Items.Clear();
+        if (repo == null || snapshot == null) return;
         if (c.Conflict)
         {
             Entry(menu, T("逐块解决冲突…", "Resolve conflict blocks…"), ResolveBlocks);
@@ -153,7 +195,30 @@ public sealed partial class MainWindow
                 await Load(repo);
             });
         }
-        Entry(menu, T("移动到变更分组…", "Move to changelist…"), Assign);
+
+        var moveSub = new MenuFlyoutSubItem { Text = T("移动到变更分组", "Move to changelist") };
+        var currentGroup = ActiveProject.GroupOf(c);
+        void AddMoveTarget(string targetKey, string label)
+        {
+            var item = new MenuFlyoutItem { Text = label + (currentGroup == targetKey ? "  ✓" : "") };
+            item.Click += (_, _) =>
+            {
+                ActiveProject.Assign(c, targetKey);
+                Save();
+                Populate();
+            };
+            moveSub.Items.Add(item);
+        }
+        AddMoveTarget("", ListName(""));
+        foreach (var listName in ActiveProject.Lists.Where(l => l.Length > 0 && l != Project.Protected))
+            AddMoveTarget(listName, listName);
+        AddMoveTarget(Project.Protected, ListName(Project.Protected));
+        moveSub.Items.Add(new MenuFlyoutSeparator());
+        var createAndMove = new MenuFlyoutItem { Text = T("新建更改列表并移动…", "New changelist and move…") };
+        createAndMove.Click += async (_, _) => await Execute(() => CreateChangelistDialog(c));
+        moveSub.Items.Add(createAndMove);
+        menu.Items.Add(moveSub);
+
         Entry(menu, ActiveProject.IsProtected(c) ? T("取消不提交保护", "Unprotect file") : T("设为不提交保护", "Protect (do not commit)"), () =>
         {
             ActiveProject.Assign(c, ActiveProject.IsProtected(c) ? "" : Project.Protected);
@@ -190,6 +255,10 @@ public sealed partial class MainWindow
             OpenInExplorer(Path.Combine(repo.Root, c.Path), selectFile: true);
             return Task.CompletedTask;
         });
+        menu.Items.Add(new MenuFlyoutSeparator());
+        Entry(menu, T("新建更改列表…", "New changelist…"), () => CreateChangelistDialog());
+        Entry(menu, T("展开全部分组", "Expand all groups"), () => SetAllChangelistsCollapsed(false));
+        Entry(menu, T("折叠全部分组", "Collapse all groups"), () => SetAllChangelistsCollapsed(true));
     }
 
     private void BuildHistoryContextMenu(MenuFlyout menu)

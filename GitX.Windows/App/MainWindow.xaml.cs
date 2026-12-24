@@ -28,7 +28,9 @@ public sealed partial class MainWindow : Window
     private bool commitTreeMode;
     private string topMode = "dashboard"; // "dashboard" | "stats" | "workspace"
     private string workspaceTab = "history"; // "changes" | "history" | "branches" | "stats"
+    private string changesViewMode = "changelists"; // "changelists" | "staging"
     private string branchSubTab = "local"; // "local" | "stash" | "tag" | "worktree" | "remote"
+    private Change? selectedChange;
     private bool showingHistory => topMode == "workspace" && workspaceTab == "history";
     private bool IsDark => Shell.RequestedTheme == ElementTheme.Dark
         || (Shell.RequestedTheme == ElementTheme.Default && Application.Current.RequestedTheme == ApplicationTheme.Dark);
@@ -112,6 +114,9 @@ public sealed partial class MainWindow : Window
         TabBranchesBtn.Content = T("分支贮藏", "Branches");
         TabStatsBtn.Content = T("仓库统计", "Stats");
         ToggleBranchDrawerBtn.Content = T("分支栏", "Refs");
+        TabChangelistsBtn.Content = T("变更列表", "Changelists");
+        TabStagingBtn.Content = T("暂存区", "Staging");
+        ToolTipService.SetToolTip(NewChangelistBtn, T("新建变更列表", "New changelist"));
 
         Filter.PlaceholderText = T("筛选文件或分组…", "Filter files or lists…");
         HistoryFilter.PlaceholderText = T("搜索提交信息…", "Search commits…");
@@ -218,6 +223,27 @@ public sealed partial class MainWindow : Window
 
         StyleSeg(CommitTabChangedBtn, !commitTreeMode);
         StyleSeg(CommitTabTreeBtn, commitTreeMode);
+        StyleSeg(TabChangelistsBtn, changesViewMode == "changelists");
+        StyleSeg(TabStagingBtn, changesViewMode == "staging");
+    }
+
+    private void TabChangelistsClicked(object sender, RoutedEventArgs args)
+    {
+        changesViewMode = "changelists";
+        UpdateNavButtonStyles();
+        if (snapshot != null) RenderChangesList();
+    }
+
+    private void TabStagingClicked(object sender, RoutedEventArgs args)
+    {
+        changesViewMode = "staging";
+        UpdateNavButtonStyles();
+        if (snapshot != null) RenderChangesList();
+    }
+
+    private async void NewChangelistClicked(object sender, RoutedEventArgs args)
+    {
+        if (repo != null) await Execute(() => CreateChangelistDialog());
     }
 
     private void ToggleSidebarClicked(object sender, RoutedEventArgs args)
@@ -314,14 +340,14 @@ public sealed partial class MainWindow : Window
 
     private async void PreviewHistoryClicked(object sender, RoutedEventArgs args)
     {
-        if (repo != null && Files.SelectedItem is FileItem item)
-            await Execute(() => OpenFileHistory(item.Value.Path));
+        if (repo != null && selectedChange != null)
+            await Execute(() => OpenFileHistory(selectedChange.Path));
     }
 
     private async void PreviewBlameClicked(object sender, RoutedEventArgs args)
     {
-        if (repo != null && Files.SelectedItem is FileItem item)
-            await Execute(() => OpenBlame(item.Value.Path));
+        if (repo != null && selectedChange != null)
+            await Execute(() => OpenBlame(selectedChange.Path));
     }
 
     private void PinBaseClicked(object sender, RoutedEventArgs args)
@@ -364,7 +390,8 @@ public sealed partial class MainWindow : Window
         RefreshButton.IsEnabled = enabled && repo != null;
         PullButton.IsEnabled = PushButton.IsEnabled = FetchButton.IsEnabled = StashButton.IsEnabled = enabled && repo != null;
         BranchButton.IsEnabled = CompareQuickButton.IsEnabled = MoreToolsButton.IsEnabled = enabled && repo != null;
-        Message.IsEnabled = Files.IsEnabled = History.IsEnabled = enabled;
+        Message.IsEnabled = History.IsEnabled = enabled;
+        ChangesListHost.IsHitTestVisible = enabled;
         UpdateActions();
     }
 
@@ -474,20 +501,7 @@ public sealed partial class MainWindow : Window
         if (snapshot == null) return;
         updating = true;
         var dark = IsDark;
-
-        string fileQuery = Filter.Text.Trim();
-        bool FileMatches(string s) => s.Contains(fileQuery, StringComparison.OrdinalIgnoreCase);
-        var lastFile = (Files.SelectedItem as FileItem)?.Value;
-        var fileRows = snapshot.Changes
-            .Where(c => FileMatches(c.Label) || FileMatches(ListName(ActiveProject.GroupOf(c))))
-            .OrderBy(ActiveProject.GroupOf).ThenByDescending(c => c.Staged)
-            .Select(c => new FileItem(c, ActiveProject.GroupOf(c), dark)).ToArray();
-        Files.ItemsSource = fileRows;
-        Files.SelectedItem = fileRows.FirstOrDefault(r => r.Value == lastFile)
-            ?? fileRows.FirstOrDefault(r => r.Value.Path == lastFile?.Path) ?? fileRows.FirstOrDefault();
-        bool empty = fileRows.Length == 0;
-        EmptyList.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
-        EmptyList.Text = fileQuery.Length > 0 ? T("没有匹配项", "No matches") : T("工作区干净", "Working tree clean");
+        RenderChangesList();
 
         string histQuery = HistoryFilter.Text.Trim();
         bool HistMatches(string s) => s.Contains(histQuery, StringComparison.OrdinalIgnoreCase);
@@ -514,11 +528,6 @@ public sealed partial class MainWindow : Window
         updating = false;
         ShowSelection();
         ShowSelectedCommitDetails();
-    }
-
-    private void SelectionChanged(object sender, SelectionChangedEventArgs args)
-    {
-        if (!updating && snapshot != null) ShowSelection();
     }
 
     private void HistorySelectionChanged(object sender, SelectionChangedEventArgs args)
@@ -689,7 +698,7 @@ public sealed partial class MainWindow : Window
         preview = null;
         Lines.ItemsSource = null;
         DiffScroll.ChangeView(0, 0, null, true);
-        var change = (Files.SelectedItem as FileItem)?.Value;
+        var change = selectedChange;
         PreviewTitle.Text = change?.Label ?? T("差异预览", "Diff preview");
         PreviewHistoryBtn.IsEnabled = PreviewBlameBtn.IsEnabled = change != null && !change.Conflict;
         if (repo == null || change == null)
@@ -720,7 +729,7 @@ public sealed partial class MainWindow : Window
     private void UpdateActions()
     {
         if (snapshot == null) return;
-        var change = (Files.SelectedItem as FileItem)?.Value;
+        var change = selectedChange;
         StageButton.Content = change?.Staged == true ? T("取消暂存", "Unstage") : T("暂存", "Stage");
         StageButton.IsEnabled = !busy && change is { Conflict: false };
         int count = snapshot.Changes.Count(c => c.Staged);
@@ -734,10 +743,11 @@ public sealed partial class MainWindow : Window
 
     private async void StageClicked(object sender, RoutedEventArgs args)
     {
-        if (repo == null || Files.SelectedItem is not FileItem selected) return;
+        if (repo == null || selectedChange == null) return;
+        var target = selectedChange;
         await Execute(async () =>
         {
-            await repo.ToggleStage(selected.Value);
+            await repo.ToggleStage(target);
             await Load(repo);
         });
     }

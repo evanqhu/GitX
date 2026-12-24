@@ -305,7 +305,9 @@ public sealed partial class MainWindow
                 repo = null;
                 snapshot = null;
                 commits = [];
-                History.ItemsSource = Files.ItemsSource = Lines.ItemsSource = CommitDiffLines.ItemsSource = null;
+                History.ItemsSource = Lines.ItemsSource = CommitDiffLines.ItemsSource = null;
+                selectedChange = null;
+                ChangesListHost.Children.Clear();
                 CommitFilesList.Items.Clear();
                 RepoPath.Text = "";
                 Title = "GitX";
