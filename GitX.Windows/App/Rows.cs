@@ -20,7 +20,7 @@ public sealed partial class MainWindow
             : Value.Code == '?' ? T("未跟踪", "Untracked") : T("未暂存", "Unstaged");
     }
 
-    public sealed record LogItem(Commit Value, double LaneSpacing)
+    public sealed record LogItem(Commit Value, double LaneSpacing, double GraphWidth, bool Dark)
     {
         public string Subject => Value.Subject;
         public string ShortHash => Value.ShortHash;
@@ -68,25 +68,88 @@ public sealed partial class MainWindow
         var row = item.Value;
         double midY = 18;
         double fullH = 36;
-        double X(int lane) => 10 + lane * item.LaneSpacing;
+        canvas.Width = item.GraphWidth;
+        canvas.Clip = new RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, item.GraphWidth, fullH) };
+        double X(int lane) => 12 + lane * item.LaneSpacing;
         SolidColorBrush Ink(int index) => new(GitXPalette.GraphColors[Math.Abs(index) % GitXPalette.GraphColors.Length]);
+        var cardBg = GitXPalette.CardBrush(item.Dark);
+
         void Draw(Edge edge, double y1, double y2)
         {
-            canvas.Children.Add(new Line
+            var x1 = X(edge.From);
+            var x2 = X(edge.To);
+            var brush = Ink(edge.Color);
+            if (edge.From == edge.To)
             {
-                X1 = X(edge.From), Y1 = y1, X2 = X(edge.To), Y2 = y2,
-                Stroke = Ink(edge.Color), StrokeThickness = 2
-            });
+                canvas.Children.Add(new Line
+                {
+                    X1 = x1, Y1 = y1, X2 = x2, Y2 = y2,
+                    Stroke = brush, StrokeThickness = 2,
+                    StrokeStartLineCap = PenLineCap.Round,
+                    StrokeEndLineCap = PenLineCap.Round
+                });
+            }
+            else
+            {
+                var mid = (y1 + y2) / 2.0;
+                var figure = new PathFigure { StartPoint = new Windows.Foundation.Point(x1, y1), IsClosed = false };
+                figure.Segments.Add(new BezierSegment
+                {
+                    Point1 = new Windows.Foundation.Point(x1, mid),
+                    Point2 = new Windows.Foundation.Point(x2, mid),
+                    Point3 = new Windows.Foundation.Point(x2, y2)
+                });
+                var geom = new PathGeometry();
+                geom.Figures.Add(figure);
+                canvas.Children.Add(new Microsoft.UI.Xaml.Shapes.Path
+                {
+                    Data = geom,
+                    Stroke = brush,
+                    StrokeThickness = 2,
+                    StrokeStartLineCap = PenLineCap.Round,
+                    StrokeEndLineCap = PenLineCap.Round
+                });
+            }
         }
+
         if (item.LaneSpacing > 0)
         {
             foreach (var e in row.Through) Draw(e, 0, fullH);
             foreach (var e in row.Incoming) Draw(e, 0, midY);
             foreach (var e in row.Outgoing) Draw(e, midY, fullH);
         }
-        var dot = new Ellipse { Width = 9, Height = 9, Fill = Ink(row.Color) };
-        Canvas.SetLeft(dot, X(row.Lane) - 4.5);
-        Canvas.SetTop(dot, midY - 4.5);
-        canvas.Children.Add(dot);
+
+        double cx = X(row.Lane);
+        if (row.Outgoing.Length > 1)
+        {
+            var halo = new Ellipse { Width = 13, Height = 13, Fill = cardBg };
+            Canvas.SetLeft(halo, cx - 6.5);
+            Canvas.SetTop(halo, midY - 6.5);
+            canvas.Children.Add(halo);
+
+            var ring = new Ellipse
+            {
+                Width = 11, Height = 11,
+                Fill = cardBg,
+                Stroke = Ink(row.Color),
+                StrokeThickness = 2.5
+            };
+            Canvas.SetLeft(ring, cx - 5.5);
+            Canvas.SetTop(ring, midY - 5.5);
+            canvas.Children.Add(ring);
+        }
+        else
+        {
+            var dot = new Ellipse
+            {
+                Width = 10, Height = 10,
+                Fill = Ink(row.Color),
+                Stroke = cardBg,
+                StrokeThickness = 2
+            };
+            Canvas.SetLeft(dot, cx - 5);
+            Canvas.SetTop(dot, midY - 5);
+            canvas.Children.Add(dot);
+        }
     }
 }

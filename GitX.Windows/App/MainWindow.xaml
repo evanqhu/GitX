@@ -330,7 +330,7 @@
                                         <Border Grid.Row="1" Background="{ThemeResource GitXPillBrush}" CornerRadius="7" Padding="10,5">
                                             <Grid ColumnSpacing="8">
                                                 <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="64"/>
+                                                    <ColumnDefinition x:Name="ColGraphCol" Width="88"/>
                                                     <ColumnDefinition Width="*"/>
                                                     <ColumnDefinition Width="82"/>
                                                     <ColumnDefinition Width="120"/>
@@ -344,17 +344,25 @@
                                             </Grid>
                                         </Border>
                                         <ListView x:Name="History" Grid.Row="2" SelectionChanged="HistorySelectionChanged">
+                                            <ListView.ItemContainerStyle>
+                                                <Style TargetType="ListViewItem">
+                                                    <Setter Property="MinHeight" Value="36"/>
+                                                    <Setter Property="Padding" Value="8,0,8,0"/>
+                                                    <Setter Property="Margin" Value="0"/>
+                                                    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                                </Style>
+                                            </ListView.ItemContainerStyle>
                                             <ListView.ItemTemplate>
                                                 <DataTemplate>
-                                                    <Grid Height="34" ColumnSpacing="8">
+                                                    <Grid Height="36" ColumnSpacing="8">
                                                         <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="64"/>
+                                                            <ColumnDefinition Width="Auto"/>
                                                             <ColumnDefinition Width="*"/>
                                                             <ColumnDefinition Width="82"/>
                                                             <ColumnDefinition Width="120"/>
                                                             <ColumnDefinition Width="92"/>
                                                         </Grid.ColumnDefinitions>
-                                                        <Canvas DataContextChanged="GraphChanged" Height="34" Width="64"/>
+                                                        <Canvas DataContextChanged="GraphChanged" Height="36" Width="{Binding GraphWidth}"/>
                                                         <TextBlock Grid.Column="1" Text="{Binding Subject}" FontSize="12.5" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
                                                         <TextBlock Grid.Column="2" Text="{Binding ShortHash}" FontFamily="Consolas" FontSize="11.5" Foreground="{ThemeResource GitXTextSecondaryBrush}" VerticalAlignment="Center"/>
                                                         <TextBlock Grid.Column="3" Text="{Binding Author}" FontSize="12" Foreground="{ThemeResource GitXTextSecondaryBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>

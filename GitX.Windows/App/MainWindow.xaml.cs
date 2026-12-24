@@ -492,11 +492,22 @@ public sealed partial class MainWindow : Window
         string histQuery = HistoryFilter.Text.Trim();
         bool HistMatches(string s) => s.Contains(histQuery, StringComparison.OrdinalIgnoreCase);
         string? lastCommit = (History.SelectedItem as LogItem)?.Value.Hash;
-        int lastLane = commits.Select(c => c.Lane).DefaultIfEmpty(0).Max();
-        double spacing = histQuery.Length == 0 ? Math.Min(11, 44.0 / Math.Max(1, lastLane)) : 0;
+        int maxLane = 0;
+        foreach (var c in commits)
+        {
+            if (c.Lane > maxLane) maxLane = c.Lane;
+            foreach (var e in c.Through) { if (e.From > maxLane) maxLane = e.From; if (e.To > maxLane) maxLane = e.To; }
+            foreach (var e in c.Incoming) { if (e.From > maxLane) maxLane = e.From; if (e.To > maxLane) maxLane = e.To; }
+            foreach (var e in c.Outgoing) { if (e.From > maxLane) maxLane = e.From; if (e.To > maxLane) maxLane = e.To; }
+        }
+        double graphWidth = histQuery.Length == 0 ? Math.Clamp(24 + (maxLane + 1) * 14, 68, 168) : 32;
+        double spacing = histQuery.Length == 0
+            ? (maxLane <= 0 ? 14 : Math.Clamp((graphWidth - 24.0) / maxLane, 11.0, 15.0))
+            : 0;
+        ColGraphCol.Width = new GridLength(graphWidth);
         var histRows = commits
             .Where(c => HistMatches(c.Subject) || HistMatches(c.Author) || HistMatches(c.Hash))
-            .Select(c => new LogItem(c, spacing)).ToArray();
+            .Select(c => new LogItem(c, spacing, graphWidth, dark)).ToArray();
         History.ItemsSource = histRows;
         History.SelectedItem = histRows.FirstOrDefault(r => r.Value.Hash == lastCommit) ?? histRows.FirstOrDefault();
 
