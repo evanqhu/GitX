@@ -919,10 +919,12 @@ struct HeroKPITile: View {
 
 struct GradientHeroBanner<HeaderAccessory: View, Content: View>: View {
     let accentIndex: Int
+    var cornerRadius: CGFloat = 22
     @ViewBuilder let headerAccessory: HeaderAccessory
     @ViewBuilder let content: Content
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         VStack(alignment: .leading, spacing: 14) {
             headerAccessory
             content
@@ -930,11 +932,11 @@ struct GradientHeroBanner<HeaderAccessory: View, Content: View>: View {
         .padding(20)
         .background {
             ZStack {
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                shape
                     .fill(GitXTheme.accentGradient(for: accentIndex))
 
                 // Subtle glossy sheen
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                shape
                     .fill(
                         LinearGradient(
                             colors: [Color.white.opacity(0.22), Color.clear, Color.black.opacity(0.10)],
@@ -951,7 +953,7 @@ struct GradientHeroBanner<HeaderAccessory: View, Content: View>: View {
             )
         }
         .overlay {
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
+            shape
                 .strokeBorder(Color.white.opacity(0.28), lineWidth: 1)
         }
     }
