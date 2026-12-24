@@ -388,6 +388,23 @@ try
         && singleFileDiff.Any(l => l.Kind == "addition" && l.Text == "topic line")
         && singleFileDiff.All(l => l.Text != "common.txt"),
         "list commit files and preview single commit file diff");
+    var groupState = new WorkspaceState();
+    groupState.AddGroup("Tools");
+    var gp = groupState.Remember(compareRoot);
+    gp.Group = "Tools";
+    groupState.CollapsedGroups.Add("Tools");
+    groupState.RenameGroup("Tools", "Utilities");
+    Check(groupState.Groups.Contains("Utilities") && !groupState.Groups.Contains("Tools")
+        && gp.Group == "Utilities" && groupState.CollapsedGroups.Contains("Utilities"),
+        "rename group updates projects and collapsed state");
+    groupState.DeleteGroup("Utilities");
+    Check(groupState.Groups.Count == 0 && gp.Group == "" && groupState.CollapsedGroups.Count == 0,
+        "delete group clears group assignment and collapsed state");
+    var okSummary = await Repository.QuickSummary(compareRoot, token);
+    var missingSummary = await Repository.QuickSummary(Path.Combine(compareRoot, "does-not-exist"), token);
+    Check(okSummary.Available && okSummary.Branch == "main" && okSummary.DirtyCount == 1
+        && okSummary.LastSubject == "main diverges" && !missingSummary.Available,
+        "quick summary reports branch, dirty count, commit and missing path");
     using var cancelled = new CancellationTokenSource();
     cancelled.Cancel();
     try { await repo.History(cancelled.Token); throw new Exception("Expected cancellation"); }

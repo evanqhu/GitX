@@ -84,6 +84,8 @@ public sealed partial class MainWindow
         Entry(addMenu, T("新建仓库…", "Initialize repository…"), () => CreateRepository(false));
         Entry(addMenu, T("扫描目录…", "Scan folder…"), Scan);
         Entry(addMenu, T("导入 Sourcetree 书签…", "Import Sourcetree…"), Import);
+        Entry(addMenu, T("新建分组…", "New group…"), () => CreateGroupDialog());
+        addMenu.Items.Add(new MenuFlyoutSeparator());
         Entry(addMenu, T("新建窗口  Ctrl+N", "New window  Ctrl+N"), () => NewWindow());
         AddRepoBtn.Flyout = addMenu;
 
@@ -370,8 +372,7 @@ public sealed partial class MainWindow
         var found = await Task.Run(() => WorkspaceState.Scan(root).ToList());
         foreach (var path in found) State.Remember(path);
         Save();
-        RenderSidebar();
-        if (topMode == "dashboard") RenderDashboard();
+        await RefreshDashboardDataAsync(true);
         Notice.Text = T($"找到 {found.Count} 个仓库", $"Found {found.Count} repositories");
         await Library();
     }
@@ -388,8 +389,7 @@ public sealed partial class MainWindow
             if (value.Group.Length == 0) value.Group = group;
         }
         Save();
-        RenderSidebar();
-        if (topMode == "dashboard") RenderDashboard();
+        await RefreshDashboardDataAsync(true);
         await Library();
     }
 

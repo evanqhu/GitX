@@ -53,7 +53,7 @@ public sealed partial class MainWindow
             addItems();
         }
 
-        Button DrawerItem(string text, bool active, Func<Task> action, Color? dot = null)
+        Button DrawerItem(string text, bool active, Func<Task> action, Color? dot = null, MenuFlyout? contextMenu = null)
         {
             var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
             if (dot != null)
@@ -73,9 +73,10 @@ public sealed partial class MainWindow
             {
                 Content = row, HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Left,
-                Padding = new Thickness(8, 5, 8, 5), CornerRadius = new CornerRadius(7),
+                Padding = new Thickness(8, 4, 8, 4), CornerRadius = new CornerRadius(7),
                 BorderThickness = new Thickness(0),
-                Background = active ? GitXPalette.ChangeSoftBrush('A', dark) : new SolidColorBrush(Colors.Transparent)
+                Background = active ? GitXPalette.ChangeSoftBrush('A', dark) : new SolidColorBrush(Colors.Transparent),
+                ContextFlyout = contextMenu
             };
             btn.Click += async (_, _) => await Execute(action);
             return btn;
@@ -86,9 +87,24 @@ public sealed partial class MainWindow
             foreach (var b in locals.Take(20))
             {
                 bool current = snapshot?.Branch == b;
-                BranchDrawerHost.Children.Add(DrawerItem(b, current, () =>
-                    current ? Task.CompletedTask : RunGit(() => repo.Action("switch", b)),
-                    current ? GitXPalette.ChangeColor('A', dark) : null));
+                var name = b;
+                var m = new MenuFlyout();
+                if (!current)
+                {
+                    Entry(m, T("切换到此分支", "Switch to branch"), () => RunGit(() => repo.Action("switch", name)));
+                    Entry(m, T("合并到当前分支", "Merge into current"), () => RunGit(() => repo.Action("merge", name)));
+                }
+                Entry(m, T("与当前分支对比", "Compare with current"), () =>
+                    ShowCompareResult(new CompareEndpoint("branch", snapshot?.Branch ?? "HEAD", snapshot?.Branch ?? "HEAD"),
+                        new CompareEndpoint("branch", name, name), true));
+                if (!current)
+                {
+                    m.Items.Add(new MenuFlyoutSeparator());
+                    Entry(m, T("删除已合并分支", "Delete merged branch"), () => RunGit(() => repo.Action("delete", name)));
+                }
+                BranchDrawerHost.Children.Add(DrawerItem(name, current, () =>
+                    current ? Task.CompletedTask : RunGit(() => repo.Action("switch", name)),
+                    current ? GitXPalette.ChangeColor('A', dark) : null, m));
             }
         }, () => CreateRef(T("新建分支", "New branch"), "create"));
 
@@ -98,8 +114,23 @@ public sealed partial class MainWindow
             {
                 bool current = string.Equals(t.Path, repo.Root, StringComparison.OrdinalIgnoreCase);
                 var label = (t.Locked ? "🔒 " : "") + t.Branch;
-                BranchDrawerHost.Children.Add(DrawerItem(label, current, () => Switch(t.Path),
-                    GitXPalette.AccentBrush(dark).Color));
+                var tree = t;
+                var m = new MenuFlyout();
+                if (!current) Entry(m, T("打开工作树", "Open worktree"), () => Switch(tree.Path));
+                Entry(m, T("在资源管理器中打开", "Show in Explorer"), () => { OpenInExplorer(tree.Path, false); return Task.CompletedTask; });
+                if (!tree.Main)
+                {
+                    Entry(m, tree.Locked ? T("解锁工作树", "Unlock") : T("锁定工作树", "Lock"),
+                        () => RunGit(() => repo.ManageTree(tree, tree.Locked ? "unlock" : "lock")));
+                    m.Items.Add(new MenuFlyoutSeparator());
+                    Entry(m, T("移除工作树", "Remove"), async () =>
+                    {
+                        if (await Ask(T("确认移除整个工作树目录？", "Remove the worktree directory?"), Note(tree.Path)))
+                            await RunGit(() => repo.ManageTree(tree, "remove"));
+                    });
+                }
+                BranchDrawerHost.Children.Add(DrawerItem(label, current, () => Switch(tree.Path),
+                    GitXPalette.AccentBrush(dark).Color, m));
             }
         }, NewTree);
 
@@ -115,20 +146,45 @@ public sealed partial class MainWindow
                 return;
             }
             foreach (var s in stashes.Take(10))
-                BranchDrawerHost.Children.Add(DrawerItem(s, false, () => RunGit(() => repo.Action("apply", s))));
+            {
+                var stash = s;
+                var m = new MenuFlyout();
+                Entry(m, T("应用贮藏 (Apply)", "Apply"), () => RunGit(() => repo.Action("apply", stash)));
+                Entry(m, T("弹出贮藏 (Pop)", "Pop"), () => RunGit(() => repo.Action("pop", stash)));
+                m.Items.Add(new MenuFlyoutSeparator());
+                Entry(m, T("丢弃贮藏 (Drop)", "Drop"), () => RunGit(() => repo.Action("drop", stash)));
+                BranchDrawerHost.Children.Add(DrawerItem(stash, false, () => RunGit(() => repo.Action("apply", stash)), null, m));
+            }
         }, () => CreateRef(T("贮藏全部（含未跟踪）", "Stash all including untracked"), "stash"));
 
         Section(T("远程分支", "Remotes"), remotes.Length, () =>
         {
             foreach (var r in remotes.Take(15))
-                BranchDrawerHost.Children.Add(DrawerItem(r, false, () => RunGit(() => repo.Action("track", r))));
+            {
+                var remoteRef = r;
+                var m = new MenuFlyout();
+                Entry(m, T("检出并跟踪", "Track branch"), () => RunGit(() => repo.Action("track", remoteRef)));
+                Entry(m, T("与当前分支对比", "Compare with current"), () =>
+                    ShowCompareResult(new CompareEndpoint("branch", snapshot?.Branch ?? "HEAD", snapshot?.Branch ?? "HEAD"),
+                        new CompareEndpoint("remote", remoteRef, remoteRef), true));
+                BranchDrawerHost.Children.Add(DrawerItem(remoteRef, false, () => RunGit(() => repo.Action("track", remoteRef)), null, m));
+            }
         });
 
         Section(T("标签", "Tags"), tags.Length, () =>
         {
             foreach (var tag in tags.Take(15))
-                BranchDrawerHost.Children.Add(DrawerItem(tag, false, () =>
-                    OpenComparePicker()));
+            {
+                var tagName = tag;
+                var m = new MenuFlyout();
+                Entry(m, T("推送至 origin", "Push to origin"), () => RunGit(() => repo.Action("publish", tagName)));
+                Entry(m, T("与当前工作区对比", "Compare vs working tree"), () =>
+                    ShowCompareResult(new CompareEndpoint("tag", tagName, tagName),
+                        CompareEndpoint.WorkingTree(T("当前工作区", "Working tree")), false));
+                m.Items.Add(new MenuFlyoutSeparator());
+                Entry(m, T("删除本地标签", "Delete local tag"), () => RunGit(() => repo.Action("untag", tagName)));
+                BranchDrawerHost.Children.Add(DrawerItem(tagName, false, () => OpenComparePicker(), null, m));
+            }
         }, () => CreateRef(T("新建标签", "New tag"), "tag"));
     }
 

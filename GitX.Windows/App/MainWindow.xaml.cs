@@ -60,9 +60,11 @@ public sealed partial class MainWindow : Window
         }
         catch { }
         InitializeWorkspace();
+        AttachContextMenus();
         ApplyTitleBarColors();
         Localize();
         SetTopMode("dashboard");
+        _ = RefreshDashboardDataAsync();
         Closed += (_, _) => { lifetime.Cancel(); preview?.Cancel(); commitPreview?.Cancel(); StopWatching(); SaveDraft(); Save(); };
     }
 
@@ -192,13 +194,19 @@ public sealed partial class MainWindow : Window
             }
         }
 
-        GlobalOverviewBtn.Background = topMode == "dashboard" ? GitXPalette.AccentSoftBrush(dark) : GitXPalette.PillBrush(dark);
-        GlobalOverviewBtn.Foreground = topMode == "dashboard" ? GitXPalette.AccentBrush(dark) : GitXPalette.TextPrimary(dark);
-        GlobalOverviewBtn.BorderBrush = topMode == "dashboard" ? GitXPalette.AccentBrush(dark) : GitXPalette.BorderBrush(dark);
+        var overviewActive = topMode == "dashboard";
+        GlobalOverviewBtn.Background = overviewActive ? GitXPalette.AccentBrush(dark) : GitXPalette.PillBrush(dark);
+        GlobalOverviewBtn.Foreground = overviewActive ? new SolidColorBrush(Colors.White) : GitXPalette.TextPrimary(dark);
+        GlobalOverviewBtn.BorderBrush = overviewActive ? GitXPalette.AccentBrush(dark) : GitXPalette.BorderBrush(dark);
+        OverviewCountPill.Background = overviewActive
+            ? new SolidColorBrush(Color.FromArgb(64, 255, 255, 255))
+            : new SolidColorBrush(dark ? Color.FromArgb(40, 255, 255, 255) : Color.FromArgb(20, 0, 0, 0));
+        OverviewCountText.Foreground = overviewActive ? new SolidColorBrush(Colors.White) : GitXPalette.TextSecondary(dark);
 
-        GlobalStatsBtn.Background = topMode == "stats" ? GitXPalette.ChangeSoftBrush('A', dark) : GitXPalette.PillBrush(dark);
-        GlobalStatsBtn.Foreground = topMode == "stats" ? GitXPalette.ChangeBrush('A', dark) : GitXPalette.TextPrimary(dark);
-        GlobalStatsBtn.BorderBrush = topMode == "stats" ? GitXPalette.ChangeBrush('A', dark) : GitXPalette.BorderBrush(dark);
+        var statsActive = topMode == "stats";
+        GlobalStatsBtn.Background = statsActive ? GitXPalette.ChangeBrush('A', dark) : GitXPalette.PillBrush(dark);
+        GlobalStatsBtn.Foreground = statsActive ? new SolidColorBrush(Colors.White) : GitXPalette.TextPrimary(dark);
+        GlobalStatsBtn.BorderBrush = statsActive ? GitXPalette.ChangeBrush('A', dark) : GitXPalette.BorderBrush(dark);
 
         StyleSeg(TabChangesBtn, topMode == "workspace" && workspaceTab == "changes");
         StyleSeg(TabHistoryBtn, topMode == "workspace" && workspaceTab == "history");
@@ -402,7 +410,13 @@ public sealed partial class MainWindow : Window
         RepoName.Text = displayName;
         RepoBranchText.Text = status.Branch;
         RepoPath.Text = repo.Root;
-        int total = status.Changes.Select(c => c.Path).Distinct().Count();
+        var total = status.Changes.Select(c => c.Path).Distinct().Count();
+        repoSummaries[repo.Root] = new RepoSummary(repo.Root, true, status.Branch, total,
+            status.Changes.Count(c => c.Conflict),
+            repoSummaries.GetValueOrDefault(repo.Root)?.Ahead ?? 0,
+            repoSummaries.GetValueOrDefault(repo.Root)?.Behind ?? 0,
+            log.FirstOrDefault()?.Subject ?? "",
+            log.FirstOrDefault()?.Timestamp ?? 0);
         TabChangesBtn.Content = T($"文件状态 ({total})", $"Changes ({total})");
         TabHistoryBtn.Content = T($"提交历史 ({log.Length})", $"History ({log.Length})");
         var dark = IsDark;
