@@ -379,6 +379,15 @@ try
     Check(parsedCompare.Length == 2 && parsedCompare[0].OldPath == "old.txt" && parsedCompare[0].Path == "new.txt"
         && parsedCompare[0].Additions == 2 && parsedCompare[0].Deletions == 1 && parsedCompare[1].IsBinary,
         "parse NUL-delimited numstat and name-status rename/binary");
+    var topicCommit = (await cmpRepo.History(token)).First(c => c.Subject == "topic changes");
+    var commitFiles = await cmpRepo.CommitFiles(topicCommit.Hash, token);
+    var singleFileDiff = await cmpRepo.PreviewCommitFile(topicCommit.Hash, "topic.txt", token: token);
+    Check(commitFiles.Any(f => f.Path == "topic.txt" && f.Additions == 1)
+        && commitFiles.Any(f => f.Path == "renamed-common.txt" && f.Status == "R" && f.OldPath == "common.txt")
+        && commitFiles.Any(f => f.Path == "asset.bin" && f.IsBinary)
+        && singleFileDiff.Any(l => l.Kind == "addition" && l.Text == "topic line")
+        && singleFileDiff.All(l => l.Text != "common.txt"),
+        "list commit files and preview single commit file diff");
     using var cancelled = new CancellationTokenSource();
     cancelled.Cancel();
     try { await repo.History(cancelled.Token); throw new Exception("Expected cancellation"); }
