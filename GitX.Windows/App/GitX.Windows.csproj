@@ -7,18 +7,27 @@
     <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\GitX.ico</ApplicationIcon>
     <Platforms>x64</Platforms>
     <PlatformTarget>x64</PlatformTarget>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <UseWinUI>true</UseWinUI>
+    <EnableMsixTooling>true</EnableMsixTooling>
     <WindowsPackageType>None</WindowsPackageType>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <SelfContained>true</SelfContained>
+    <PublishSingleFile>false</PublishSingleFile>
+    <PublishTrimmed>false</PublishTrimmed>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>GitX.Desktop</RootNamespace>
     <AssemblyName>GitX</AssemblyName>
   </PropertyGroup>
+  <ItemGroup>
+    <Manifest Include="$(ApplicationManifest)" />
+    <Content Include="Assets\GitX.ico" CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../Client/GitX.Client.csproj" />
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.2" />
@@ -29,7 +38,7 @@
     <BridgePath>$(RepoRoot)/.build/win-x64/$(Configuration)/GitXBridge.exe</BridgePath>
   </PropertyGroup>
   <ItemGroup>
-    <Content Include="$(BridgePath)" Link="GitXBridge.exe" CopyToOutputDirectory="PreserveNewest"
+    <Content Include="$(BridgePath)" Link="bridge\GitXBridge.exe" CopyToOutputDirectory="PreserveNewest"
              CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <Target Name="BuildGitXBridge" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)' != 'true'">

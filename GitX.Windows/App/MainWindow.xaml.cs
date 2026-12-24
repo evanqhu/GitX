@@ -28,11 +28,21 @@ public sealed partial class MainWindow : Window
     {
         InitializeComponent();
         Title = "GitX";
-        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000) && MicaController.IsSupported())
+        try
         {
-            SystemBackdrop = new MicaBackdrop();
-            Shell.Background = null;
+            var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "GitX.ico");
+            if (File.Exists(iconPath)) AppWindow.SetIcon(iconPath);
         }
+        catch { }
+        try
+        {
+            if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000) && MicaController.IsSupported())
+            {
+                SystemBackdrop = new MicaBackdrop();
+                Shell.Background = null;
+            }
+        }
+        catch { }
         InitializeWorkspace();
         Localize();
         Closed += (_, _) => { lifetime.Cancel(); preview?.Cancel(); StopWatching(); SaveDraft(); Save(); };
@@ -48,6 +58,7 @@ public sealed partial class MainWindow : Window
         ToolTipService.SetToolTip(RefreshButton, T("刷新 (F5)", "Refresh (F5)"));
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(RefreshButton, T("刷新", "Refresh"));
         Filter.PlaceholderText = T("筛选文件或提交", "Filter files or commits");
+        StatusTab.Text = T("文件状态", "Changes");
         HistoryTab.Text = T("提交历史", "History");
         Message.PlaceholderText = T("提交说明", "Commit message");
         Notice.Text = T("打开仓库  Ctrl+O     刷新  F5", "Open  Ctrl+O     Refresh  F5");

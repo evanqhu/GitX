@@ -22,6 +22,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
 OutputDir={#OutputDir}
 OutputBaseFilename=GitX-v{#AppVersion}-Windows-x64
+SetupIconFile=App\Assets\GitX.ico
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
@@ -33,14 +34,14 @@ UninstallDisplayIcon={app}\GitX.exe
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
-Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\GitX"; Filename: "{app}\GitX.exe"
-Name: "{autodesktop}\GitX"; Filename: "{app}\GitX.exe"; Tasks: desktopicon
+Name: "{autoprograms}\GitX"; Filename: "{app}\GitX.exe"; IconFilename: "{app}\GitX.exe"
+Name: "{autodesktop}\GitX"; Filename: "{app}\GitX.exe"; IconFilename: "{app}\GitX.exe"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\GitX.exe"; Description: "{cm:LaunchProgram,GitX}"; Flags: nowait postinstall skipifsilent

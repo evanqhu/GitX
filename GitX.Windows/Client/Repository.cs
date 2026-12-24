@@ -63,7 +63,8 @@ public sealed partial class Repository
     private Repository(string path, string? bridgePath)
     {
         Root = Path.GetFullPath(path);
-        bridge = bridgePath ?? Path.Combine(AppContext.BaseDirectory, "GitXBridge.exe");
+        var isolated = Path.Combine(AppContext.BaseDirectory, "bridge", "GitXBridge.exe");
+        bridge = bridgePath ?? (File.Exists(isolated) ? isolated : Path.Combine(AppContext.BaseDirectory, "GitXBridge.exe"));
     }
 
     public static async Task<Repository> Open(string path, CancellationToken token, string? bridgePath = null)

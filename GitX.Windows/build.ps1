@@ -25,10 +25,21 @@ try {
     if ($Package -and (Test-Path $out)) {
         Remove-Item -Path $out -Recurse -Force
     }
-    dotnet publish GitX.Windows/App/GitX.Windows.csproj -c $Configuration -p:Platform=x64 "-p:Version=$version" "-p:AssemblyVersion=$version.0" "-p:FileVersion=$version.0" -o $out
+    dotnet publish GitX.Windows/App/GitX.Windows.csproj -c $Configuration -r win-x64 --self-contained true -p:Platform=x64 -p:PublishTrimmed=false -p:PublishSingleFile=false "-p:Version=$version" "-p:AssemblyVersion=$version.0" "-p:FileVersion=$version.0" -o $out
     if ($LASTEXITCODE -ne 0) { throw 'WinUI build failed' }
-    $bridge = Join-Path $out 'GitXBridge.exe'
-    if (!(Test-Path $bridge) -or !(Test-Path "$out/GitX.exe")) { throw 'Missing executable' }
+
+    $bridgeDir = Join-Path $out 'bridge'
+    $bridge = Join-Path $bridgeDir 'GitXBridge.exe'
+    $required = @(
+        (Join-Path $out 'GitX.exe'),
+        $bridge,
+        (Join-Path $out 'resources.pri'),
+        (Join-Path $out 'Microsoft.UI.Xaml.dll'),
+        (Join-Path $out 'Assets/GitX.ico')
+    )
+    foreach ($item in $required) {
+        if (!(Test-Path $item)) { throw "Missing required publish output: $item" }
+    }
     dotnet run --project GitX.Windows/Tests -c $Configuration -- $bridge
     if ($LASTEXITCODE -ne 0) { throw 'GitX integration tests failed' }
 
@@ -38,13 +49,50 @@ try {
             Select-Object -First 1)
         if ($swiftRuntime) {
             $swiftRuntime = $swiftRuntime.Trim('"')
-            Write-Host "Bundling Swift runtime DLLs from: $swiftRuntime"
-            Copy-Item -Path (Join-Path $swiftRuntime '*.dll') -Destination $out -Force
+            Write-Host "Bundling Swift runtime DLLs into isolated bridge directory: $swiftRuntime -> $bridgeDir"
+            Copy-Item -Path (Join-Path $swiftRuntime '*.dll') -Destination $bridgeDir -Force
             dotnet run --project GitX.Windows/Tests -c $Configuration -- $bridge
             if ($LASTEXITCODE -ne 0) { throw 'GitX integration tests failed with bundled Swift runtime' }
         }
         else {
             Write-Warning 'swiftCore.dll was not found on PATH; installer may require Swift runtime on clean machines.'
+        }
+
+        Write-Host 'Running Windows startup smoke test...'
+        $crashLog = Join-Path $env:LOCALAPPDATA 'GitX/crash.log'
+        if (Test-Path $crashLog) { Remove-Item -Path $crashLog -Force }
+        $prevNoDialog = $env:GITX_NO_ERROR_DIALOG
+        $env:GITX_NO_ERROR_DIALOG = '1'
+        $proc = $null
+        try {
+            $proc = Start-Process -FilePath (Join-Path $out 'GitX.exe') -WorkingDirectory $out -PassThru
+            Start-Sleep -Seconds 4
+            if ($proc.HasExited) {
+                $exitCode = $proc.ExitCode
+                $hexCode = '0x{0:X8}' -f ([uint32]([int64]$exitCode -band 0xFFFFFFFFL))
+                Write-Host "::error::GitX.exe exited prematurely with exit code $exitCode ($hexCode)"
+                if (Test-Path $crashLog) {
+                    Write-Host '--- crash.log ---'
+                    Get-Content -Path $crashLog
+                }
+                try {
+                    Write-Host '--- Application Event Log ---'
+                    Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Level = 1, 2 } -MaxEvents 20 -ErrorAction SilentlyContinue |
+                        Where-Object { $_.Message -match 'GitX' } |
+                        Select-Object -First 5 |
+                        Format-List TimeCreated, ProviderName, Id, Message | Out-String | Write-Host
+                }
+                catch { }
+                throw "Startup smoke test failed (exit code $hexCode)"
+            }
+            Write-Host "Startup smoke test passed (PID $($proc.Id) stayed alive for 4s)."
+        }
+        finally {
+            $env:GITX_NO_ERROR_DIALOG = $prevNoDialog
+            if ($proc -and -not $proc.HasExited) {
+                Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+                Wait-Process -Id $proc.Id -Timeout 5 -ErrorAction SilentlyContinue
+            }
         }
 
         $isccCommand = Get-Command iscc -ErrorAction SilentlyContinue
