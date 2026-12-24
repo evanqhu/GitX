@@ -25,8 +25,8 @@ build/
 .swiftpm/
 Package.resolved
 
-# Local packaging & release artifacts
-doc/GitX/
+# Local docs, packaging & release artifacts
+doc/
 *.dmg
 *.pkg
 *.app

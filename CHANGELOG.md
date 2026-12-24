@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-23
+
+### Added
+
+- **Branch & Revision Compare** — Unified frosted-glass compare sheet supporting local/remote branches, tags, commits, stashes, and working tree, with searchable endpoint pickers, swap direction (`⇄`), Direct (`A..B`) vs. Branch Changes (`A...B`) mode toggle, ahead/behind commit counts, filterable flat/tree changed-files list, changed commits list, and nested File History / Blame inspection.
+- **Inline Two-Commit Comparison (`⌘`-Click)** — Hold `⌘` and click a second commit in History to compare any two commits inline with `Base`/`Target` badges, swap/expand controls, file search, and diff preview, plus **Pin as Compare Base** actions across commits, branches, and tags.
+- **File History** — View the full commit timeline of any tracked file with optional `--follow` rename tracking, commit message search, pagination, **Diff / Source / vs Working** previews (including cross-rename diffs), copy, export, jump to commit, and confirmed single-file restore (working tree only, preserving the index).
+- **Git Blame** — Virtualized `NSTableView`-backed line-by-line attribution with commit-age heat strips, merged contiguous commit blocks, orange `WIP` highlights for uncommitted edits, click-to-highlight matching commits, live search with jump navigation, and a **Blame Previous** stack for walking older revisions.
+- **Historical File Tree Browser** — Toggle between **Changed** and **File Tree** in commit details to browse the complete repository tree at any commit, filter with auto-expand, expand/collapse all directories, preview source or working-tree diff (with binary detection and large-file truncation notice), export, and restore individual files without switching branches.
+
+### Fixed
+
+- Fixed toolbar truncation inside the File History detail pane by keeping the mode switcher at its intrinsic width and compacting secondary actions into icon buttons.
+- Commit history badges now use `--decorate=full` so local branches containing slashes (e.g. `feat/...`) display the local branch icon instead of a remote cloud badge.
+
 ## [0.1.4] - 2026-12-23
 
 ### Changed

@@ -119,10 +119,34 @@ enum GitService {
             if token == "HEAD" {
                 refs.append(GitRef(kind: .head, name: "HEAD"))
             } else if token.hasPrefix("HEAD -> ") {
-                let target = String(token.dropFirst("HEAD -> ".count))
+                var target = String(token.dropFirst("HEAD -> ".count))
+                if target.hasPrefix("refs/heads/") {
+                    target = String(target.dropFirst("refs/heads/".count))
+                }
                 refs.append(GitRef(kind: .head, name: target))
             } else if token.hasPrefix("tag: ") {
-                refs.append(GitRef(kind: .tag, name: String(token.dropFirst("tag: ".count))))
+                var tagName = String(token.dropFirst("tag: ".count))
+                if tagName.hasPrefix("refs/tags/") {
+                    tagName = String(tagName.dropFirst("refs/tags/".count))
+                }
+                refs.append(GitRef(kind: .tag, name: tagName))
+            } else if token.hasPrefix("refs/heads/") {
+                let name = String(token.dropFirst("refs/heads/".count))
+                if !name.isEmpty {
+                    refs.append(GitRef(kind: .localBranch, name: name))
+                }
+            } else if token.hasPrefix("refs/remotes/") {
+                let name = String(token.dropFirst("refs/remotes/".count))
+                if !name.isEmpty {
+                    refs.append(GitRef(kind: .remoteBranch, name: name))
+                }
+            } else if token.hasPrefix("refs/tags/") {
+                let name = String(token.dropFirst("refs/tags/".count))
+                if !name.isEmpty {
+                    refs.append(GitRef(kind: .tag, name: name))
+                }
+            } else if token.hasPrefix("refs/stash") {
+                continue
             } else if token.contains("/") {
                 refs.append(GitRef(kind: .remoteBranch, name: token))
             } else if !token.isEmpty {
@@ -799,7 +823,7 @@ enum GitService {
     ) async throws -> [GitCommit] {
         // %x1e = record separator, %x1f = field separator
         let format = "%H%x1f%h%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%D%x1f%s%x1f%b%x1e"
-        var args = ["log", "--format=\(format)", "-n", "\(limit)", "--skip=\(skip)"]
+        var args = ["log", "--decorate=full", "--format=\(format)", "-n", "\(limit)", "--skip=\(skip)"]
         if topoOrder {
             args.append("--topo-order")
         } else {
@@ -904,9 +928,13 @@ enum GitService {
         return stats
     }
 
-    static func commitFileDiff(at path: String, hash: String, filePath: String) async throws -> [DiffFile] {
+    static func commitFileDiff(at path: String, hash: String, filePath: String, oldPath: String? = nil) async throws -> [DiffFile] {
+        var args = ["show", "--no-color", "--format=", "--unified=3", "-M", hash, "--", filePath]
+        if let oldPath, !oldPath.isEmpty, oldPath != filePath {
+            args.append(oldPath)
+        }
         let result = try await GitRunner.shared.run(
-            args: ["show", "--no-color", "--format=", "--unified=3", hash, "--", filePath],
+            args: args,
             in: path,
             allowFailure: true
         )
@@ -1547,6 +1575,711 @@ enum GitService {
             args: args,
             in: path,
             extraEnvironment: ["GIT_EDITOR": "true", "EDITOR": "true"]
+        )
+    }
+
+    // MARK: - File Inspection (History, Blame, Historical File Tree)
+
+    static func commitInfo(at path: String, hash: String) async throws -> GitCommit? {
+        let format = "%H%x1f%h%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%D%x1f%s%x1f%b%x1e"
+        let result = try await GitRunner.shared.run(
+            args: ["log", "-1", "--decorate=full", "--format=\(format)", hash],
+            in: path,
+            allowFailure: true
+        )
+        guard result.succeeded else { return nil }
+        let records = result.stdout.split(separator: "\u{1e}", omittingEmptySubsequences: true)
+        guard let record = records.first else { return nil }
+        let clean = record.trimmingCharacters(in: .newlines)
+        let fields = clean.split(separator: "\u{1f}", maxSplits: 8, omittingEmptySubsequences: false).map(String.init)
+        guard fields.count >= 8 else { return nil }
+        return GitCommit(
+            hash: fields[0],
+            shortHash: fields[1],
+            parents: fields[2].split(separator: " ").map(String.init),
+            authorName: fields[3],
+            authorEmail: fields[4],
+            authorDate: Date(timeIntervalSince1970: TimeInterval(fields[5]) ?? 0),
+            subject: fields[7],
+            body: fields.count > 8 ? fields[8].trimmingCharacters(in: .whitespacesAndNewlines) : "",
+            refs: parseRefs(fields[6], currentBranch: nil)
+        )
+    }
+
+    static func parseFileHistoryOutput(_ raw: String, fallbackPath: String) -> [FileHistoryEntry] {
+        var entries: [FileHistoryEntry] = []
+        let records = raw.split(separator: "\u{1e}", omittingEmptySubsequences: true)
+        for record in records {
+            let fields = record.split(separator: "\u{1f}", maxSplits: 9, omittingEmptySubsequences: false).map(String.init)
+            guard fields.count >= 9 else { continue }
+            let hash = fields[0].trimmingCharacters(in: .newlines)
+            guard !hash.isEmpty else { continue }
+            let shortHash = fields[1]
+            let parents = fields[2].split(separator: " ").map(String.init)
+            let authorName = fields[3]
+            let authorEmail = fields[4]
+            let timestamp = TimeInterval(fields[5]) ?? 0
+            let refs = parseRefs(fields[6], currentBranch: nil)
+            let subject = fields[7]
+            let body = fields[8].trimmingCharacters(in: .whitespacesAndNewlines)
+
+            let commit = GitCommit(
+                hash: hash,
+                shortHash: shortHash,
+                parents: parents,
+                authorName: authorName,
+                authorEmail: authorEmail,
+                authorDate: Date(timeIntervalSince1970: timestamp),
+                subject: subject,
+                body: body,
+                refs: refs
+            )
+
+            var changeStatus = "M"
+            var previousPath: String? = nil
+            var entryPath = fallbackPath
+
+            if fields.count > 9 {
+                let newlineSet = CharacterSet.newlines
+                let tokens = fields[9]
+                    .split(separator: "\0", omittingEmptySubsequences: false)
+                    .map { $0.trimmingCharacters(in: newlineSet) }
+                    .filter { !$0.isEmpty }
+                if let first = tokens.first {
+                    if (first.hasPrefix("R") || first.hasPrefix("C")) && tokens.count >= 3 {
+                        changeStatus = String(first.prefix(1))
+                        previousPath = tokens[1]
+                        entryPath = tokens[2]
+                    } else if tokens.count >= 2 {
+                        changeStatus = String(first.prefix(1))
+                        entryPath = tokens[1]
+                    }
+                }
+            }
+
+            entries.append(FileHistoryEntry(
+                commit: commit,
+                filePath: entryPath,
+                previousPath: previousPath,
+                changeStatus: changeStatus
+            ))
+        }
+        return entries
+    }
+
+    static func fileHistory(
+        at path: String,
+        filePath: String,
+        revision: String? = nil,
+        searchQuery: String = "",
+        followRenames: Bool = true,
+        limit: Int = 200,
+        skip: Int = 0
+    ) async throws -> [FileHistoryEntry] {
+        let format = "%x1e%H%x1f%h%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%D%x1f%s%x1f%b%x1f"
+        var args = ["log", "--decorate=full", "--format=\(format)", "--name-status", "-M", "-z", "-n", "\(limit)", "--skip=\(skip)"]
+        if followRenames {
+            args.append("--follow")
+        }
+        let trimmedSearch = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedSearch.isEmpty {
+            args.append("-i")
+            args.append("--grep=\(trimmedSearch)")
+        }
+        if let revision, !revision.isEmpty {
+            args.append(revision)
+        }
+        args.append("--")
+        args.append(filePath)
+
+        let result = try await GitRunner.shared.run(args: args, in: path, allowFailure: true)
+        guard result.succeeded else { return [] }
+        let raw = result.stdout
+        return await Task.detached(priority: .userInitiated) {
+            Self.parseFileHistoryOutput(raw, fallbackPath: filePath)
+        }.value
+    }
+
+    static func parseBlamePorcelain(_ raw: String, fallbackPath: String) -> [GitBlameLine] {
+        let uncommittedHash = String(repeating: "0", count: 40)
+        var draftLines: [(
+            commitHash: String,
+            origLine: Int,
+            finalLine: Int,
+            authorName: String,
+            authorEmail: String,
+            authorTime: TimeInterval,
+            summary: String,
+            previousHash: String?,
+            previousPath: String?,
+            filename: String,
+            content: String
+        )] = []
+
+        var currentHash: String? = nil
+        var origLine = 0
+        var finalLine = 0
+        var authorName = ""
+        var authorEmail = ""
+        var authorTime: TimeInterval = 0
+        var summary = ""
+        var previousHash: String? = nil
+        var previousPath: String? = nil
+        var filename = fallbackPath
+
+        func isFortyHex(_ s: Substring) -> Bool {
+            s.count == 40 && s.allSatisfy(\.isHexDigit)
+        }
+
+        for rawLine in raw.split(separator: "\n", omittingEmptySubsequences: false) {
+            if rawLine.hasPrefix("\t") {
+                if let hash = currentHash {
+                    var content = String(rawLine.dropFirst())
+                    if content.hasSuffix("\r") {
+                        content.removeLast()
+                    }
+                    draftLines.append((
+                        commitHash: hash,
+                        origLine: origLine,
+                        finalLine: finalLine,
+                        authorName: authorName,
+                        authorEmail: authorEmail,
+                        authorTime: authorTime,
+                        summary: summary,
+                        previousHash: previousHash,
+                        previousPath: previousPath,
+                        filename: filename,
+                        content: content
+                    ))
+                }
+                currentHash = nil
+                origLine = 0
+                finalLine = 0
+                authorName = ""
+                authorEmail = ""
+                authorTime = 0
+                summary = ""
+                previousHash = nil
+                previousPath = nil
+                filename = fallbackPath
+                continue
+            }
+
+            if rawLine.isEmpty { continue }
+
+            if currentHash == nil {
+                let parts = rawLine.split(separator: " ")
+                if parts.count >= 3, isFortyHex(parts[0]) {
+                    currentHash = String(parts[0])
+                    origLine = Int(parts[1]) ?? 0
+                    finalLine = Int(parts[2]) ?? 0
+                }
+                continue
+            }
+
+            var lineStr = String(rawLine)
+            if lineStr.hasSuffix("\r") {
+                lineStr.removeLast()
+            }
+
+            if lineStr.hasPrefix("author ") {
+                authorName = String(lineStr.dropFirst("author ".count))
+            } else if lineStr.hasPrefix("author-mail ") {
+                var mail = String(lineStr.dropFirst("author-mail ".count))
+                if mail.hasPrefix("<") && mail.hasSuffix(">") && mail.count >= 2 {
+                    mail = String(mail.dropFirst().dropLast())
+                }
+                authorEmail = mail
+            } else if lineStr.hasPrefix("author-time ") {
+                authorTime = TimeInterval(lineStr.dropFirst("author-time ".count)) ?? 0
+            } else if lineStr.hasPrefix("summary ") {
+                summary = String(lineStr.dropFirst("summary ".count))
+            } else if lineStr.hasPrefix("previous ") {
+                let rest = lineStr.dropFirst("previous ".count)
+                let parts = rest.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: false)
+                if parts.count == 2 {
+                    previousHash = String(parts[0])
+                    previousPath = String(parts[1])
+                } else if parts.count == 1 {
+                    previousHash = String(parts[0])
+                    previousPath = nil
+                }
+            } else if lineStr.hasPrefix("filename ") {
+                filename = String(lineStr.dropFirst("filename ".count))
+            }
+            // Ignore boundary, committer-*, author-tz, etc.
+        }
+
+        let committedTimes = draftLines
+            .filter { $0.commitHash != uncommittedHash && $0.authorTime > 0 }
+            .map(\.authorTime)
+        let minTime = committedTimes.min() ?? 0
+        let maxTime = committedTimes.max() ?? 0
+        let timeSpan = maxTime - minTime
+
+        var result: [GitBlameLine] = []
+        result.reserveCapacity(draftLines.count)
+        var prevHash: String? = nil
+
+        for item in draftLines {
+            let isUncommitted = item.commitHash == uncommittedHash
+            let isBlockStart = (prevHash != item.commitHash)
+            prevHash = item.commitHash
+
+            let rank: Double
+            if isUncommitted {
+                rank = 1.0
+            } else if timeSpan > 0 && item.authorTime > 0 {
+                rank = min(1.0, max(0.0, (item.authorTime - minTime) / timeSpan))
+            } else {
+                rank = 1.0
+            }
+
+            result.append(GitBlameLine(
+                commitHash: item.commitHash,
+                shortHash: isUncommitted ? "WIP" : String(item.commitHash.prefix(7)),
+                isUncommitted: isUncommitted,
+                originalLineNumber: item.origLine,
+                finalLineNumber: item.finalLine,
+                authorName: isUncommitted ? L10n.t("未提交", "Uncommitted") : item.authorName,
+                authorEmail: item.authorEmail,
+                authorDate: Date(timeIntervalSince1970: item.authorTime),
+                summary: isUncommitted ? L10n.t("工作区尚未提交的修改", "Not committed yet") : item.summary,
+                previousCommitHash: item.previousHash,
+                previousFilePath: item.previousPath,
+                filePathAtCommit: item.filename,
+                content: item.content,
+                isBlockStart: isBlockStart,
+                ageRank: rank
+            ))
+        }
+        return result
+    }
+
+    static func fileBlame(
+        at path: String,
+        filePath: String,
+        revision: String? = nil
+    ) async throws -> [GitBlameLine] {
+        var args = ["blame", "--line-porcelain"]
+        if let revision, !revision.isEmpty {
+            args.append(revision)
+        }
+        args.append("--")
+        args.append(filePath)
+
+        let result = try await GitRunner.shared.run(args: args, in: path, allowFailure: true)
+        guard result.succeeded else { return [] }
+        let raw = result.stdout
+        return await Task.detached(priority: .userInitiated) {
+            Self.parseBlamePorcelain(raw, fallbackPath: filePath)
+        }.value
+    }
+
+    static func parseLsTreeOutput(_ raw: String) -> [GitTreeEntry] {
+        var entries: [GitTreeEntry] = []
+        for record in raw.split(separator: "\0", omittingEmptySubsequences: true) {
+            guard let tabIndex = record.firstIndex(of: "\t") else { continue }
+            let meta = record[..<tabIndex]
+            let entryPath = String(record[record.index(after: tabIndex)...])
+            guard !entryPath.isEmpty else { continue }
+
+            let parts = meta.split(separator: " ", omittingEmptySubsequences: true)
+            guard parts.count >= 4 else { continue }
+            let mode = String(parts[0])
+            let objectType = String(parts[1])
+            let objectHash = String(parts[2])
+            let sizeStr = String(parts[3])
+            let size: Int64? = sizeStr == "-" ? nil : Int64(sizeStr)
+
+            entries.append(GitTreeEntry(
+                path: entryPath,
+                mode: mode,
+                objectType: objectType,
+                objectHash: objectHash,
+                size: size
+            ))
+        }
+        return entries
+    }
+
+    static func commitTreeEntries(at path: String, hash: String) async throws -> [GitTreeEntry] {
+        let result = try await GitRunner.shared.run(
+            args: ["ls-tree", "-r", "-l", "-z", hash],
+            in: path,
+            allowFailure: true
+        )
+        guard result.succeeded else { return [] }
+        let raw = result.stdout
+        return await Task.detached(priority: .userInitiated) {
+            Self.parseLsTreeOutput(raw)
+        }.value
+    }
+
+    static func fileContentData(at path: String, revision: String, filePath: String) async throws -> Data {
+        let result = try await GitRunner.shared.runRawData(
+            args: ["show", "\(revision):\(filePath)"],
+            in: path
+        )
+        return result.stdoutData
+    }
+
+    static func fileContent(
+        at path: String,
+        revision: String,
+        filePath: String,
+        maxBytes: Int = 1_500_000
+    ) async throws -> HistoricalFileContent {
+        let data = try await fileContentData(at: path, revision: revision, filePath: filePath)
+        return await Task.detached(priority: .userInitiated) {
+            let byteSize = data.count
+            let isBinary = data.prefix(8192).contains(0)
+            if isBinary {
+                return HistoricalFileContent(
+                    commitHash: revision,
+                    filePath: filePath,
+                    isBinary: true,
+                    isTruncated: false,
+                    byteSize: byteSize,
+                    text: "",
+                    lines: []
+                )
+            }
+            let isTruncated = byteSize > maxBytes
+            let slice = isTruncated ? data.prefix(maxBytes) : data[...]
+            let decoded = String(data: slice, encoding: .utf8) ?? String(decoding: slice, as: UTF8.self)
+            var lines = decoded.split(separator: "\n", omittingEmptySubsequences: false).map { rawLine -> String in
+                var s = String(rawLine)
+                if s.hasSuffix("\r") { s.removeLast() }
+                return s
+            }
+            if lines.count > 1 && lines.last?.isEmpty == true && decoded.hasSuffix("\n") {
+                lines.removeLast()
+            }
+            return HistoricalFileContent(
+                commitHash: revision,
+                filePath: filePath,
+                isBinary: false,
+                isTruncated: isTruncated,
+                byteSize: byteSize,
+                text: decoded,
+                lines: lines
+            )
+        }.value
+    }
+
+    static func fileDiffBetweenRevisions(
+        at path: String,
+        filePath: String,
+        oldRevision: String,
+        oldFilePath: String? = nil,
+        newRevision: String? = nil
+    ) async throws -> [DiffFile] {
+        let sourcePath = (oldFilePath?.isEmpty == false) ? oldFilePath! : filePath
+        let rawDiff: String
+
+        if let newRevision, !newRevision.isEmpty {
+            let result = try await GitRunner.shared.run(
+                args: ["diff", "--no-color", "--unified=3", "\(oldRevision):\(sourcePath)", "\(newRevision):\(filePath)"],
+                in: path,
+                allowFailure: true
+            )
+            rawDiff = result.stdout
+        } else if sourcePath == filePath {
+            let result = try await GitRunner.shared.run(
+                args: ["diff", "--no-color", "--unified=3", oldRevision, "--", filePath],
+                in: path,
+                allowFailure: true
+            )
+            rawDiff = result.stdout
+        } else {
+            let workingURL = URL(fileURLWithPath: path).appendingPathComponent(filePath)
+            if FileManager.default.fileExists(atPath: workingURL.path) {
+                let direct = try await GitRunner.shared.run(
+                    args: ["diff", "--no-color", "--unified=3", "\(oldRevision):\(sourcePath)", "--", filePath],
+                    in: path,
+                    allowFailure: true
+                )
+                if direct.succeeded || !direct.stdout.isEmpty {
+                    rawDiff = direct.stdout
+                } else {
+                    let fallback = try await GitRunner.shared.run(
+                        args: ["diff", "--no-color", "--unified=3", "-M", oldRevision, "--", filePath, sourcePath],
+                        in: path,
+                        allowFailure: true
+                    )
+                    rawDiff = fallback.stdout
+                }
+            } else {
+                let fallback = try await GitRunner.shared.run(
+                    args: ["diff", "--no-color", "--unified=3", "-M", oldRevision, "--", filePath, sourcePath],
+                    in: path,
+                    allowFailure: true
+                )
+                rawDiff = fallback.stdout
+            }
+        }
+
+        return await Task.detached(priority: .userInitiated) {
+            DiffParser.parse(diffText: rawDiff)
+        }.value
+    }
+
+    static func restoreFile(
+        at path: String,
+        filePath: String,
+        fromRevision revision: String,
+        targetPath: String? = nil
+    ) async throws {
+        let resolvedTarget = (targetPath?.isEmpty == false) ? targetPath! : filePath
+        if resolvedTarget == filePath {
+            try await GitRunner.shared.run(
+                args: ["restore", "--source=\(revision)", "--worktree", "--", filePath],
+                in: path
+            )
+        } else {
+            let data = try await fileContentData(at: path, revision: revision, filePath: filePath)
+            let destURL = URL(fileURLWithPath: path).appendingPathComponent(resolvedTarget)
+            let parent = destURL.deletingLastPathComponent()
+            if !FileManager.default.fileExists(atPath: parent.path) {
+                try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+            }
+            try data.write(to: destURL, options: .atomic)
+        }
+    }
+
+    // MARK: - Revision Compare
+
+    static func compareSpecArgs(
+        base: CompareEndpoint,
+        target: CompareEndpoint,
+        mode: CompareDiffMode
+    ) -> [String] {
+        if base.isWorkingTree && target.isWorkingTree {
+            return []
+        }
+        if target.isWorkingTree {
+            return [base.ref]
+        }
+        if base.isWorkingTree {
+            return ["-R", target.ref]
+        }
+        switch mode {
+        case .twoDot:
+            return [base.ref, target.ref]
+        case .threeDot:
+            return ["\(base.ref)...\(target.ref)"]
+        }
+    }
+
+    static func parseCompareFiles(numstatRaw: String, nameStatusRaw: String) -> [CompareFileStat] {
+        var orderedStatus: [(status: String, oldPath: String?, path: String)] = []
+        let statusTokens = nameStatusRaw
+            .split(separator: "\0", omittingEmptySubsequences: false)
+            .map(String.init)
+        var sIdx = 0
+        while sIdx < statusTokens.count {
+            let code = statusTokens[sIdx]
+            if code.isEmpty {
+                sIdx += 1
+                continue
+            }
+            let letter = String(code.prefix(1))
+            if (letter == "R" || letter == "C") && sIdx + 2 < statusTokens.count {
+                let oldPath = statusTokens[sIdx + 1]
+                let newPath = statusTokens[sIdx + 2]
+                orderedStatus.append((status: letter, oldPath: oldPath, path: newPath))
+                sIdx += 3
+            } else if sIdx + 1 < statusTokens.count {
+                let filePath = statusTokens[sIdx + 1]
+                orderedStatus.append((status: letter, oldPath: nil, path: filePath))
+                sIdx += 2
+            } else {
+                break
+            }
+        }
+
+        var numstatMap: [String: (additions: Int, deletions: Int, isBinary: Bool, oldPath: String?)] = [:]
+        var numstatOrder: [String] = []
+        let numTokens = numstatRaw
+            .split(separator: "\0", omittingEmptySubsequences: false)
+            .map(String.init)
+        var nIdx = 0
+        while nIdx < numTokens.count {
+            let entry = numTokens[nIdx]
+            if entry.isEmpty {
+                nIdx += 1
+                continue
+            }
+            let parts = entry.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
+            guard parts.count >= 3 else {
+                nIdx += 1
+                continue
+            }
+            let addStr = String(parts[0])
+            let delStr = String(parts[1])
+            let pathPart = String(parts[2])
+            let isBinary = (addStr == "-" || delStr == "-")
+            let additions = Int(addStr) ?? 0
+            let deletions = Int(delStr) ?? 0
+
+            if pathPart.isEmpty && nIdx + 2 < numTokens.count {
+                let oldPath = numTokens[nIdx + 1]
+                let newPath = numTokens[nIdx + 2]
+                numstatMap[newPath] = (additions, deletions, isBinary, oldPath)
+                numstatOrder.append(newPath)
+                nIdx += 3
+            } else {
+                numstatMap[pathPart] = (additions, deletions, isBinary, nil)
+                numstatOrder.append(pathPart)
+                nIdx += 1
+            }
+        }
+
+        if !orderedStatus.isEmpty {
+            return orderedStatus.map { item in
+                let stat = numstatMap[item.path]
+                return CompareFileStat(
+                    path: item.path,
+                    oldPath: item.oldPath ?? stat?.oldPath,
+                    status: item.status,
+                    additions: stat?.additions ?? 0,
+                    deletions: stat?.deletions ?? 0,
+                    isBinary: stat?.isBinary ?? false
+                )
+            }
+        }
+
+        return numstatOrder.compactMap { filePath in
+            guard let stat = numstatMap[filePath] else { return nil }
+            return CompareFileStat(
+                path: filePath,
+                oldPath: stat.oldPath,
+                status: stat.oldPath != nil ? "R" : "M",
+                additions: stat.additions,
+                deletions: stat.deletions,
+                isBinary: stat.isBinary
+            )
+        }
+    }
+
+    static func compareFiles(
+        at path: String,
+        base: CompareEndpoint,
+        target: CompareEndpoint,
+        mode: CompareDiffMode
+    ) async throws -> [CompareFileStat] {
+        let spec = compareSpecArgs(base: base, target: target, mode: mode)
+        guard !spec.isEmpty else { return [] }
+
+        async let numstatRes = GitRunner.shared.run(
+            args: ["diff", "--numstat", "-M", "-z"] + spec,
+            in: path,
+            allowFailure: true
+        )
+        async let nameStatusRes = GitRunner.shared.run(
+            args: ["diff", "--name-status", "-M", "-z"] + spec,
+            in: path,
+            allowFailure: true
+        )
+        let numstat = try await numstatRes
+        let nameStatus = try await nameStatusRes
+        guard numstat.succeeded || nameStatus.succeeded else { return [] }
+        let numRaw = numstat.stdout
+        let nameRaw = nameStatus.stdout
+        return await Task.detached(priority: .userInitiated) {
+            Self.parseCompareFiles(numstatRaw: numRaw, nameStatusRaw: nameRaw)
+        }.value
+    }
+
+    static func compareFileDiff(
+        at path: String,
+        base: CompareEndpoint,
+        target: CompareEndpoint,
+        mode: CompareDiffMode,
+        filePath: String,
+        oldPath: String? = nil
+    ) async throws -> [DiffFile] {
+        let spec = compareSpecArgs(base: base, target: target, mode: mode)
+        guard !spec.isEmpty else { return [] }
+        var args = ["diff", "--no-color", "--unified=3", "-M"] + spec + ["--", filePath]
+        if let oldPath, !oldPath.isEmpty, oldPath != filePath {
+            args.append(oldPath)
+        }
+        let result = try await GitRunner.shared.run(args: args, in: path, allowFailure: true)
+        let raw = result.stdout
+        return await Task.detached(priority: .userInitiated) {
+            DiffParser.parse(diffText: raw)
+        }.value
+    }
+
+    static func compareCommits(
+        at path: String,
+        baseRef: String,
+        targetRef: String,
+        limit: Int = 200
+    ) async throws -> (ahead: [GitCommit], behindCount: Int) {
+        let format = "%H%x1f%h%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%D%x1f%s%x1f%b%x1e"
+        async let aheadRes = GitRunner.shared.run(
+            args: ["log", "--decorate=full", "--format=\(format)", "-n", "\(limit)", "\(baseRef)..\(targetRef)"],
+            in: path,
+            allowFailure: true
+        )
+        async let behindRes = GitRunner.shared.run(
+            args: ["rev-list", "--count", "\(targetRef)..\(baseRef)"],
+            in: path,
+            allowFailure: true
+        )
+        let aheadResult = try await aheadRes
+        let behindResult = try await behindRes
+
+        let aheadRaw = aheadResult.succeeded ? aheadResult.stdout : ""
+        let aheadCommits = await Task.detached(priority: .userInitiated) { () -> [GitCommit] in
+            var commits: [GitCommit] = []
+            let records = aheadRaw.split(separator: "\u{1e}", omittingEmptySubsequences: true)
+            for record in records {
+                let clean = record.trimmingCharacters(in: .newlines)
+                let fields = clean.split(separator: "\u{1f}", maxSplits: 8, omittingEmptySubsequences: false).map(String.init)
+                guard fields.count >= 8 else { continue }
+                commits.append(GitCommit(
+                    hash: fields[0],
+                    shortHash: fields[1],
+                    parents: fields[2].split(separator: " ").map(String.init),
+                    authorName: fields[3],
+                    authorEmail: fields[4],
+                    authorDate: Date(timeIntervalSince1970: TimeInterval(fields[5]) ?? 0),
+                    subject: fields[7],
+                    body: fields.count > 8 ? fields[8].trimmingCharacters(in: .whitespacesAndNewlines) : "",
+                    refs: Self.parseRefs(fields[6], currentBranch: nil)
+                ))
+            }
+            return commits
+        }.value
+
+        let behindCount = behindResult.succeeded
+            ? (Int(behindResult.stdout.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0)
+            : 0
+        return (ahead: aheadCommits, behindCount: behindCount)
+    }
+
+    static func compareSummary(
+        at path: String,
+        base: CompareEndpoint,
+        target: CompareEndpoint,
+        mode: CompareDiffMode
+    ) async throws -> CompareSummary {
+        if base.isWorkingTree || target.isWorkingTree {
+            let files = try await compareFiles(at: path, base: base, target: target, mode: mode)
+            return CompareSummary(files: files, commitsAhead: [], commitsBehindCount: 0)
+        }
+        async let filesTask = compareFiles(at: path, base: base, target: target, mode: mode)
+        async let commitsTask = compareCommits(at: path, baseRef: base.ref, targetRef: target.ref)
+        let files = try await filesTask
+        let commitsInfo = try await commitsTask
+        return CompareSummary(
+            files: files,
+            commitsAhead: commitsInfo.ahead,
+            commitsBehindCount: commitsInfo.behindCount
         )
     }
 }

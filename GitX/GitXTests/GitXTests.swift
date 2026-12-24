@@ -103,6 +103,25 @@ struct GitStatusParserTests {
         #expect(GitService.convertRemoteToWebURL("https://github.com/zcnovice/GitX.git")?.absoluteString == "https://github.com/zcnovice/GitX")
         #expect(GitService.convertRemoteToWebURL("ssh://git@gitee.com/user/repo.git")?.absoluteString == "https://gitee.com/user/repo")
     }
+
+    @Test func parsesFullDecorateRefsWithSlashedLocalBranches() {
+        let full = "HEAD -> refs/heads/feat/p0-core-gaps, refs/heads/feat/windows, refs/remotes/origin/main, refs/remotes/upstream/feat/nested, tag: refs/tags/v0.1.4, refs/stash"
+        let parsed = GitService.parseRefs(full, currentBranch: nil)
+        #expect(parsed.count == 5)
+        #expect(parsed[0] == GitRef(kind: .head, name: "feat/p0-core-gaps"))
+        #expect(parsed[1] == GitRef(kind: .localBranch, name: "feat/windows"))
+        #expect(parsed[2] == GitRef(kind: .remoteBranch, name: "origin/main"))
+        #expect(parsed[3] == GitRef(kind: .remoteBranch, name: "upstream/feat/nested"))
+        #expect(parsed[4] == GitRef(kind: .tag, name: "v0.1.4"))
+
+        // Short format backward compatibility
+        let short = "HEAD -> main, tag: v1.0.0"
+        let shortParsed = GitService.parseRefs(short, currentBranch: nil)
+        #expect(shortParsed == [
+            GitRef(kind: .head, name: "main"),
+            GitRef(kind: .tag, name: "v1.0.0")
+        ])
+    }
 }
 
 struct StatsCalculationTests {
