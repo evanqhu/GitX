@@ -110,6 +110,7 @@ public sealed partial class MainWindow : Window
         if (switching)
         {
             SaveDraft();
+            pinnedCompareBase = null;
             Message.Text = State.Remember(candidate.Root).Draft;
             Filter.Text = "";
         }

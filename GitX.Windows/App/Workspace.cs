@@ -90,7 +90,7 @@ public sealed partial class MainWindow
 
     private void AddTools()
     {
-        if (repo != null) { GitMenus(); ChangesMenu(); IntegrationMenus(); InspectionMenu(); }
+        if (repo != null) { GitMenus(); ChangesMenu(); IntegrationMenus(); InspectionMenu(); CompareMenu(); }
         StatisticsMenu();
     }
 
@@ -216,6 +216,7 @@ public sealed partial class MainWindow
             {
                 StopWatching();
                 preview?.Cancel();
+                pinnedCompareBase = null;
                 repo = null;
                 snapshot = null;
                 commits = [];

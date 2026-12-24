@@ -323,6 +323,62 @@ try
         throw new Exception("Expected path traversal rejection");
     }
     catch (InvalidOperationException) { Check(true, "reject path traversal in RestoreFile"); }
+    var compareRoot = Path.Combine(root, ".git", "compare-repo");
+    Directory.CreateDirectory(compareRoot);
+    async Task CompareGit(params string[] arguments)
+    {
+        var start = new ProcessStartInfo("git") { WorkingDirectory = compareRoot, UseShellExecute = false };
+        foreach (var arg in arguments) start.ArgumentList.Add(arg);
+        using var process = Process.Start(start)!;
+        await process.WaitForExitAsync();
+        if (process.ExitCode != 0) throw new Exception("compare git: " + string.Join(" ", arguments));
+    }
+    await CompareGit("init", "-q", "-b", "main");
+    await CompareGit("config", "user.name", "Compare Tester");
+    await CompareGit("config", "user.email", "compare@example.invalid");
+    await CompareGit("config", "commit.gpgsign", "false");
+    await CompareGit("config", "core.autocrlf", "false");
+    await CompareGit("config", "core.hooksPath", ".git/empty-hooks");
+    await File.WriteAllTextAsync(Path.Combine(compareRoot, "common.txt"), "base1\nbase2\nbase3\nbase4\n");
+    await CompareGit("add", "-A");
+    await CompareGit("commit", "-qm", "base");
+    await CompareGit("switch", "-q", "-c", "topic");
+    await CompareGit("mv", "common.txt", "renamed-common.txt");
+    await File.WriteAllTextAsync(Path.Combine(compareRoot, "topic.txt"), "topic line\n");
+    await File.WriteAllBytesAsync(Path.Combine(compareRoot, "asset.bin"), [0, 1, 2, 3]);
+    await CompareGit("add", "-A");
+    await CompareGit("commit", "-qm", "topic changes");
+    await CompareGit("switch", "-q", "main");
+    await File.WriteAllTextAsync(Path.Combine(compareRoot, "main-only.txt"), "main line\n");
+    await CompareGit("add", "-A");
+    await CompareGit("commit", "-qm", "main diverges");
+    var cmpRepo = await Repository.Open(compareRoot, token, bridge);
+    var mainEnd = new CompareEndpoint("branch", "main", "main");
+    var topicEnd = new CompareEndpoint("branch", "topic", "topic");
+    var workEnd = CompareEndpoint.WorkingTree("Working");
+    var twoDot = await cmpRepo.Compare(mainEnd, topicEnd, false, token);
+    var threeDot = await cmpRepo.Compare(mainEnd, topicEnd, true, token);
+    Check(twoDot.Files.Any(f => f.Path == "main-only.txt")
+        && threeDot.Files.All(f => f.Path != "main-only.txt")
+        && threeDot.Files.Any(f => f.Path == "renamed-common.txt" && f.Status == "R" && f.OldPath == "common.txt")
+        && threeDot.Files.Any(f => f.Path == "asset.bin" && f.IsBinary)
+        && twoDot.Ahead.Length == 1 && twoDot.BehindCount == 1
+        && threeDot.Ahead.Length == 1 && threeDot.BehindCount == 1,
+        "compare distinguishes two-dot vs three-dot, renames, binary, ahead/behind");
+    await File.WriteAllTextAsync(Path.Combine(compareRoot, "main-only.txt"), "main line\nworking edit\n");
+    var branchToWork = await cmpRepo.Compare(mainEnd, workEnd, false, token);
+    var workToBranch = await cmpRepo.Compare(workEnd, mainEnd, false, token);
+    var forwardDiff = await cmpRepo.CompareFileDiff(mainEnd, workEnd, false, "main-only.txt", token: token);
+    var reverseDiff = await cmpRepo.CompareFileDiff(workEnd, mainEnd, false, "main-only.txt", token: token);
+    Check(branchToWork.Files.Any(f => f.Path == "main-only.txt" && f.Additions == 1)
+        && workToBranch.Files.Any(f => f.Path == "main-only.txt" && f.Deletions == 1)
+        && forwardDiff.Any(l => l.Kind == "addition" && l.Text == "working edit")
+        && reverseDiff.Any(l => l.Kind == "deletion" && l.Text == "working edit"),
+        "compare working tree forward and reverse (-R)");
+    var parsedCompare = Repository.ParseCompareFiles("2\t1\t\0old.txt\0new.txt\0-\t-\timg.png\0", "R100\0old.txt\0new.txt\0A\0img.png\0");
+    Check(parsedCompare.Length == 2 && parsedCompare[0].OldPath == "old.txt" && parsedCompare[0].Path == "new.txt"
+        && parsedCompare[0].Additions == 2 && parsedCompare[0].Deletions == 1 && parsedCompare[1].IsBinary,
+        "parse NUL-delimited numstat and name-status rename/binary");
     using var cancelled = new CancellationTokenSource();
     cancelled.Cancel();
     try { await repo.History(cancelled.Token); throw new Exception("Expected cancellation"); }
