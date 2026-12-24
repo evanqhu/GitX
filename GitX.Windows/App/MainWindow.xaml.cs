@@ -121,6 +121,7 @@ public sealed partial class MainWindow : Window
         Filter.PlaceholderText = T("筛选文件或分组…", "Filter files or lists…");
         HistoryFilter.PlaceholderText = T("搜索提交信息…", "Search commits…");
         ComposerTitle.Text = T("提交说明", "Commit message");
+        ClearMessageBtn.Content = T("清空", "Clear");
         AiButton.Content = T("✨ AI 生成", "✨ AI");
         Message.PlaceholderText = T("摘要（如 feat(ui): 优化布局）", "Summary (e.g. feat(ui): refine layout)");
         PreviewHistoryBtn.Content = T("历史", "History");
@@ -726,10 +727,20 @@ public sealed partial class MainWindow : Window
         if (snapshot != null) UpdateActions();
     }
 
+    private void ClearMessageClicked(object sender, RoutedEventArgs args)
+    {
+        if (repo == null) return;
+        Message.Text = "";
+        ActiveProject.Draft = "";
+        Save();
+        UpdateActions();
+    }
+
     private void UpdateActions()
     {
         if (snapshot == null) return;
         var change = selectedChange;
+        ClearMessageBtn.IsEnabled = !busy && !string.IsNullOrEmpty(Message.Text);
         StageButton.Content = change?.Staged == true ? T("取消暂存", "Unstage") : T("暂存", "Stage");
         StageButton.IsEnabled = !busy && change is { Conflict: false };
         int count = snapshot.Changes.Count(c => c.Staged);
