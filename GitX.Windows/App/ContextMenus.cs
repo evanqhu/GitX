@@ -98,24 +98,7 @@ public sealed partial class MainWindow
         moveSub.Items.Add(newGroupItem);
         menu.Items.Add(moveSub);
 
-        Entry(menu, T("修改名称和分组…", "Rename and group…"), async () =>
-        {
-            var alias = new TextBox { Header = T("名称", "Name"), Text = p.Name };
-            var groupBox = new TextBox { Header = T("分组", "Group"), Text = p.Group };
-            if (!await Ask(T("仓库设置", "Repository settings"), Form(alias, groupBox))) return;
-            p.Alias = alias.Text.Trim();
-            p.Group = groupBox.Text.Trim();
-            if (p.Group.Length > 0) State.AddGroup(p.Group);
-            Save();
-            if (repo != null && string.Equals(repo.Root, p.Root, StringComparison.OrdinalIgnoreCase))
-            {
-                RepoName.Text = p.Name;
-                RepoAvatar.Content = GitXPalette.CreateRepoAvatar(p.Name, 36);
-            }
-            DrawTabs();
-            RenderSidebar();
-            if (topMode == "dashboard") RenderDashboard();
-        });
+        Entry(menu, T("修改名称和分组…", "Rename and group…"), () => EditProjectDialog(p));
         Entry(menu, T("在资源管理器中打开", "Show in Explorer"), () =>
         {
             OpenInExplorer(p.Root, selectFile: false);

@@ -405,6 +405,44 @@ try
     Check(okSummary.Available && okSummary.Branch == "main" && okSummary.DirtyCount == 1
         && okSummary.LastSubject == "main diverges" && !missingSummary.Available,
         "quick summary reports branch, dirty count, commit and missing path");
+    var scanRoot = Path.Combine(root, ".git", "scan-fixture");
+    var goodRepo = Path.Combine(scanRoot, "good-repo");
+    var nestedRepo = Path.Combine(scanRoot, "group", "nested-repo");
+    Directory.CreateDirectory(Path.Combine(goodRepo, ".git"));
+    Directory.CreateDirectory(nestedRepo);
+    await File.WriteAllTextAsync(Path.Combine(nestedRepo, ".git"), "gitdir: ../.git/worktrees/nested\n");
+    foreach (var ignored in new[] { "node_modules", ".hidden", "dist", "target", "bin" })
+        Directory.CreateDirectory(Path.Combine(scanRoot, ignored, "fake-repo", ".git"));
+    var scanned = WorkspaceState.Scan(scanRoot, 3, token).ToArray();
+    Check(scanned.Length == 2
+        && scanned.Contains(Path.TrimEndingDirectorySeparator(Path.GetFullPath(goodRepo)), StringComparer.OrdinalIgnoreCase)
+        && scanned.Contains(Path.TrimEndingDirectorySeparator(Path.GetFullPath(nestedRepo)), StringComparer.OrdinalIgnoreCase),
+        "scan skips build/cache/hidden directories and finds valid repos");
+    var bookmarkXml = Path.Combine(root, ".git", "bookmarks.xml");
+    var missingRepo = Path.Combine(scanRoot, "missing-repo");
+    await File.WriteAllTextAsync(bookmarkXml, $"""
+        <ArrayOfTreeViewNode>
+          <TreeViewNode xsi:type="BookmarkFolderNode" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+            <Name>Work</Name>
+            <Children>
+              <TreeViewNode xsi:type="BookmarkFolderNode">
+                <Name>Backend</Name>
+                <Children>
+                  <TreeViewNode xsi:type="BookmarkNode"><Path>{System.Security.SecurityElement.Escape(goodRepo)}</Path></TreeViewNode>
+                  <TreeViewNode xsi:type="BookmarkNode"><Path>{System.Security.SecurityElement.Escape(goodRepo + Path.DirectorySeparatorChar)}</Path></TreeViewNode>
+                  <TreeViewNode xsi:type="BookmarkNode"><Path>{System.Security.SecurityElement.Escape(missingRepo)}</Path></TreeViewNode>
+                  <TreeViewNode xsi:type="BookmarkNode"><Path>relative/path</Path></TreeViewNode>
+                </Children>
+              </TreeViewNode>
+            </Children>
+          </TreeViewNode>
+        </ArrayOfTreeViewNode>
+        """);
+    var candidates = WorkspaceState.ImportBookmarkCandidates(bookmarkXml);
+    Check(candidates.Length == 2
+        && candidates.Any(c => c.Name == "good-repo" && c.Group == "Work / Backend" && c.Exists)
+        && candidates.Any(c => c.Name == "missing-repo" && c.Group == "Work / Backend" && !c.Exists),
+        "import bookmark candidates deduplicate, preserve groups and flag missing paths");
     using var cancelled = new CancellationTokenSource();
     cancelled.Cancel();
     try { await repo.History(cancelled.Token); throw new Exception("Expected cancellation"); }

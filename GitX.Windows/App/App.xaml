@@ -39,6 +39,13 @@
                     <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="#FF3B82F6" />
                     <SolidColorBrush x:Key="TextControlElevationBorderBrush" Color="#18000000" />
                     <SolidColorBrush x:Key="TextControlElevationBorderFocusedBrush" Color="#FF3B82F6" />
+                    <SolidColorBrush x:Key="ListViewItemSelectionIndicatorBrush" Color="#FF3B82F6" />
+                    <SolidColorBrush x:Key="ListViewItemSelectionIndicatorPointerOverBrush" Color="#FF2563EB" />
+                    <SolidColorBrush x:Key="ListViewItemSelectionIndicatorPressedBrush" Color="#FF1D4ED8" />
+                    <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillChecked" Color="#FF3B82F6" />
+                    <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillCheckedPointerOver" Color="#FF2563EB" />
+                    <SolidColorBrush x:Key="CheckBoxCheckBorderBrushChecked" Color="#FF3B82F6" />
+                    <SolidColorBrush x:Key="CheckBoxCheckBorderBrushCheckedPointerOver" Color="#FF2563EB" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
                     <SolidColorBrush x:Key="GitXCanvasBrush" Color="#FF0C0E14" />
@@ -71,6 +78,13 @@
                     <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="#FF4A8EF7" />
                     <SolidColorBrush x:Key="TextControlElevationBorderBrush" Color="#22FFFFFF" />
                     <SolidColorBrush x:Key="TextControlElevationBorderFocusedBrush" Color="#FF4A8EF7" />
+                    <SolidColorBrush x:Key="ListViewItemSelectionIndicatorBrush" Color="#FF4A8EF7" />
+                    <SolidColorBrush x:Key="ListViewItemSelectionIndicatorPointerOverBrush" Color="#FF60A5FA" />
+                    <SolidColorBrush x:Key="ListViewItemSelectionIndicatorPressedBrush" Color="#FF3B82F6" />
+                    <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillChecked" Color="#FF4A8EF7" />
+                    <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillCheckedPointerOver" Color="#FF60A5FA" />
+                    <SolidColorBrush x:Key="CheckBoxCheckBorderBrushChecked" Color="#FF4A8EF7" />
+                    <SolidColorBrush x:Key="CheckBoxCheckBorderBrushCheckedPointerOver" Color="#FF60A5FA" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
         </ResourceDictionary>

@@ -290,7 +290,7 @@
                                                 <ItemsRepeater.ItemTemplate>
                                                     <DataTemplate>
                                                         <Border Background="{Binding Fill}">
-                                                            <TextBlock Text="{Binding Text}" FontFamily="Consolas" FontSize="12.5" Padding="8,2" IsTextSelectionEnabled="True"/>
+                                                            <TextBlock Text="{Binding Text}" FontFamily="Consolas" FontSize="12.5" Padding="8,2,18,2" IsTextSelectionEnabled="True"/>
                                                         </Border>
                                                     </DataTemplate>
                                                 </ItemsRepeater.ItemTemplate>
@@ -404,7 +404,7 @@
                                                     <ItemsRepeater.ItemTemplate>
                                                         <DataTemplate>
                                                             <Border Background="{Binding Fill}">
-                                                                <TextBlock Text="{Binding Text}" FontFamily="Consolas" FontSize="12" Padding="8,1.5" IsTextSelectionEnabled="True"/>
+                                                                <TextBlock Text="{Binding Text}" FontFamily="Consolas" FontSize="12" Padding="8,1.5,18,1.5" IsTextSelectionEnabled="True"/>
                                                             </Border>
                                                         </DataTemplate>
                                                     </ItemsRepeater.ItemTemplate>

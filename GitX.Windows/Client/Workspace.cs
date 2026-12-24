@@ -86,33 +86,84 @@ public sealed class WorkspaceState
         finally { File.Delete(tmp); }
     }
 
-    public static IEnumerable<string> Scan(string root, int depth = 3)
+    private static readonly HashSet<string> IgnoredScanDirectories = new(StringComparer.OrdinalIgnoreCase)
     {
-        if (Directory.Exists(Path.Combine(root, ".git")) || File.Exists(Path.Combine(root, ".git")))
+        "node_modules", "bin", "obj", "dist", "build", "out", "target", "vendor",
+        "Pods", "DerivedData", "venv", "__pycache__", "packages", "coverage",
+        "tmp", "temp", "logs", "$RECYCLE.BIN", "System Volume Information", "AppData"
+    };
+
+    private static readonly EnumerationOptions ScanEnumerationOptions = new()
+    {
+        IgnoreInaccessible = true,
+        AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.Hidden | FileAttributes.System
+    };
+
+    public static IEnumerable<string> Scan(string root, int depth = 3, CancellationToken token = default)
+    {
+        if (string.IsNullOrWhiteSpace(root)) yield break;
+        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+        if (!Directory.Exists(full)) yield break;
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var match in ScanCore(full, depth, token))
+            if (seen.Add(match)) yield return match;
+    }
+
+    private static IEnumerable<string> ScanCore(string root, int depth, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var gitPath = Path.Combine(root, ".git");
+        if (Directory.Exists(gitPath) || File.Exists(gitPath))
         {
             yield return root;
             yield break;
         }
         if (depth < 1) yield break;
-        var options = new EnumerationOptions { IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
-        foreach (var path in Directory.EnumerateDirectories(root, "*", options))
-            if (Path.GetFileName(path) is not (".git" or "node_modules" or ".vs"))
-                foreach (var match in Scan(path, depth - 1)) yield return match;
-    }
-
-    public static IEnumerable<(string Path, string Group)> ImportBookmarks(string file)
-    {
-        var xml = XDocument.Load(file);
-        foreach (var node in xml.Descendants().Where(n => n.Name.LocalName == "Path"))
+        IEnumerable<string> children;
+        try { children = Directory.EnumerateDirectories(root, "*", ScanEnumerationOptions); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { yield break; }
+        foreach (var path in children)
         {
-            if (!Path.IsPathFullyQualified(node.Value) || !Directory.Exists(node.Value)) continue;
-            var groups = node.Ancestors().Where(a => a.Name.LocalName.Contains("Folder"))
-                .Select(a => a.Elements().FirstOrDefault(e => e.Name.LocalName == "Name")?.Value)
-                .Where(s => !string.IsNullOrEmpty(s)).Reverse();
-            yield return (node.Value, string.Join(" / ", groups));
+            token.ThrowIfCancellationRequested();
+            var name = Path.GetFileName(path);
+            if (string.IsNullOrEmpty(name) || name.StartsWith('.') || IgnoredScanDirectories.Contains(name))
+                continue;
+            foreach (var match in ScanCore(Path.TrimEndingDirectorySeparator(path), depth - 1, token))
+                yield return match;
         }
     }
+
+    public static ImportCandidate[] ImportBookmarkCandidates(string file)
+    {
+        var xml = XDocument.Load(file);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var result = new List<ImportCandidate>();
+        foreach (var node in xml.Descendants().Where(n => n.Name.LocalName == "Path"))
+        {
+            var raw = node.Value.Trim();
+            if (raw.Length == 0 || !Path.IsPathFullyQualified(raw)) continue;
+            string full;
+            try { full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(raw)); }
+            catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { continue; }
+            if (!seen.Add(full)) continue;
+            var groups = node.Ancestors()
+                .Where(a => a.Name.LocalName.Contains("Folder", StringComparison.OrdinalIgnoreCase)
+                    || a.Attributes().Any(attr => attr.Name.LocalName == "type"
+                        && attr.Value.Contains("Folder", StringComparison.OrdinalIgnoreCase)))
+                .Select(a => a.Elements().FirstOrDefault(e => e.Name.LocalName == "Name")?.Value?.Trim())
+                .Where(s => !string.IsNullOrEmpty(s)).Reverse();
+            var name = Path.GetFileName(full);
+            if (string.IsNullOrEmpty(name)) name = full;
+            result.Add(new ImportCandidate(name, full, string.Join(" / ", groups), Directory.Exists(full)));
+        }
+        return [.. result];
+    }
+
+    public static IEnumerable<(string Path, string Group)> ImportBookmarks(string file) =>
+        ImportBookmarkCandidates(file).Where(c => c.Exists).Select(c => (c.Path, c.Group));
 }
+
+public sealed record ImportCandidate(string Name, string Path, string Group, bool Exists);
 
 public sealed record RepoSummary(string Root, bool Available, string Branch, int DirtyCount,
     int ConflictCount, int Ahead, int Behind, string LastSubject, long LastTimestamp);

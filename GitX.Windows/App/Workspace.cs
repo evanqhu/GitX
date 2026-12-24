@@ -249,19 +249,23 @@ public sealed partial class MainWindow
     {
         Tabs.Children.Clear();
         var dark = IsDark;
+        var duplicateNames = DuplicateProjectNames();
         foreach (var p in tabs.OrderByDescending(x => x.Pinned))
         {
             bool active = topMode == "workspace" && repo != null
                 && string.Equals(p.Root, repo.Root, StringComparison.OrdinalIgnoreCase);
+            var label = duplicateNames.Contains(p.Name) && ParentFolderName(p.Root) is { Length: > 0 } parent
+                ? $"{parent}/{p.Name}"
+                : p.Name;
             var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
             row.Children.Add(GitXPalette.CreateRepoAvatar(p.Name, 18));
             row.Children.Add(new TextBlock
             {
-                Text = (p.Pinned ? "◆ " : "") + p.Name,
+                Text = (p.Pinned ? "◆ " : "") + label,
                 FontSize = 12,
                 FontWeight = active ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
                 Foreground = active ? GitXPalette.TextPrimary(dark) : GitXPalette.TextSecondary(dark),
-                MaxWidth = 140, TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxWidth = 170, TextTrimming = TextTrimming.CharacterEllipsis,
                 VerticalAlignment = VerticalAlignment.Center
             });
             var closeBtn = new Button
@@ -331,32 +335,101 @@ public sealed partial class MainWindow
         Save();
     }
 
-    private async Task EditProject()
+    private Task EditProject() => EditProjectDialog(ActiveProject);
+
+    private async Task EditProjectDialog(Project p)
     {
-        var alias = new TextBox { Header = T("名称", "Name"), Text = ActiveProject.Name };
-        var group = new TextBox { Header = T("分组", "Group"), Text = ActiveProject.Group };
-        if (!await Ask(T("仓库设置", "Repository settings"), Form(alias, group))) return;
-        ActiveProject.Alias = alias.Text.Trim();
-        ActiveProject.Group = group.Text.Trim();
-        RepoName.Text = ActiveProject.Name;
-        RepoAvatar.Content = GitXPalette.CreateRepoAvatar(ActiveProject.Name, 36);
+        var alias = new TextBox { Header = T("名称", "Name"), Text = p.Name, CornerRadius = new CornerRadius(8) };
+        var groups = AllGroupNames();
+        var groupItems = new[] { T("未分组", "Ungrouped") }.Concat(groups).ToArray();
+        int selectedIdx = p.Group.Length == 0
+            ? 0
+            : groups.FindIndex(g => string.Equals(g, p.Group, StringComparison.OrdinalIgnoreCase)) + 1;
+        var groupCombo = Choices(T("分组", "Group"), groupItems, Math.Max(0, selectedIdx));
+        var newGroup = new TextBox
+        {
+            Header = T("或新建分组（可选）", "Or new group (optional)"),
+            PlaceholderText = T("留空则使用上方选择", "Leave blank to use selection above"),
+            CornerRadius = new CornerRadius(8)
+        };
+        if (!await Ask(T("仓库设置", "Repository settings"), Form(alias, groupCombo, newGroup))) return;
+        p.Alias = alias.Text.Trim();
+        var typedGroup = newGroup.Text.Trim();
+        if (typedGroup.Length > 0)
+        {
+            p.Group = typedGroup;
+            State.AddGroup(typedGroup);
+        }
+        else
+        {
+            p.Group = groupCombo.SelectedIndex > 0 ? groups[groupCombo.SelectedIndex - 1] : "";
+        }
+        if (repo != null && string.Equals(repo.Root, p.Root, StringComparison.OrdinalIgnoreCase))
+        {
+            RepoName.Text = p.Name;
+            RepoAvatar.Content = GitXPalette.CreateRepoAvatar(p.Name, 36);
+        }
         DrawTabs();
         RenderSidebar();
+        if (topMode == "dashboard") RenderDashboard();
         Save();
     }
 
     private async Task Library()
     {
-        var query = new TextBox { PlaceholderText = T("搜索仓库、分组、路径", "Search repositories, groups and paths") };
-        var list = new ListView { Height = 250 };
+        var dark = IsDark;
+        var query = new TextBox { PlaceholderText = T("搜索仓库、分组、路径", "Search repositories, groups and paths"), CornerRadius = new CornerRadius(8) };
+        var list = new ListView { Height = 300, MinWidth = 420 };
         void FilterLibrary()
         {
             list.Items.Clear();
+            var q = query.Text.Trim();
             foreach (var p in State.Projects.OrderByDescending(x => x.Pinned).ThenBy(x => x.Group).ThenBy(x => x.Name))
             {
-                var title = $"{p.Group}  {p.Name}\n{p.Root}".Trim();
-                if (title.Contains(query.Text, StringComparison.OrdinalIgnoreCase))
-                    list.Items.Add(new ListViewItem { Content = title, Tag = p });
+                repoSummaries.TryGetValue(p.Root, out var s);
+                var branch = s is { Available: true } ? s.Branch : "";
+                if (q.Length > 0
+                    && !p.Name.Contains(q, StringComparison.OrdinalIgnoreCase)
+                    && !p.Group.Contains(q, StringComparison.OrdinalIgnoreCase)
+                    && !p.Root.Contains(q, StringComparison.OrdinalIgnoreCase)
+                    && !branch.Contains(q, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                var row = new Grid { ColumnSpacing = 9 };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.Children.Add(GitXPalette.CreateRepoAvatar(p.Name, 24));
+                var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 1 };
+                var titleLine = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+                titleLine.Children.Add(new TextBlock
+                {
+                    Text = (p.Pinned ? "◆ " : "") + p.Name,
+                    FontSize = 12.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                    Foreground = GitXPalette.TextPrimary(dark),
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                });
+                if (p.Group.Length > 0)
+                    titleLine.Children.Add(GitXPalette.CreatePillBadge(p.Group,
+                        GitXPalette.AccentBrush(dark).Color, GitXPalette.AccentSoftBrush(dark).Color, 9.5));
+                if (branch.Length > 0)
+                    titleLine.Children.Add(GitXPalette.CreatePillBadge(branch,
+                        GitXPalette.TextSecondary(dark).Color, GitXPalette.PillBrush(dark).Color, 9.5));
+                info.Children.Add(titleLine);
+                info.Children.Add(new TextBlock
+                {
+                    Text = p.Root, FontSize = 11,
+                    Foreground = GitXPalette.TextSecondary(dark),
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                });
+                Grid.SetColumn(info, 1);
+                row.Children.Add(info);
+
+                list.Items.Add(new ListViewItem
+                {
+                    Content = row, Tag = p,
+                    Padding = new Thickness(8, 6, 8, 6),
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch
+                });
             }
             if (list.Items.Count > 0) list.SelectedIndex = 0;
         }
@@ -364,33 +437,6 @@ public sealed partial class MainWindow
         FilterLibrary();
         if (await Ask(T("快速切换仓库", "Quick switcher"), Form(query, list), T("打开", "Open"))
             && list.SelectedItem is ListViewItem { Tag: Project p }) await Switch(p.Root);
-    }
-
-    private async Task Scan()
-    {
-        if (await Folder() is not string root) return;
-        var found = await Task.Run(() => WorkspaceState.Scan(root).ToList());
-        foreach (var path in found) State.Remember(path);
-        Save();
-        await RefreshDashboardDataAsync(true);
-        Notice.Text = T($"找到 {found.Count} 个仓库", $"Found {found.Count} repositories");
-        await Library();
-    }
-
-    private async Task Import()
-    {
-        var picker = new FileOpenPicker();
-        picker.FileTypeFilter.Add(".xml");
-        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
-        if (await picker.PickSingleFileAsync() is not { } file) return;
-        foreach (var (path, group) in WorkspaceState.ImportBookmarks(file.Path))
-        {
-            var value = State.Remember(path);
-            if (value.Group.Length == 0) value.Group = group;
-        }
-        Save();
-        await RefreshDashboardDataAsync(true);
-        await Library();
     }
 
     private void StopWatching()

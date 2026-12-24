@@ -59,6 +59,18 @@ public sealed partial class MainWindow
         if (topMode == "dashboard") RenderDashboard();
     }
 
+    private static HashSet<string> DuplicateProjectNames() => State.Projects
+        .GroupBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
+        .Where(g => g.Count() > 1)
+        .Select(g => g.Key)
+        .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    private static string ParentFolderName(string root)
+    {
+        var parent = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(root));
+        return string.IsNullOrEmpty(parent) ? "" : Path.GetFileName(parent);
+    }
+
     private async Task RefreshDashboardDataAsync(bool force = false)
     {
         if (refreshingDashboard && !force) return;
@@ -78,6 +90,9 @@ public sealed partial class MainWindow
                 finally { gate.Release(); }
             }).ToArray();
             await Task.WhenAll(tasks);
+            RenderSidebar();
+            if (topMode == "dashboard") RenderDashboard();
+
             if (roots.Length > 0)
                 dashboardStats = await Repository.Statistics(roots, lifetime.Token);
             else
@@ -107,6 +122,7 @@ public sealed partial class MainWindow
         SidebarGroups.Children.Clear();
         OverviewCountText.Text = State.Projects.Count.ToString();
         var dark = IsDark;
+        var duplicateNames = DuplicateProjectNames();
         var q = SidebarFilter.Text.Trim();
         var filtered = State.Projects
             .Where(p => q.Length == 0 || p.Name.Contains(q, StringComparison.OrdinalIgnoreCase)
@@ -216,6 +232,8 @@ public sealed partial class MainWindow
                     Foreground = GitXPalette.TextPrimary(dark), TextTrimming = TextTrimming.CharacterEllipsis
                 });
                 var sub = summary == null ? "…" : (!summary.Available ? T("路径失效", "Missing") : summary.Branch);
+                if (duplicateNames.Contains(p.Name) && ParentFolderName(p.Root) is { Length: > 0 } parent)
+                    sub = $"{parent} · {sub}";
                 text.Children.Add(new TextBlock
                 {
                     Text = sub, FontSize = 10.5,
