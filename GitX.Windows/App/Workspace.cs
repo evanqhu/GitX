@@ -107,14 +107,7 @@ public sealed partial class MainWindow
             if (repo != null) await Load(repo);
             if (failures.Count > 0) Notice.Text = string.Join("\n", failures);
         });
-        Entry(pushMenu, T("添加远程仓库…", "Add remote…"), async () =>
-        {
-            if (repo == null) return;
-            var name = new TextBox { Header = T("名称", "Name"), Text = "origin" };
-            var url = new TextBox { Header = "HTTPS / SSH" };
-            if (await Ask(T("添加远程仓库", "Add remote"), Form(name, url)) && url.Text.Trim().Length > 0)
-                await RunGit(() => repo.Action("remote", name.Text.Trim(), url.Text.Trim()));
-        });
+        Entry(pushMenu, T("添加远程仓库…", "Add remote…"), () => repo == null ? Task.CompletedTask : AddRemoteDialog());
         PushButton.Flyout = pushMenu;
 
         if (repo != null) AddTools();
