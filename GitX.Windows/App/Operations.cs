@@ -1,5 +1,8 @@
 using GitX.Client;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Windows.UI;
 
 namespace GitX.Desktop;
 
@@ -20,17 +23,122 @@ public sealed partial class MainWindow
 
     private async Task CreateRepository(bool clone)
     {
-        if (await Folder() is not string parent) return;
-        var source = new TextBox { Header = T("仓库地址", "Repository URL"), PlaceholderText = "https://… / git@…" };
-        var name = new TextBox { Header = T("新目录名", "New folder name") };
-        var body = clone ? Form(source, name, Note(parent)) : Form(name, Note(parent));
-        if (!await Ask(clone ? T("克隆仓库", "Clone") : T("新建仓库", "Initialize"), body)) return;
-        var leaf = name.Text.Trim();
-        if (leaf is "" or "." or ".." || Path.GetFileName(leaf) != leaf || leaf.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0
-            || (clone && string.IsNullOrWhiteSpace(source.Text))) throw new ArgumentException(T("请检查地址和目录名。", "Check the URL and folder name."));
-        var dest = Path.Combine(parent, leaf);
-        if (Directory.Exists(dest)) throw new IOException(T("目录已存在。", "Folder already exists."));
-        await Switch(await Repository.Create(dest, clone ? source.Text.Trim() : null, lifetime.Token));
+        var dark = IsDark;
+        var dialog = new ContentDialog
+        {
+            PrimaryButtonText = clone ? T("开始克隆", "Clone") : T("创建仓库", "Create Repository"),
+            CloseButtonText = T("取消", "Cancel"),
+            DefaultButton = ContentDialogButton.Primary
+        };
+        ConfigureSheetDialog(dialog, 540);
+
+        var root = new StackPanel { Spacing = 12, MinWidth = 500 };
+        root.Children.Add(clone
+            ? SheetHeader(
+                T("从 URL 克隆仓库", "Clone Repository from URL"),
+                T("支持 HTTPS、SSH 或本地路径，克隆完成后自动加入列表", "Supports HTTPS, SSH or local path; automatically added after cloning"),
+                "\uE896", Windows.UI.Color.FromArgb(255, 0x3B, 0x82, 0xF6))
+            : SheetHeader(
+                T("新建本地 Git 仓库", "Initialize Local Git Repository"),
+                T("在指定目录初始化 Git 仓库并自动加入 GitX", "Initialize a new Git repository and add it to GitX"),
+                "\uE8F4", Windows.UI.Color.FromArgb(255, 0x10, 0xB9, 0x81)));
+
+        var urlBox = new TextBox
+        {
+            PlaceholderText = "https://github.com/user/repo.git",
+            FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Consolas"),
+            CornerRadius = new CornerRadius(8), FontSize = 12.5
+        };
+        var parentBox = new TextBox
+        {
+            Text = DefaultWorkspaceParent(),
+            FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Consolas"),
+            CornerRadius = new CornerRadius(8), FontSize = 12
+        };
+        var browseBtn = new Button { Content = T("浏览…", "Browse…"), CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 6, 12, 6) };
+        browseBtn.Click += async (_, _) =>
+        {
+            if (await Folder() is string folder) parentBox.Text = folder;
+        };
+        var parentGrid = new Grid { ColumnSpacing = 8 };
+        parentGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        parentGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        parentGrid.Children.Add(parentBox);
+        Grid.SetColumn(browseBtn, 1);
+        parentGrid.Children.Add(browseBtn);
+
+        var nameBox = new TextBox
+        {
+            PlaceholderText = clone ? T("默认自动从 URL 提取", "Auto-derived from URL") : T("例如：my-project", "e.g. my-project"),
+            FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Consolas"),
+            CornerRadius = new CornerRadius(8), FontSize = 12.5
+        };
+        var previewText = new TextBlock
+        {
+            FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Consolas"),
+            FontSize = 11, Foreground = GitXPalette.TextSecondary(dark),
+            TextWrapping = TextWrapping.Wrap
+        };
+        var warningBanner = SheetWarningBanner(out var warningText);
+
+        var fields = new List<UIElement>();
+        if (clone) fields.Add(SheetFieldRow(T("仓库地址 (URL)", "Repository URL"), urlBox));
+        fields.Add(SheetFieldRow(T("目标父目录", "Destination Parent Folder"), parentGrid));
+        fields.Add(SheetFieldRow(clone ? T("文件夹名（可选）", "Folder Name (optional)") : T("仓库目录名", "Repository Folder Name"), nameBox));
+        fields.Add(previewText);
+
+        root.Children.Add(SheetCard([.. fields]));
+        root.Children.Add(warningBanner);
+        dialog.Content = root;
+
+        string ResolvedLeaf() =>
+            nameBox.Text.Trim().Length > 0 ? nameBox.Text.Trim()
+            : clone ? Repository.DeriveRepoFolderName(urlBox.Text) : "";
+
+        string? Validate()
+        {
+            var url = urlBox.Text.Trim();
+            if (clone && url.Length == 0) return T("请输入仓库地址 (HTTPS / SSH / 本地路径)", "Enter a repository URL");
+            var parent = parentBox.Text.Trim();
+            if (parent.Length == 0 || !Path.IsPathFullyQualified(parent))
+                return T("目标父目录必须是完整绝对路径", "Destination parent must be an absolute path");
+            var leaf = ResolvedLeaf();
+            if (leaf.Length == 0)
+                return clone ? T("请填写文件夹名或检查 URL 格式", "Enter a folder name or check the URL") : T("请输入仓库目录名", "Enter a repository folder name");
+            if (leaf is "." or ".." || Path.GetFileName(leaf) != leaf || leaf.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+                return T("文件夹名包含非法字符", "Folder name contains invalid characters");
+            var dest = Path.Combine(parent, leaf);
+            if (Directory.Exists(dest) || File.Exists(dest))
+                return T($"目标路径已存在：{dest}", $"Destination already exists: {dest}");
+            return null;
+        }
+
+        void Refresh()
+        {
+            var parent = parentBox.Text.Trim();
+            var leaf = ResolvedLeaf();
+            if (parent.Length > 0 && leaf.Length > 0)
+            {
+                var dest = Path.Combine(parent, leaf);
+                previewText.Text = (clone ? T("将克隆至：", "Clone to: ") : T("将创建于：", "Create at: ")) + dest;
+            }
+            else
+            {
+                previewText.Text = clone ? T("填写 URL 和父目录后自动预览目标路径", "Full path preview appears here") : T("填写父目录和目录名后自动预览目标路径", "Full path preview appears here");
+            }
+            var err = Validate();
+            SetSheetWarning(warningBanner, warningText, err);
+            dialog.IsPrimaryButtonEnabled = err == null;
+        }
+
+        urlBox.TextChanged += (_, _) => Refresh();
+        parentBox.TextChanged += (_, _) => Refresh();
+        nameBox.TextChanged += (_, _) => Refresh();
+        Refresh();
+
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        var destPath = Path.Combine(parentBox.Text.Trim(), ResolvedLeaf());
+        await Switch(await Repository.Create(destPath, clone ? urlBox.Text.Trim() : null, lifetime.Token));
     }
 
     private void GitMenus()
