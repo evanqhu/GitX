@@ -302,6 +302,7 @@ GitX/
 | **[v0.1.1](CHANGELOG.md#011---2026-12-22)** | Smart `FSEvents` refresh, custom repository icons, instant bilingual UI & glass settings window |
 | **[v0.1.0](CHANGELOG.md#010---2026-12-22)** | Initial release: frosted-glass native architecture, multi-tab/multi-window, commit graph, virtualized diff, heatmap analytics & AI commit assistant |
 
+- [Windows Client Guide (GitX.Windows/README.md)](GitX.Windows/README.md) — features, build steps, and unified release workflow for Windows x64 (WinUI 3 + Swift bridge).
 - [User Guide (Chinese, `docs/USER_GUIDE.md`)](docs/USER_GUIDE.md) — complete visual handbook covering every feature, version introduced (`v0.1.0`–`v0.1.5`), and keyboard shortcuts.
 - [Changelog](CHANGELOG.md) — full version history and release notes.
 - [Contributing Guide](CONTRIBUTING.md) — build setup, coding guidelines, and pull request checklist.

@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Version>0.1.5</Version>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Platforms>x64</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <UseWinUI>true</UseWinUI>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <SelfContained>true</SelfContained>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>GitX.Desktop</RootNamespace>
+    <AssemblyName>GitX</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Client/GitX.Client.csproj" />
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.2" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.9457" />
+  </ItemGroup>
+  <PropertyGroup>
+    <RepoRoot>$(MSBuildProjectDirectory)/../..</RepoRoot>
+    <BridgePath>$(RepoRoot)/.build/win-x64/$(Configuration)/GitXBridge.exe</BridgePath>
+  </PropertyGroup>
+  <ItemGroup>
+    <Content Include="$(BridgePath)" Link="GitXBridge.exe" CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="BuildGitXBridge" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)' != 'true'">
+    <MakeDir Directories="$(RepoRoot)/.build/win-x64/$(Configuration)" />
+    <Exec WorkingDirectory="$(RepoRoot)" Command="swiftc -O @GitX.Bridge/sources.rsp -o &quot;$(BridgePath)&quot;" />
+  </Target>
+</Project>

@@ -1,0 +1,66 @@
+# GitX for Windows
+
+基于 WinUI 3 与 Swift 桥接（复用 macOS 版 `DiffParser` 与 `CommitGraphLayout`）构建的 Windows x64 客户端，目标系统为 Windows 10 1809（内部版本 17763）及以上和 Windows 11。应用支持简体中文与英文（跟随系统或手动切换）、浅色 / 深色 / 系统主题；Windows 11 支持 Mica 时自动启用，其他环境使用系统主题背景。
+
+## 已实现功能
+
+- **多仓库工作区**：多标签页、固定标签、独立窗口（`Ctrl+N`）、快速切换（`Ctrl+K` / `Ctrl+Tab`）、目录扫描、分组与别名、Sourcetree XML 书签导入，以及基于 `FileSystemWatcher` 的实时自动刷新。
+- **变更与暂存**：分列显示同一路径的暂存与未暂存状态，支持筛选、预览、按文件及代码块（Hunk）级暂存/取消暂存/丢弃、重命名与冲突识别、超大文本截断预览（普通文本差异最多解析 6000 行，超过 200 万字符停止加载）。
+- **变更列表与补丁**：支持 IDEA 风格变更分组、不提交保护路径（Protected）、按组独占提交与草稿记忆、回滚文件到暂存区、复制单文件补丁及导出分组 `.patch` 文件。
+- **克隆、远程同步与历史操作**：新建/克隆仓库、Fetch & Prune、Fetch All、Pull（可选 Rebase）、Push（可选推送全部标签 / Force-with-lease）、添加远程、分支/标签/贮藏管理，以及 Cherry-pick、Revert、Soft/Mixed/Hard Reset。
+- **工作树与冲突解决**：创建、切换、锁定/解锁、移动、移除关联工作树及清理失效记录；支持 `diff3` 逐块冲突解决（保留当前/传入/双方/手动编辑）、整文件解决及继续或中止 merge / rebase / cherry-pick / revert。
+- **提交历史与统计看板**：拓扑分支图谱、筛选与提交详情预览（合并提交对比第一父提交）；内置单仓库与全局 53 周提交热力图、连续提交天数、近 12 周趋势、贡献者与热点文件统计（自动合并同一仓库的多个工作树）。
+- **代码追溯（对齐 macOS v0.1.5）**：支持文件历史（`--follow` 跨重命名追踪）、逐行追溯（Git Blame，含未提交 `WIP` 行与上一版本递归追溯）、历史完整文件树浏览、源码预览（自动识别二进制与 1.5 MB 截断）、历史版本与工作区对比，以及带路径安全校验的历史文件恢复。
+- **统一版本对比（对齐 macOS v0.1.5）**：支持在本地分支、远程分支、标签、贮藏、提交与当前工作区之间进行直接对比（`A..B`）或分支增量对比（`A...B`），支持互换基准/目标、重命名与二进制识别、领先/落后提交统计、主预览区差异查看，以及固定提交基准进行双提交快速对比。
+- **AI 提交助手**：支持 Ollama 本地模型、OpenAI、DeepSeek 及自定义兼容接口，仅支持 HTTPS 或本机 HTTP，发送前预览目标地址、模型、提示词与最多 12,000 字符差异内容（跳过受保护文件），API 密钥仅用于单次请求。
+- **应用内更新检查**：直连 GitHub Releases 检查新版 `GitX-v<version>-Windows-x64.exe`（自动跳过 draft、prerelease 和 macOS `.dmg` 安装包），支持启动自动检查、跳过指定版本、下载进度提示、SHA-256 校验与 Authenticode 发布者签名校验。
+
+## 构建、打包与调试
+
+在 Windows x64 开发机上准备 Visual Studio 2026（WinUI 与 MSVC C++ 桌面开发工具、Windows 11 SDK）、.NET 10 SDK、[Swift for Windows](https://www.swift.org/install/windows/) 6.4.x、Git for Windows、PowerShell 7，以及用于打包安装包的 Inno Setup 6。确保 `dotnet`、`swiftc`、`git` 在 PATH 中。
+
+从仓库根目录运行以下命令：
+
+```powershell
+# 开发构建并运行集成测试
+pwsh -File ./GitX.Windows/build.ps1
+& ./.build/publish/win-x64/Release/GitX.exe
+
+# 构建、收集 Swift 运行库并打包 Inno Setup 安装包与 .sha256 校验文件
+pwsh -File ./GitX.Windows/build.ps1 -Package
+
+# 覆盖版本号打包（CI 按 Release Tag 注入时使用，自动同步 AssemblyVersion / FileVersion）
+pwsh -File ./GitX.Windows/build.ps1 -Package -Version 0.1.5
+```
+
+`-Package` 会输出 `.build/dist/GitX-v<version>-Windows-x64.exe` 与 `.build/dist/GitX-v<version>-Windows-x64.exe.sha256`（未传 `-Version` 时读取 `GitX.Windows/App/GitX.Windows.csproj` 中的 `<Version>`）。打包前会自动清理发布输出目录并校验版本号为 `x.y.z` 格式，确保安装包文件名和 `GitX.exe` 自身版本与更新器规则严格一致。
+
+### ShipMate + GitHub Actions 联合发版流程
+
+1. 先将 `feat/windows` 分支合并到 `main`，后续从 `main` 打出的新 Tag / Release 才会自动触发 Windows 安装包流水线。
+2. 日常发版保持不变：在 ShipMate 中照常打包 macOS `.dmg`、确认版本号（如 `0.1.5`）、打 Tag 并发布 GitHub Release（`v0.1.5`）。
+3. Release 发布后，`.github/workflows/windows.yml` 会自动监听 `release: published`，按 Tag 注入版本号在 `windows-2025` runner 上完成 WinUI 3 编译、Swift 桥接测试、Swift 运行库收集和 Inno Setup 打包，随后通过独立权限隔离的 `attach-release` 任务调用 `gh release upload --clobber` 将 `GitX-vX.Y.Z-Windows-x64.exe` 与 `.sha256` 追加挂载到同一个 Release（不影响已上传的 macOS `.dmg`）。
+4. 如需对已有正式 Release 手动补传或重试，可在 GitHub Actions 中手动触发 `GitX Windows`（`workflow_dispatch`）并填写 `release_tag`（例如 `v0.1.5`）。
+
+使用 Visual Studio 时打开 `GitX.Windows.slnx`，选择 x64 和 `GitX.Windows` 启动项目。构建时 MSBuild 会自动编译并复制 `GitXBridge.exe`。开发预览目录依赖已安装的 Swift 运行时和 Git for Windows，请勿仅复制 `GitX.exe`。
+
+## 代码结构与跨平台验证
+
+- `GitX.Windows/Client`：调用系统 Git、解析 porcelain v2、管理工作树/冲突/变更组/统计/AI 请求/更新校验及进程控制。
+- `GitX.Windows/App`：WinUI 3 窗口、菜单、弹窗与工作区状态交互。
+- `GitX.Bridge`：直接编译 macOS 工程里的 `DiffParser`、`CommitGraphLayout` 及其模型（清单见 `GitX.Bridge/sources.rsp`），每次预览或读取历史启动一次，标准输入传 UTF-8 Git 输出，标准输出返回 JSON。Mac 应用不依赖此进程。
+
+在 macOS 上可单独验证 Swift 桥接与 .NET 客户端集成（需要 Swift 编译器、Git 和 .NET 10 SDK）：
+
+```sh
+mkdir -p .build
+swiftc -O @GitX.Bridge/sources.rsp -o .build/GitXBridge
+dotnet run --project GitX.Windows/Tests -c Release -- .build/GitXBridge
+```
+
+## 发布前检查
+
+- 在 Windows 10 1809 / 22H2 和 Windows 11 真机分别验证启动、文件夹选择、窗口缩放、浅色/深色主题及 Mica 降级。
+- 在包含中文和空格的路径验证 CRLF、重命名、空仓库首次提交、部分暂存、按组提交、外部修改自动刷新、工作树管理、冲突逐块解决及大文件预览。
+- 在没有开发工具的干净系统上验证安装包内置 Swift 运行库、Git 缺失提示、安装与覆盖升级流程。
+- 正式发布到 GitHub Releases 前需完成 Windows 安装包与主程序的代码签名（Authenticode），并确认 Release 资产文件名与 `digest` 字段满足应用内自动更新校验要求。

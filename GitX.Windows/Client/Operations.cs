@@ -1,0 +1,73 @@
+namespace GitX.Client;
+
+public sealed partial class Repository
+{
+    public static async Task<string> Create(string path, string? source, CancellationToken token)
+    {
+        path = Path.GetFullPath(path);
+        var parent = Directory.GetParent(path)?.FullName ?? throw new ArgumentException(nameof(path));
+        string[] args = ["init", "--", path];
+        if (!string.IsNullOrWhiteSpace(source))
+        {
+            if (!(Path.IsPathFullyQualified(source) || source.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+                || source.StartsWith("ssh://", StringComparison.OrdinalIgnoreCase)
+                || System.Text.RegularExpressions.Regex.IsMatch(source, @"^[\w.-]+@[\w.-]+:.+$")))
+                throw new ArgumentException("HTTPS / SSH / local path");
+            args = ["clone", "--", source, path];
+        }
+        await Commands.Run(Commands.FindGit(), parent, args, token);
+        return path;
+    }
+
+    public Task<string> Fetch(CancellationToken token) => Git(["fetch", "--all", "--prune"], token);
+    public Task<string> Pull(bool rebase) => Git(["pull", rebase ? "--rebase" : "--no-rebase", "--no-edit"], default);
+    public Task<string> Push(string remote, string branch, bool tags, bool lease)
+    {
+        if (branch == "(detached)" || branch.StartsWith('-') || remote.StartsWith('-'))
+            throw new ArgumentException("请先切换本地分支。 / Switch to a local branch first.");
+        List<string> args = ["push", "--set-upstream"];
+        if (tags) args.Add("--tags");
+        if (lease) args.Add("--force-with-lease");
+        args.AddRange(["--", remote, $"refs/heads/{branch}:refs/heads/{branch}"]);
+        return Git(args.ToArray(), default);
+    }
+
+    public async Task<string[]> Names(string kind, CancellationToken token)
+    {
+        string[] args = kind switch
+        {
+            "remote" => ["remote"],
+            "local" => ["for-each-ref", "--format=%(refname:strip=2)", "refs/heads"],
+            "tracking" => ["for-each-ref", "--format=%(refname:strip=2)", "refs/remotes"],
+            "tag" => ["tag", "--list"],
+            "stash" => ["stash", "list", "--format=%gd %s"],
+            _ => throw new ArgumentException(nameof(kind))
+        };
+        return (await Git(args, token)).Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+    }
+
+    public Task<string> Action(string operation, string name, string start = "HEAD")
+    {
+        if (name.StartsWith('-') || start.StartsWith('-') || string.IsNullOrWhiteSpace(name))
+            throw new ArgumentException("名称无效。 / Invalid name.");
+        string[] args = operation switch
+        {
+            "create" => ["switch", "-c", name, start],
+            "switch" => ["switch", name],
+            "track" => ["switch", "--track", name],
+            "merge" => ["merge", "--no-edit", name],
+            "delete" => ["branch", "-d", "--", name],
+            "tag" => ["tag", "--", name, start],
+            "untag" => ["tag", "-d", "--", name],
+            "publish" => ["push", "origin", "refs/tags/" + name],
+            "stash" => ["stash", "push", "-u", "-m", name],
+            "apply" or "pop" or "drop" => ["stash", operation, name.Split(' ')[0]],
+            "pick" => ["cherry-pick", name],
+            "revert" => ["revert", "--no-edit", name],
+            "soft" or "mixed" or "hard" => ["reset", "--" + operation, name, "--"],
+            "remote" => ["remote", "add", name, start],
+            _ => throw new ArgumentException(nameof(operation))
+        };
+        return Git(args, default);
+    }
+}

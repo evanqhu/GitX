@@ -1,0 +1,394 @@
+using System.Diagnostics;
+using GitX.Client;
+
+string bridge = Path.GetFullPath(args.Single());
+string root = Directory.CreateTempSubdirectory("GitX 内部测试 ").FullName;
+string file = Path.Combine(root, "-文件 [1].txt");
+var token = CancellationToken.None;
+int checks = 0;
+
+void Check(bool ok, string name)
+{
+    if (!ok) throw new Exception(name);
+    Console.WriteLine($"ok {++checks} - {name}");
+}
+
+async Task Git(params string[] arguments)
+{
+    var start = new ProcessStartInfo("git") { WorkingDirectory = root, UseShellExecute = false };
+    foreach (var arg in arguments) start.ArgumentList.Add(arg);
+    using var process = Process.Start(start)!;
+    await process.WaitForExitAsync();
+    if (process.ExitCode != 0) throw new Exception(string.Join(" ", arguments));
+}
+
+try
+{
+    await Git("init", "-q", "-b", "main");
+    await Git("config", "user.name", "GitX Test");
+    await Git("config", "user.email", "gitx@example.invalid");
+    await Git("config", "commit.gpgsign", "false");
+    await Git("config", "core.autocrlf", "false");
+    await Git("config", "core.hooksPath", ".git/empty-hooks");
+    var nested = Directory.CreateDirectory(Path.Combine(root, "nested"));
+    var repo = await Repository.Open(nested.FullName, token, bridge);
+    var initial = await repo.Status(token);
+    Check(initial.Unborn && initial.Branch == "main" && (await repo.History(token)).Length == 0, "unborn branch");
+    await File.WriteAllTextAsync(file, "第一行\r\n第二行\r\n");
+    var added = (await repo.Status(token)).Changes.Single();
+    Check(added.Code == '?' && added.Path == Path.GetFileName(file), "UTF-8, spaces and literal pathspecs");
+    Check((await repo.Preview(added, token)).Count(l => l.Kind == "addition") == 2, "untracked CRLF preview");
+    await repo.ToggleStage(added);
+    var staged = (await repo.Status(token)).Changes.Single();
+    Check(staged.Staged && staged.Code == 'A', "stage on unborn branch");
+    await repo.ToggleStage(staged);
+    Check(File.Exists(file) && (await repo.Status(token)).Changes.Single() == added, "unstage preserves new file");
+    await repo.ToggleStage(added);
+    await repo.CommitStaged("初次提交 🚀", await repo.Status(token));
+    var first = (await repo.History(token)).Single();
+    Check(first.Subject == "初次提交 🚀" && first.Lane == 0, "Swift commit graph and title");
+    Check((await repo.Preview(first, token)).Any(l => l.Text == "第二行"), "commit details");
+    await File.AppendAllTextAsync(file, "third\r\n");
+    await repo.ToggleStage((await repo.Status(token)).Changes.Single());
+    await File.AppendAllTextAsync(file, "fourth\r\n");
+    var split = await repo.Status(token);
+    Check(split.Changes.Count == 2, "same file staged and unstaged");
+    var cached = await repo.Preview(split.Changes.Single(c => c.Staged), token);
+    Check(cached.Any(l => l.Text == "third") && cached.All(l => l.Text != "fourth"), "index diff");
+    await repo.CommitStaged("only staged", split);
+    Check((await repo.Status(token)).Changes.Single().Staged == false, "commit leaves unstaged changes");
+    await Git("add", "-A");
+    await repo.CommitStaged("fourth", await repo.Status(token));
+    await Git("mv", "--", Path.GetFileName(file), "renamed.txt");
+    var rename = (await repo.Status(token)).Changes.Single();
+    Check(rename.Original == Path.GetFileName(file) && rename.Code == 'R', "rename pair");
+    await repo.ToggleStage(rename);
+    Check((await repo.Status(token)).Changes.All(c => !c.Staged) && File.Exists(Path.Combine(root, "renamed.txt")), "unstage both rename paths");
+    await Git("add", "-A");
+    var before = await repo.Status(token);
+    await File.AppendAllTextAsync(Path.Combine(root, "renamed.txt"), "index change\n");
+    await Git("add", "-A");
+    try
+    {
+        await repo.CommitStaged("should be rejected", before);
+        throw new Exception("Expected stale index rejection");
+    }
+    catch (InvalidOperationException) { Check(true, "reject modified index after review"); }
+    await repo.CommitStaged("rename", await repo.Status(token));
+    await Git("switch", "-q", "-c", "feature");
+    await File.WriteAllTextAsync(Path.Combine(root, "feature.txt"), "feature");
+    await Git("add", "-A");
+    await repo.CommitStaged("feature", await repo.Status(token));
+    await Git("switch", "-q", "main");
+    await Git("merge", "-q", "--no-ff", "-m", "merge", "feature");
+    var merged = await repo.History(token);
+    Check(merged[0].Outgoing.Length == 2 && merged.Any(row => row.Lane == 1), "merged history lanes");
+    Check((await repo.Preview(merged[0], token)).Any(l => l.Text == "feature"), "merge first-parent preview");
+    var conflict = Snapshot.Parse("u UU N... 100644 100644 100644 100644 aaa bbb ccc a b.txt\0").Changes.Single();
+    Check(conflict.Conflict && conflict.Path == "a b.txt", "conflict file with spaces");
+    await File.WriteAllBytesAsync(Path.Combine(root, "binary.bin"), [0, 255, 1, 0]);
+    var binary = (await repo.Status(token)).Changes.Single();
+    Check((await repo.Preview(binary, token)).All(l => l.Kind != "addition"), "binary preview");
+    await File.WriteAllTextAsync(Path.Combine(root, "long.txt"), string.Concat(Enumerable.Repeat("line\n", 6100)));
+    var longFile = (await repo.Status(token)).Changes.Single(c => c.Path == "long.txt");
+    var truncated = await repo.Preview(longFile, token);
+    Check(truncated.Any(l => l.Kind == "truncated") && truncated.Count(l => l.Kind == "addition") == 6000, "long diff limit");
+    var state = new WorkspaceState();
+    state.Remember(root).Group = "团队";
+    state.Remember(root + Path.DirectorySeparatorChar).Pinned = true;
+    string settings = Path.Combine(root, "local", "state.json");
+    state.Save(settings);
+    var project = WorkspaceState.Load(settings).Projects.Single();
+    Check(project.Pinned && project.Group == "团队", "persistent groups and normalized tab identity");
+    Check(WorkspaceState.Scan(root).Single() == root, "repository discovery");
+    Check((await repo.WatchPaths(token)).Contains(repo.Root), "watch active working tree");
+    var remote = Path.Combine(root, ".git", "upstream.git");
+    await Git("init", "--bare", "-q", "-b", "main", remote);
+    await repo.Action("remote", "origin", remote);
+    await repo.Push("origin", "main", false, false);
+    string clonePath = Path.Combine(root, ".git", "clone");
+    await Repository.Create(clonePath, remote, token);
+    var clone = await Repository.Open(clonePath, token, bridge);
+    Check((await clone.History(token)).First().Hash == merged[0].Hash, "local push and clone");
+    await repo.Action("create", "test-branch");
+    await repo.Action("tag", "test-v1");
+    Check((await repo.Names("tag", token)).Contains("test-v1"), "create tag");
+    await repo.Action("untag", "test-v1");
+    await repo.Action("switch", "main");
+    await repo.Action("delete", "test-branch");
+    await File.AppendAllTextAsync(Path.Combine(root, "feature.txt"), " change");
+    await repo.Action("stash", "test-stash");
+    Check((await repo.Status(token)).Changes.Count == 0, "stash including untracked files");
+    await repo.Action("pop", (await repo.Names("stash", token)).Single());
+    await Git("add", "feature.txt");
+    await repo.CommitStaged("test pull", await repo.Status(token));
+    await repo.Push("origin", "main", false, false);
+    await clone.Fetch(token);
+    await clone.Pull(false);
+    Check((await clone.History(token)).First().Subject == "test pull", "fetch and pull local upstream");
+    await File.WriteAllTextAsync(Path.Combine(root, "lines.txt"), string.Join("\n", Enumerable.Range(0, 40)) + "\n");
+    await Git("add", "lines.txt");
+    await repo.CommitStaged("base", await repo.Status(token));
+    var linesPath = Path.Combine(root, "lines.txt");
+    await File.WriteAllTextAsync(linesPath, (await File.ReadAllTextAsync(linesPath)).Replace("\n1\n", "\none\n").Replace("\n35\n", "\nlast\n"));
+    var change = (await repo.Status(token)).Changes.Single(c => c.Path == "lines.txt");
+    var hunks = await repo.Hunks(change);
+    Check(hunks.Length == 2, "independent hunks");
+    await repo.ApplyHunk(change, hunks[0], false);
+    var pending = await repo.Status(token);
+    Check(pending.Changes.Count(c => c.Path == "lines.txt") == 2, "stage single hunk");
+    var partial = pending.Changes.Single(c => c.Path == "lines.txt" && c.Staged);
+    await repo.ApplyHunk(partial, (await repo.Hunks(partial)).Single(), false);
+    await repo.ApplyHunk(change, hunks[1], true);
+    Check((await repo.Hunks(change)).Length == 1, "unstage and discard single hunk");
+    await Git("add", "lines.txt");
+    var groups = state.Remember(root);
+    var groupSnapshot = await repo.Status(token);
+    var selected = groupSnapshot.Changes.Single(c => c.Path == "long.txt");
+    groups.Assign(selected, "docs");
+    groups.Assign(change, Project.Protected);
+    Check(groups.IsProtected(partial) && (await repo.Patch([selected])).Contains("+line"), "protected path and new file patch");
+    var suggestion = await repo.AssistantDiff(groups, "docs", token);
+    Check(suggestion.Length == 12000 && !suggestion.Contains("lines.txt"), "only selected non-protected files are sent");
+    var ai = new Assistant();
+    using var http = new HttpClient(new FakeAssistant());
+    Check(await ai.Generate(http, "", suggestion, token) == "feat: example", "offline assistant with gateway response");
+    ai.Endpoint = "http://example.invalid/v1";
+    try { ai.Destination(); throw new Exception("Expected HTTPS enforcement"); }
+    catch (InvalidOperationException) { Check(true, "reject non-local HTTP endpoint"); }
+    await repo.CommitList(groups, "docs", "only docs", groupSnapshot);
+    Check((await repo.Status(token)).Changes.Any(c => c.Path == "lines.txt" && c.Staged)
+        && (await repo.Preview((await repo.History(token)).First(), token)).All(l => l.Text != "lines.txt"), "list-only commit preserves other index entries");
+    var treesRoot = Path.Combine(root, "tree 另一个");
+    await repo.AddTree(treesRoot, "temporary-tree", "HEAD", false);
+    var trees = await repo.Worktrees(token);
+    var tree = trees.Single(t => !t.Main);
+    Check(tree.Branch == "temporary-tree" && (await Repository.Open(treesRoot, token, bridge)).Root == tree.Path, "create and open linked worktree");
+    var stats = await Repository.Statistics([root, treesRoot], token);
+    Check(stats.Projects == 1 && stats.Weeks.Length == 53 && stats.Weeks.Sum() == stats.Authors.Values.Sum()
+        && stats.Files.Keys.Any(k => k.EndsWith("lines.txt")), "deduplicate worktrees in statistics");
+    await repo.ManageTree(tree, "lock");
+    var locked = (await repo.Worktrees(token)).Single(t => !t.Main);
+    Check(locked.Locked, "lock worktree");
+    await repo.ManageTree(locked, "unlock");
+    await repo.ManageTree(tree, "move", treesRoot + "-moved");
+    await repo.ManageTree((await repo.Worktrees(token)).Single(t => !t.Main), "remove");
+    Check((await repo.Worktrees(token)).Length == 1, "move and safely remove worktree");
+    var diff3 = ConflictText.Parse("before\r\n<<<<<<< A\r\nleft\r\n||||||| base\r\nbase\r\n=======\r\nright\r\n>>>>>>> B\r\nafter");
+    Check(diff3.Blocks.Single().Base == "base\r\n" && diff3.Resolve(["ok\r\n"]) == "before\r\nok\r\nafter", "diff3 preserves CRLF and context");
+    await Git("add", "-A");
+    await Git("commit", "-qm", "before conflict");
+    await repo.Action("create", "incoming");
+    await File.WriteAllTextAsync(linesPath, "incoming\n");
+    await Git("commit", "-qam", "incoming");
+    await repo.Action("switch", "main");
+    await File.WriteAllTextAsync(linesPath, "ours\n");
+    await Git("commit", "-qam", "ours");
+    async Task Conflict()
+    {
+        try { await repo.Action("merge", "incoming"); throw new Exception("missing merge conflict"); }
+        catch (IOException) { Check(await repo.Operation(token) == "merge", "detect interrupted merge"); }
+    }
+    await Conflict();
+    await repo.Finish("merge", true);
+    Check(await repo.Operation(token) == null && await File.ReadAllTextAsync(linesPath) == "ours\n", "abort merge");
+    await Conflict();
+    var unresolved = (await repo.Status(token)).Changes.Single(c => c.Conflict);
+    var doc = (await repo.ReadConflict(unresolved))!;
+    await repo.Resolve(unresolved, "edit", doc, doc.Resolve(["combined\n"]));
+    await repo.Finish("merge", false);
+    Check(await repo.Operation(token) == null && await File.ReadAllTextAsync(linesPath) == "combined\n", "resolve, stage and finish merge");
+    var installed = new Version(0, 1, 4, 0);
+    string ReleaseJson(string tag, bool draft, bool prerelease, string assetsJson) => $$"""
+        {"tag_name":"{{tag}}","draft":{{draft.ToString().ToLowerInvariant()}},"prerelease":{{prerelease.ToString().ToLowerInvariant()}},"body":"notes","assets":[{{assetsJson}}]}
+        """;
+    string AssetJson(string name, string url, long size, string? digest = null) => digest == null
+        ? $$"""{"name":"{{name}}","browser_download_url":"{{url}}","size":{{size}}}"""
+        : $$"""{"name":"{{name}}","browser_download_url":"{{url}}","size":{{size}},"digest":"{{digest}}"}""";
+    var payload = "GitX-Windows-test-installer"u8.ToArray();
+    var validDigest = "sha256:" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payload)).ToLowerInvariant();
+    var dmgAsset = AssetJson("GitX-v0.1.5.dmg", $"{Release.RepositoryUrl}/releases/download/v0.1.5/GitX-v0.1.5.dmg", 1024, validDigest);
+    var winName = "GitX-v0.1.5-Windows-x64.exe";
+    var winUrl = $"{Release.RepositoryUrl}/releases/download/v0.1.5/{winName}";
+    var winAsset = AssetJson(winName, winUrl, payload.Length, validDigest);
+    Check(Release.Parse(ReleaseJson("v0.1.5", false, false, dmgAsset), installed) == null, "ignore macOS-only release");
+    Check(Release.Parse(ReleaseJson("v0.1.5", true, false, winAsset), installed) == null
+        && Release.Parse(ReleaseJson("v0.1.5", false, true, winAsset), installed) == null
+        && Release.Parse(ReleaseJson("v0.1.4", false, false, AssetJson("GitX-v0.1.4-Windows-x64.exe", $"{Release.RepositoryUrl}/releases/download/v0.1.4/GitX-v0.1.4-Windows-x64.exe", payload.Length, validDigest)), installed) == null,
+        "ignore draft, prerelease and current version");
+    foreach (var badAsset in new[] { AssetJson(winName, winUrl, payload.Length), AssetJson(winName, winUrl, payload.Length, "sha256:invalid") })
+    {
+        try
+        {
+            Release.Parse(ReleaseJson("v0.1.5", false, false, badAsset), installed);
+            throw new Exception("Expected invalid digest rejection");
+        }
+        catch (InvalidDataException) { }
+    }
+    Check(true, "reject missing or invalid release digest");
+    var parsedRelease = Release.Parse(ReleaseJson("v0.1.5", false, false, $"{dmgAsset},{winAsset}"), installed)!;
+    Check(parsedRelease.Version == new Version(0, 1, 5) && parsedRelease.Download.AbsoluteUri == winUrl, "select Windows installer alongside macOS asset");
+    var progressValues = new List<int>();
+    var progressDone = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+    using (var downloadHttp = new HttpClient(new FakeDownload(payload)))
+    {
+        var downloaded = await parsedRelease.DownloadVerified(downloadHttp, new Progress<int>(p =>
+        {
+            lock (progressValues) progressValues.Add(p);
+            if (p == 100) progressDone.TrySetResult(p);
+        }), token);
+        try
+        {
+            Check((await File.ReadAllBytesAsync(downloaded)).SequenceEqual(payload), "download verified installer payload");
+            Check(await progressDone.Task.WaitAsync(TimeSpan.FromSeconds(2)) == 100 && progressValues.Contains(100), "report download progress to 100%");
+        }
+        finally
+        {
+            if (File.Exists(downloaded)) File.Delete(downloaded);
+            var tempDir = Path.GetDirectoryName(downloaded);
+            if (tempDir != null && Directory.Exists(tempDir)) Directory.Delete(tempDir);
+        }
+    }
+    var tampered = payload.ToArray();
+    tampered[0] ^= 0xFF;
+    using (var badHttp = new HttpClient(new FakeDownload(tampered)))
+    {
+        try
+        {
+            await parsedRelease.DownloadVerified(badHttp, null, token);
+            throw new Exception("Expected SHA-256 mismatch rejection");
+        }
+        catch (InvalidDataException) { Check(true, "reject tampered installer payload"); }
+    }
+    var inspectRoot = Path.Combine(root, ".git", "inspect-repo");
+    Directory.CreateDirectory(inspectRoot);
+    async Task InspectGit(params string[] arguments)
+    {
+        var start = new ProcessStartInfo("git") { WorkingDirectory = inspectRoot, UseShellExecute = false };
+        foreach (var arg in arguments) start.ArgumentList.Add(arg);
+        using var process = Process.Start(start)!;
+        await process.WaitForExitAsync();
+        if (process.ExitCode != 0) throw new Exception("inspect git: " + string.Join(" ", arguments));
+    }
+    await InspectGit("init", "-q", "-b", "main");
+    await InspectGit("config", "user.name", "Inspect Tester");
+    await InspectGit("config", "user.email", "inspect@example.invalid");
+    await InspectGit("config", "commit.gpgsign", "false");
+    await InspectGit("config", "core.autocrlf", "false");
+    await InspectGit("config", "core.hooksPath", ".git/empty-hooks");
+    await File.WriteAllTextAsync(Path.Combine(inspectRoot, "alpha.txt"), "line1\nline2\nline3\nline4\nline5\n");
+    await File.WriteAllBytesAsync(Path.Combine(inspectRoot, "blob.bin"), [0x01, 0x00, 0x02, 0xFF]);
+    await File.WriteAllTextAsync(Path.Combine(inspectRoot, "big.txt"), string.Concat(Enumerable.Repeat("0123456789abcdef\n", 100)));
+    await InspectGit("add", "-A");
+    await InspectGit("commit", "-qm", "initial inspect commit");
+    var inspectFirst = (await Repository.Open(inspectRoot, token, bridge));
+    var c1 = (await inspectFirst.History(token)).Single().Hash;
+    await InspectGit("mv", "alpha.txt", "beta.txt");
+    await File.WriteAllTextAsync(Path.Combine(inspectRoot, "beta.txt"), "line1\nline2-edited\nline3\nline4\nline5\nline6\n");
+    await InspectGit("add", "-A");
+    await InspectGit("commit", "-qm", "rename alpha to beta and edit");
+    var c2 = (await inspectFirst.History(token)).First().Hash;
+    var fHistory = await inspectFirst.FileHistory("beta.txt", follow: true, token: token);
+    Check(fHistory.Length == 2 && fHistory[0].Status == "R" && fHistory[0].PreviousPath == "alpha.txt" && fHistory[1].Path == "alpha.txt",
+        "file history follows rename across commits");
+    await File.WriteAllTextAsync(Path.Combine(inspectRoot, "beta.txt"), "line1\nline2-edited\nline3\nline4\nline5\nline6\nwip-line\n");
+    var blameLines = await inspectFirst.Blame("beta.txt", token: token);
+    Check(blameLines.Length == 7
+        && blameLines[0].Hash == c1 && blameLines[0].BlockStart
+        && blameLines[1].Hash == c2 && blameLines[1].BlockStart && blameLines[1].PreviousHash == c1 && blameLines[1].PreviousPath == "alpha.txt"
+        && blameLines[2].Hash == c1 && blameLines[2].BlockStart
+        && blameLines[5].Hash == c2 && blameLines[5].BlockStart
+        && blameLines[6].Uncommitted && blameLines[6].ShortHash == "WIP" && blameLines[6].Content == "wip-line",
+        "blame parses committed, previous, block starts and WIP lines");
+    var treeEntries = await inspectFirst.Tree(c2, token);
+    Check(treeEntries.Any(e => e.Path == "beta.txt" && e.Size > 0) && treeEntries.All(e => e.Path != "alpha.txt"),
+        "historical tree lists blobs at commit");
+    var textBlob = await inspectFirst.ReadFileAt(c1, "alpha.txt", token: token);
+    var binBlob = await inspectFirst.ReadFileAt(c1, "blob.bin", token: token);
+    var truncBlob = await inspectFirst.ReadFileAt(c1, "big.txt", maxBytes: 128, token: token);
+    Check(!textBlob.IsBinary && !textBlob.IsTruncated && textBlob.Text == "line1\nline2\nline3\nline4\nline5\n"
+        && binBlob.IsBinary && truncBlob.IsTruncated && truncBlob.ByteSize > 128,
+        "read historical text, binary and truncated files");
+    var revDiff = await inspectFirst.FileDiff("beta.txt", c1, "alpha.txt", c2, token);
+    var workDiff = await inspectFirst.FileDiff("beta.txt", c2, token: token);
+    Check(revDiff.Any(l => l.Kind == "addition" && l.Text == "line2-edited")
+        && workDiff.Any(l => l.Kind == "addition" && l.Text == "wip-line"),
+        "file diff between revisions and vs working tree");
+    await inspectFirst.RestoreFile("beta.txt", c2, token: token);
+    Check(await File.ReadAllTextAsync(Path.Combine(inspectRoot, "beta.txt")) == "line1\nline2-edited\nline3\nline4\nline5\nline6\n",
+        "restore file from historical revision");
+    try
+    {
+        await inspectFirst.RestoreFile("beta.txt", c2, "../escape.txt", token);
+        throw new Exception("Expected path traversal rejection");
+    }
+    catch (InvalidOperationException) { Check(true, "reject path traversal in RestoreFile"); }
+    var compareRoot = Path.Combine(root, ".git", "compare-repo");
+    Directory.CreateDirectory(compareRoot);
+    async Task CompareGit(params string[] arguments)
+    {
+        var start = new ProcessStartInfo("git") { WorkingDirectory = compareRoot, UseShellExecute = false };
+        foreach (var arg in arguments) start.ArgumentList.Add(arg);
+        using var process = Process.Start(start)!;
+        await process.WaitForExitAsync();
+        if (process.ExitCode != 0) throw new Exception("compare git: " + string.Join(" ", arguments));
+    }
+    await CompareGit("init", "-q", "-b", "main");
+    await CompareGit("config", "user.name", "Compare Tester");
+    await CompareGit("config", "user.email", "compare@example.invalid");
+    await CompareGit("config", "commit.gpgsign", "false");
+    await CompareGit("config", "core.autocrlf", "false");
+    await CompareGit("config", "core.hooksPath", ".git/empty-hooks");
+    await File.WriteAllTextAsync(Path.Combine(compareRoot, "common.txt"), "base1\nbase2\nbase3\nbase4\n");
+    await CompareGit("add", "-A");
+    await CompareGit("commit", "-qm", "base");
+    await CompareGit("switch", "-q", "-c", "topic");
+    await CompareGit("mv", "common.txt", "renamed-common.txt");
+    await File.WriteAllTextAsync(Path.Combine(compareRoot, "topic.txt"), "topic line\n");
+    await File.WriteAllBytesAsync(Path.Combine(compareRoot, "asset.bin"), [0, 1, 2, 3]);
+    await CompareGit("add", "-A");
+    await CompareGit("commit", "-qm", "topic changes");
+    await CompareGit("switch", "-q", "main");
+    await File.WriteAllTextAsync(Path.Combine(compareRoot, "main-only.txt"), "main line\n");
+    await CompareGit("add", "-A");
+    await CompareGit("commit", "-qm", "main diverges");
+    var cmpRepo = await Repository.Open(compareRoot, token, bridge);
+    var mainEnd = new CompareEndpoint("branch", "main", "main");
+    var topicEnd = new CompareEndpoint("branch", "topic", "topic");
+    var workEnd = CompareEndpoint.WorkingTree("Working");
+    var twoDot = await cmpRepo.Compare(mainEnd, topicEnd, false, token);
+    var threeDot = await cmpRepo.Compare(mainEnd, topicEnd, true, token);
+    Check(twoDot.Files.Any(f => f.Path == "main-only.txt")
+        && threeDot.Files.All(f => f.Path != "main-only.txt")
+        && threeDot.Files.Any(f => f.Path == "renamed-common.txt" && f.Status == "R" && f.OldPath == "common.txt")
+        && threeDot.Files.Any(f => f.Path == "asset.bin" && f.IsBinary)
+        && twoDot.Ahead.Length == 1 && twoDot.BehindCount == 1
+        && threeDot.Ahead.Length == 1 && threeDot.BehindCount == 1,
+        "compare distinguishes two-dot vs three-dot, renames, binary, ahead/behind");
+    await File.WriteAllTextAsync(Path.Combine(compareRoot, "main-only.txt"), "main line\nworking edit\n");
+    var branchToWork = await cmpRepo.Compare(mainEnd, workEnd, false, token);
+    var workToBranch = await cmpRepo.Compare(workEnd, mainEnd, false, token);
+    var forwardDiff = await cmpRepo.CompareFileDiff(mainEnd, workEnd, false, "main-only.txt", token: token);
+    var reverseDiff = await cmpRepo.CompareFileDiff(workEnd, mainEnd, false, "main-only.txt", token: token);
+    Check(branchToWork.Files.Any(f => f.Path == "main-only.txt" && f.Additions == 1)
+        && workToBranch.Files.Any(f => f.Path == "main-only.txt" && f.Deletions == 1)
+        && forwardDiff.Any(l => l.Kind == "addition" && l.Text == "working edit")
+        && reverseDiff.Any(l => l.Kind == "deletion" && l.Text == "working edit"),
+        "compare working tree forward and reverse (-R)");
+    var parsedCompare = Repository.ParseCompareFiles("2\t1\t\0old.txt\0new.txt\0-\t-\timg.png\0", "R100\0old.txt\0new.txt\0A\0img.png\0");
+    Check(parsedCompare.Length == 2 && parsedCompare[0].OldPath == "old.txt" && parsedCompare[0].Path == "new.txt"
+        && parsedCompare[0].Additions == 2 && parsedCompare[0].Deletions == 1 && parsedCompare[1].IsBinary,
+        "parse NUL-delimited numstat and name-status rename/binary");
+    using var cancelled = new CancellationTokenSource();
+    cancelled.Cancel();
+    try { await repo.History(cancelled.Token); throw new Exception("Expected cancellation"); }
+    catch (OperationCanceledException) { Check(true, "cancelled read"); }
+}
+finally
+{
+    // Windows Git marks object files read-only.
+    if (OperatingSystem.IsWindows())
+        foreach (var path in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+            File.SetAttributes(path, FileAttributes.Normal);
+    Directory.Delete(root, true);
+}

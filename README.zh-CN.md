@@ -300,6 +300,7 @@ GitX/
 | **[v0.1.1](CHANGELOG.md#011---2026-12-22)** | 新增 `FSEvents` 智能分类实时刷新、自定义项目图标、中英文双语实时切换与毛玻璃设置窗口 |
 | **[v0.1.0](CHANGELOG.md#010---2026-12-22)** | 首个正式版本：毛玻璃原生架构、多标签多窗口、提交图谱、虚拟化 Diff、热力图统计与 AI 提交助手 |
 
+- [Windows 客户端说明 (GitX.Windows/README.md)](GitX.Windows/README.md) — 了解 Windows x64（WinUI 3 + Swift 桥接）客户端功能、构建与联合发版流程。
 - [完整中文使用手册（docs/USER_GUIDE.md）](docs/USER_GUIDE.md) — 图文版使用字典，覆盖 `v0.1.0`～`v0.1.5` 全部功能、开发版本与快捷键。
 - [更新日志 (CHANGELOG.md)](CHANGELOG.md) — 查看每个版本的完整变更记录。
 - [贡献指南 (CONTRIBUTING.md)](CONTRIBUTING.md) — 了解构建步骤、提交规范与 PR 检查清单。
