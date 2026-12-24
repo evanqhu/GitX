@@ -483,6 +483,29 @@ try
         && candidates.Any(c => c.Name == "good-repo" && c.Group == "Work / Backend" && c.Exists)
         && candidates.Any(c => c.Name == "missing-repo" && c.Group == "Work / Backend" && !c.Exists),
         "import bookmark candidates deduplicate, preserve groups and flag missing paths");
+    Check(Repository.DeriveRepoFolderName("https://github.com/zcnovice/GitX.git") == "GitX"
+        && Repository.DeriveRepoFolderName("https://github.com/zcnovice/GitX/") == "GitX"
+        && Repository.DeriveRepoFolderName("git@github.com:zcnovice/my-repo.git") == "my-repo"
+        && Repository.DeriveRepoFolderName("https://example.com/team/app") == "app",
+        "derive repository folder name from HTTPS and SSH URLs");
+    var suggestedWt = Repository.SuggestWorktreePath(Path.Combine(root, "MainRepo"), "feat/worktree ui:test");
+    Check(suggestedWt == Path.Combine(root, "MainRepo-feat-worktree-ui-test"),
+        "suggest safe sibling worktree path from branch label");
+    await repo.Action("branch", "no-checkout-branch");
+    Check((await repo.Names("local", token)).Contains("no-checkout-branch")
+        && (await repo.Status(token)).Branch == "main",
+        "create branch without switching checkout");
+    await repo.Action("delete", "no-checkout-branch");
+    await repo.CreateTag("v-ann", "HEAD", "release note");
+    Check((await repo.Names("tag", token)).Contains("v-ann"), "create annotated tag");
+    await repo.Action("untag", "v-ann");
+    await File.AppendAllTextAsync(Path.Combine(root, "feature.txt"), " stash-opt");
+    await repo.Stash("", includeUntracked: false);
+    var optStash = (await repo.Names("stash", token)).First();
+    await repo.Action("pop", optStash);
+    Check((await File.ReadAllTextAsync(Path.Combine(root, "feature.txt"))).EndsWith("stash-opt"),
+        "stash without message and without untracked flag");
+    await Git("checkout", "--", "feature.txt");
     using var cancelled = new CancellationTokenSource();
     cancelled.Cancel();
     try { await repo.History(cancelled.Token); throw new Exception("Expected cancellation"); }
