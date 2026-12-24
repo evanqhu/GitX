@@ -483,6 +483,8 @@ struct SettingsView: View {
                         }
                 }
 
+                AIProfileRow()
+
                 // Service Preset Row
                 HStack(spacing: 12) {
                     Text(lang.t("服务预设", "Provider Preset"))

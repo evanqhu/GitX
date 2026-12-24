@@ -2,6 +2,124 @@ import SwiftUI
 
 private let aiAccent = GitXTheme.accentColor(for: 5)
 
+struct AIProfileRow: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.appLanguage) private var lang
+    @Environment(\.colorScheme) private var scheme
+    @State private var choosing = false
+    @State private var naming = false
+    @State private var name = ""
+    @State private var confirmation: GlassConfirmDialogData?
+
+    private var current: AIProfile? { store.settings.currentAIProfile }
+    private var config: AIConfig { store.settings.aiConfig }
+    private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var replacing: Bool { store.settings.aiProfiles.contains { $0.name == trimmedName } }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            AIFieldLabel(title: lang.t("常用配置", "Profiles"))
+            AIChoiceButton(icon: "square.stack.3d.up", value: current?.name,
+                           placeholder: store.settings.aiProfiles.isEmpty
+                                ? lang.t("尚未保存配置", "No saved profiles")
+                                : lang.t("选择已保存的配置", "Choose a saved profile"),
+                           presented: $choosing)
+                .disabled(store.settings.aiProfiles.isEmpty)
+                .popover(isPresented: $choosing, arrowEdge: .bottom) { profileList }
+            if current == nil {
+                Button {
+                    name = store.settings.suggestedAIProfileName
+                    naming = true
+                } label: {
+                    Label(lang.t("保存配置", "Save Profile"), systemImage: "bookmark")
+                }
+                .buttonStyle(GlassSecondaryButtonStyle(tint: aiAccent, size: .compact))
+                .disabled(config.validEndpoint == nil || config.model.isEmpty)
+                .popover(isPresented: $naming, arrowEdge: .bottom) { nameEditor }
+            } else {
+                Button {
+                    store.settings.startNewAIProfile()
+                    store.saveSettings()
+                } label: {
+                    Label(lang.t("新增配置", "New Profile"), systemImage: "plus")
+                }
+                .buttonStyle(GlassSecondaryButtonStyle(tint: aiAccent, size: .compact))
+            }
+        }
+        .sheet(item: $confirmation) { GlassConfirmSheet(data: $0) }
+    }
+
+    private var profileList: some View {
+        ScrollView {
+            LazyVStack(spacing: 3) {
+                ForEach(store.settings.aiProfiles) { profile in
+                    HStack(spacing: 4) {
+                        AIChoiceRow(title: profile.name, detail: profile.model, selected: current?.id == profile.id) {
+                            choosing = false
+                            store.settings.selectAIProfile(profile)
+                            store.saveSettings()
+                        }
+                        GlassCircleIconButton(symbol: "trash", size: 24, iconSize: 10, isDestructive: true,
+                                              help: lang.t("删除配置", "Delete profile")) {
+                            choosing = false
+                            confirmDeletion(profile)
+                        }
+                    }
+                }
+            }
+        }
+        .frame(width: 316, height: min(CGFloat(store.settings.aiProfiles.count) * 49, 245))
+        .padding(9)
+    }
+
+    private var nameEditor: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(lang.t("保存 AI 配置", "Save AI Profile"))
+                .font(.system(size: 13, weight: .semibold))
+            TextField(lang.t("配置名称", "Profile name"), text: $name)
+                .textFieldStyle(.plain)
+                .padding(9)
+                .background(GitXTheme.subtleFill(scheme: scheme), in: RoundedRectangle(cornerRadius: 9))
+            Text(replacing
+                 ? lang.t("已有同名配置，更新后将替换原配置。", "Updating will replace the existing profile with this name.")
+                 : lang.t("保存服务地址、API Key 和当前模型。", "Save the endpoint, API key and selected model."))
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button(lang.t("取消", "Cancel")) { naming = false }
+                    .buttonStyle(GlassSecondaryButtonStyle(size: .compact))
+                    .keyboardShortcut(.cancelAction)
+                Button(replacing ? lang.t("更新配置", "Update Profile") : lang.t("保存", "Save")) {
+                    naming = false
+                    store.settings.saveAIProfile(named: trimmedName)
+                    store.saveSettings()
+                }
+                .buttonStyle(GlassPrimaryButtonStyle(accentIndex: 5, size: .compact))
+                .disabled(trimmedName.isEmpty)
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .frame(width: 265)
+        .padding(15)
+    }
+
+    private func confirmDeletion(_ profile: AIProfile) {
+        let active = current?.id == profile.id
+        confirmation = GlassConfirmDialogData(
+            title: lang.t("删除 AI 配置？", "Delete AI profile?"), subtitle: profile.name,
+            message: active
+                ? lang.t("此配置正在使用。删除后会清空当前连接信息。", "This profile is in use. Deleting it will also clear the current connection.")
+                : lang.t("删除后无法恢复此配置。", "This profile cannot be recovered once deleted."),
+            confirmTitle: lang.t("删除", "Delete"), symbol: "trash", accentIndex: 5
+        ) {
+            store.settings.deleteAIProfile(profile)
+            store.saveSettings()
+        }
+    }
+}
+
 struct AIModelRow: View {
     @Environment(\.appLanguage) private var lang
     @Environment(\.colorScheme) private var scheme
