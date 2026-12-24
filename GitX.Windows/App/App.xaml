@@ -7,6 +7,54 @@
             <ResourceDictionary.MergedDictionaries>
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
             </ResourceDictionary.MergedDictionaries>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="GitXCanvasBrush" Color="#FFF6F7FB" />
+                    <SolidColorBrush x:Key="GitXSidebarBrush" Color="#FFFBFBFD" />
+                    <SolidColorBrush x:Key="GitXCardBrush" Color="#F2FFFFFF" />
+                    <SolidColorBrush x:Key="GitXPillBrush" Color="#FFEFF2F8" />
+                    <SolidColorBrush x:Key="GitXSurfaceHoverBrush" Color="#FFE6EBF5" />
+                    <SolidColorBrush x:Key="GitXBorderBrush" Color="#14000000" />
+                    <SolidColorBrush x:Key="GitXTextPrimaryBrush" Color="#FF181C26" />
+                    <SolidColorBrush x:Key="GitXTextSecondaryBrush" Color="#FF6B7280" />
+                    <SolidColorBrush x:Key="GitXAccentBrush" Color="#FF3B82F6" />
+                    <SolidColorBrush x:Key="GitXAccentSoftBrush" Color="#1F3B82F6" />
+                    <SolidColorBrush x:Key="GitXBrandDotBrush" Color="#FFF06A4E" />
+                    <SolidColorBrush x:Key="GitXSuccessBrush" Color="#FF10B981" />
+                    <SolidColorBrush x:Key="GitXSuccessSoftBrush" Color="#1F10B981" />
+                    <SolidColorBrush x:Key="GitXWarnBrush" Color="#FFF06A4E" />
+                    <SolidColorBrush x:Key="GitXWarnSoftBrush" Color="#1FF06A4E" />
+                    <SolidColorBrush x:Key="GitXDangerBrush" Color="#FFEF4444" />
+                    <SolidColorBrush x:Key="GitXDangerSoftBrush" Color="#1FEF4444" />
+                    <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#FF3B82F6" />
+                    <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#FF2563EB" />
+                    <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#FF1D4ED8" />
+                    <SolidColorBrush x:Key="AccentTextFillColorPrimaryBrush" Color="#FF2563EB" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="GitXCanvasBrush" Color="#FF0C0E14" />
+                    <SolidColorBrush x:Key="GitXSidebarBrush" Color="#FF11141C" />
+                    <SolidColorBrush x:Key="GitXCardBrush" Color="#F0161A24" />
+                    <SolidColorBrush x:Key="GitXPillBrush" Color="#FF1D2230" />
+                    <SolidColorBrush x:Key="GitXSurfaceHoverBrush" Color="#FF262D3F" />
+                    <SolidColorBrush x:Key="GitXBorderBrush" Color="#1FFFFFFF" />
+                    <SolidColorBrush x:Key="GitXTextPrimaryBrush" Color="#FFF3F4F6" />
+                    <SolidColorBrush x:Key="GitXTextSecondaryBrush" Color="#FF9CA3AF" />
+                    <SolidColorBrush x:Key="GitXAccentBrush" Color="#FF4A8EF7" />
+                    <SolidColorBrush x:Key="GitXAccentSoftBrush" Color="#2E4A8EF7" />
+                    <SolidColorBrush x:Key="GitXBrandDotBrush" Color="#FFF06A4E" />
+                    <SolidColorBrush x:Key="GitXSuccessBrush" Color="#FF34D399" />
+                    <SolidColorBrush x:Key="GitXSuccessSoftBrush" Color="#2B10B981" />
+                    <SolidColorBrush x:Key="GitXWarnBrush" Color="#FFFB923C" />
+                    <SolidColorBrush x:Key="GitXWarnSoftBrush" Color="#2BF06A4E" />
+                    <SolidColorBrush x:Key="GitXDangerBrush" Color="#FFEF4444" />
+                    <SolidColorBrush x:Key="GitXDangerSoftBrush" Color="#2BEF4444" />
+                    <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#FF4A8EF7" />
+                    <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#FF3B82F6" />
+                    <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#FF2563EB" />
+                    <SolidColorBrush x:Key="AccentTextFillColorPrimaryBrush" Color="#FF60A5FA" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
         </ResourceDictionary>
     </Application.Resources>
 </Application>

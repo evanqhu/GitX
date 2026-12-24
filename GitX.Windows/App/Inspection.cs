@@ -7,6 +7,18 @@ public sealed partial class MainWindow
 {
     private void ShowDiffInPreview(string title, DiffLine[] lines)
     {
+        if (topMode == "workspace" && workspaceTab == "history")
+        {
+            commitPreview?.Cancel();
+            commitPreview = null;
+            CommitDiffScroll.ChangeView(0, 0, null, true);
+            CommitDiffTitle.Text = title;
+            CommitDiffHint.Text = lines.Length == 0 ? T("没有可预览的差异", "No diff available") : "";
+            CommitDiffLines.ItemsSource = lines.Select(line => new LineItem(line)).ToArray();
+            return;
+        }
+        SetTopMode("workspace");
+        SetWorkspaceTab("changes");
         preview?.Cancel();
         preview = null;
         DiffScroll.ChangeView(0, 0, null, true);

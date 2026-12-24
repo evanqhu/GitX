@@ -1,10 +1,12 @@
 using GitX.Client;
+using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Windows.Storage.Pickers;
 using Windows.System;
 using WinRT.Interop;
-using Windows.Storage.Pickers;
 
 namespace GitX.Desktop;
 
@@ -17,6 +19,7 @@ public sealed partial class MainWindow
     private readonly List<Project> tabs = [];
     private readonly List<Project> recent = [];
     private readonly List<FileSystemWatcher> watchers = [];
+    private readonly List<(string Title, MenuFlyout Flyout)> collectedMenus = [];
     private readonly DispatcherTimer debounce = new() { Interval = TimeSpan.FromMilliseconds(600) };
     private Project ActiveProject => State.Remember(repo!.Root);
 
@@ -70,22 +73,78 @@ public sealed partial class MainWindow
 
     private void BuildToolbar()
     {
-        Toolbar.Children.Clear();
-        var library = Menu(T("仓库", "Repositories"));
-        Entry(library, T("快速切换  Ctrl+K", "Switch  Ctrl+K"), Library);
-        Entry(library, T("克隆仓库", "Clone"), () => CreateRepository(true));
-        Entry(library, T("新建仓库", "Initialize"), () => CreateRepository(false));
-        Entry(library, T("扫描目录", "Scan folder"), Scan);
-        Entry(library, T("导入 Sourcetree", "Import Sourcetree"), Import);
-        Entry(library, T("新建窗口  Ctrl+N", "New window  Ctrl+N"), () => NewWindow());
+        collectedMenus.Clear();
+
+        var addMenu = new MenuFlyout();
+        Entry(addMenu, T("打开本地仓库  Ctrl+O", "Open repository  Ctrl+O"), async () =>
+        {
+            if (await Folder() is string f) await Switch(f);
+        });
+        Entry(addMenu, T("克隆仓库…", "Clone repository…"), () => CreateRepository(true));
+        Entry(addMenu, T("新建仓库…", "Initialize repository…"), () => CreateRepository(false));
+        Entry(addMenu, T("扫描目录…", "Scan folder…"), Scan);
+        Entry(addMenu, T("导入 Sourcetree 书签…", "Import Sourcetree…"), Import);
+        Entry(addMenu, T("新建窗口  Ctrl+N", "New window  Ctrl+N"), () => NewWindow());
+        AddRepoBtn.Flyout = addMenu;
+
+        var pullMenu = new MenuFlyout();
+        Entry(pullMenu, T("拉取 (Pull)", "Pull"), () => repo == null ? Task.CompletedTask : Pull(false));
+        Entry(pullMenu, T("拉取并变基 (Rebase)", "Pull with rebase"), () => repo == null ? Task.CompletedTask : Pull(true));
+        PullButton.Flyout = pullMenu;
+
+        var pushMenu = new MenuFlyout();
+        Entry(pushMenu, T("推送当前分支…", "Push current branch…"), () => repo == null ? Task.CompletedTask : Push());
+        Entry(pushMenu, T("获取所有已打开仓库", "Fetch all open projects"), async () =>
+        {
+            var failures = new List<string>();
+            foreach (var p in tabs)
+            {
+                try { await (await Repository.Open(p.Root, lifetime.Token)).Fetch(lifetime.Token); }
+                catch (Exception ex) { failures.Add(p.Name + "  " + ex.Message); }
+            }
+            if (repo != null) await Load(repo);
+            if (failures.Count > 0) Notice.Text = string.Join("\n", failures);
+        });
+        Entry(pushMenu, T("添加远程仓库…", "Add remote…"), async () =>
+        {
+            if (repo == null) return;
+            var name = new TextBox { Header = T("名称", "Name"), Text = "origin" };
+            var url = new TextBox { Header = "HTTPS / SSH" };
+            if (await Ask(T("添加远程仓库", "Add remote"), Form(name, url)) && url.Text.Trim().Length > 0)
+                await RunGit(() => repo.Action("remote", name.Text.Trim(), url.Text.Trim()));
+        });
+        PushButton.Flyout = pushMenu;
+
+        if (repo != null) AddTools();
+
+        MenuFlyout? FindMenu(params string[] names) =>
+            collectedMenus.FirstOrDefault(m => names.Contains(m.Title)).Flyout;
+
+        ChangesToolsBtn.Flyout = FindMenu("变更", "Changes");
+        CommitActionsBtn.Flyout = FindMenu("提交操作", "Commit");
+
+        var more = new MenuFlyout();
         if (repo != null)
         {
-            Entry(library, T("修改名称和分组", "Rename and group"), EditProject);
-            Entry(library, T("在新窗口打开", "Open in new window"), () => NewWindow(repo.Root));
+            foreach (var (title, flyout) in collectedMenus)
+            {
+                if (title is "变更" or "Changes" or "提交操作" or "Commit" or "同步" or "Sync") continue;
+                var sub = new MenuFlyoutSubItem { Text = title };
+                foreach (var item in flyout.Items.ToArray())
+                {
+                    flyout.Items.Remove(item);
+                    sub.Items.Add(item);
+                }
+                if (sub.Items.Count > 0) more.Items.Add(sub);
+            }
+            more.Items.Add(new MenuFlyoutSeparator());
+            Entry(more, T("修改名称和分组", "Rename and group"), EditProject);
+            Entry(more, T("在新窗口打开", "Open in new window"), () => NewWindow(repo.Root));
+            more.Items.Add(new MenuFlyoutSeparator());
         }
-        AddTools();
-        UpdateMenu(library);
-        Entry(library, T("外观与语言", "Appearance and language"), Appearance);
+        UpdateMenu(more);
+        Entry(more, T("外观与语言", "Appearance and language"), Appearance);
+        MoreToolsButton.Flyout = more;
     }
 
     private void AddTools()
@@ -97,7 +156,7 @@ public sealed partial class MainWindow
     private MenuFlyout Menu(string title)
     {
         var menu = new MenuFlyout();
-        Toolbar.Children.Add(new DropDownButton { Content = title, Flyout = menu });
+        collectedMenus.Add((title, menu));
         return menu;
     }
 
@@ -155,6 +214,7 @@ public sealed partial class MainWindow
         State.Language = languages[language.SelectedIndex];
         Shell.RequestedTheme = Enum.Parse<ElementTheme>(State.Theme);
         Save();
+        ApplyTitleBarColors();
         Localize();
         if (repo != null) { DrawTabs(); await Load(repo); }
     }
@@ -178,6 +238,7 @@ public sealed partial class MainWindow
         recent.Remove(project);
         recent.Insert(0, project);
         DrawTabs();
+        RenderSidebar();
         BuildToolbar();
         Save();
     }
@@ -185,10 +246,41 @@ public sealed partial class MainWindow
     private void DrawTabs()
     {
         Tabs.Children.Clear();
+        var dark = IsDark;
         foreach (var p in tabs.OrderByDescending(x => x.Pinned))
         {
-            var button = new Button { Content = (p.Pinned ? "◆  " : "") + p.Name, MaxWidth = 210 };
-            if (p == ActiveProject) button.Style = OpenButton.Style;
+            bool active = topMode == "workspace" && repo != null
+                && string.Equals(p.Root, repo.Root, StringComparison.OrdinalIgnoreCase);
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+            row.Children.Add(GitXPalette.CreateRepoAvatar(p.Name, 18));
+            row.Children.Add(new TextBlock
+            {
+                Text = (p.Pinned ? "◆ " : "") + p.Name,
+                FontSize = 12,
+                FontWeight = active ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
+                Foreground = active ? GitXPalette.TextPrimary(dark) : GitXPalette.TextSecondary(dark),
+                MaxWidth = 140, TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            var closeBtn = new Button
+            {
+                Content = "×", FontSize = 12, Padding = new Thickness(4, 0, 4, 1),
+                Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0),
+                CornerRadius = new CornerRadius(5), Foreground = GitXPalette.TextSecondary(dark),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            closeBtn.Click += async (_, _) => await Execute(() => CloseTab(p));
+            row.Children.Add(closeBtn);
+
+            var button = new Button
+            {
+                Content = row,
+                Padding = new Thickness(8, 4, 4, 4),
+                CornerRadius = new CornerRadius(9),
+                BorderThickness = new Thickness(active ? 1 : 0),
+                BorderBrush = active ? GitXPalette.BorderBrush(dark) : null,
+                Background = active ? GitXPalette.CardBrush(dark) : new SolidColorBrush(Colors.Transparent)
+            };
             ToolTipService.SetToolTip(button, p.Root);
             button.Click += async (_, _) => await Execute(() => Switch(p.Root));
             var menu = new MenuFlyout();
@@ -196,6 +288,7 @@ public sealed partial class MainWindow
             {
                 p.Pinned = !p.Pinned;
                 DrawTabs();
+                RenderSidebar();
                 Save();
                 return Task.CompletedTask;
             });
@@ -208,7 +301,7 @@ public sealed partial class MainWindow
 
     private async Task CloseTab(Project p)
     {
-        if (p == ActiveProject)
+        if (repo != null && string.Equals(p.Root, repo.Root, StringComparison.OrdinalIgnoreCase))
         {
             SaveDraft();
             if (recent.Count > 1) await Switch(recent[1].Root);
@@ -216,21 +309,23 @@ public sealed partial class MainWindow
             {
                 StopWatching();
                 preview?.Cancel();
+                commitPreview?.Cancel();
                 pinnedCompareBase = null;
                 repo = null;
                 snapshot = null;
                 commits = [];
-                History.ItemsSource = Files.ItemsSource = Lines.ItemsSource = null;
-                Welcome.Visibility = Visibility.Visible;
-                Workspace.Visibility = Visibility.Collapsed;
+                History.ItemsSource = Files.ItemsSource = Lines.ItemsSource = CommitDiffLines.ItemsSource = null;
+                CommitFilesList.Items.Clear();
                 RepoPath.Text = "";
                 Title = "GitX";
+                SetTopMode("dashboard");
                 Localize();
             }
         }
         tabs.Remove(p);
         recent.Remove(p);
         DrawTabs();
+        RenderSidebar();
         Save();
     }
 
@@ -241,7 +336,10 @@ public sealed partial class MainWindow
         if (!await Ask(T("仓库设置", "Repository settings"), Form(alias, group))) return;
         ActiveProject.Alias = alias.Text.Trim();
         ActiveProject.Group = group.Text.Trim();
+        RepoName.Text = ActiveProject.Name;
+        RepoAvatar.Content = GitXPalette.CreateRepoAvatar(ActiveProject.Name, 36);
         DrawTabs();
+        RenderSidebar();
         Save();
     }
 
@@ -262,7 +360,7 @@ public sealed partial class MainWindow
         }
         query.TextChanged += (_, _) => FilterLibrary();
         FilterLibrary();
-        if (await Ask(T("仓库列表", "Repositories"), Form(query, list), T("打开", "Open"))
+        if (await Ask(T("快速切换仓库", "Quick switcher"), Form(query, list), T("打开", "Open"))
             && list.SelectedItem is ListViewItem { Tag: Project p }) await Switch(p.Root);
     }
 
@@ -272,6 +370,8 @@ public sealed partial class MainWindow
         var found = await Task.Run(() => WorkspaceState.Scan(root).ToList());
         foreach (var path in found) State.Remember(path);
         Save();
+        RenderSidebar();
+        if (topMode == "dashboard") RenderDashboard();
         Notice.Text = T($"找到 {found.Count} 个仓库", $"Found {found.Count} repositories");
         await Library();
     }
@@ -288,6 +388,8 @@ public sealed partial class MainWindow
             if (value.Group.Length == 0) value.Group = group;
         }
         Save();
+        RenderSidebar();
+        if (topMode == "dashboard") RenderDashboard();
         await Library();
     }
 
