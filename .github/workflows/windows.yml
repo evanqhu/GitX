@@ -61,12 +61,13 @@ jobs:
           }
           "release_tag=$releaseTag" >> $env:GITHUB_OUTPUT
           "version=$version" >> $env:GITHUB_OUTPUT
+      - uses: compnerd/gha-setup-swift@v0.5.1
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
-      - uses: swift-actions/setup-swift@v3
-        with:
-          swift-version: '6.4.4'
       - name: Ensure Inno Setup is installed
         shell: pwsh
         run: |
