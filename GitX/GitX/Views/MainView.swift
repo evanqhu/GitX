@@ -9,6 +9,7 @@ struct MainView: View {
     @Environment(\.appLanguage) private var lang
     @State private var sidebarWidth: CGFloat = 272
     @State private var dragStartWidth: CGFloat?
+    @State private var sidebarSplitSpaceId = UUID()
 
     var body: some View {
         @Bindable var bindableStore = store
@@ -36,41 +37,35 @@ struct MainView: View {
                             .clipped()
                             .transition(.move(edge: .leading).combined(with: .opacity))
 
-                        // Crisp hairline divider with interactive resize handle
-                        Rectangle()
-                            .fill(Color.clear)
-                            .frame(width: 6)
-                            .overlay {
-                                Rectangle()
-                                    .fill(GitXTheme.cardBorder(scheme: scheme))
-                                    .frame(width: 1)
-                            }
-                            .contentShape(Rectangle())
-                            .onHover { hovering in
-                                if hovering {
-                                    NSCursor.resizeLeftRight.push()
-                                } else {
-                                    NSCursor.pop()
+                        // Unified glass resize handle with subtle sidebar seam hairline
+                        GlassSplitResizeHandle(
+                            axis: .horizontal,
+                            hitThickness: 10,
+                            crossLength: totalHeight,
+                            showHairline: true,
+                            accentColor: GitXTheme.accentColor(for: activeAccentIndex),
+                            coordinateSpaceName: sidebarSplitSpaceId,
+                            onDragChanged: { delta in
+                                let base = dragStartWidth ?? effectiveSidebarWidth
+                                if dragStartWidth == nil {
+                                    dragStartWidth = effectiveSidebarWidth
+                                }
+                                sidebarWidth = min(
+                                    WorkspaceLayoutMetrics.sidebarMaxUserWidth,
+                                    max(WorkspaceLayoutMetrics.sidebarMinUserWidth, base + delta)
+                                )
+                            },
+                            onDragEnded: {
+                                dragStartWidth = nil
+                            },
+                            onDoubleClick: {
+                                withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                                    sidebarWidth = 272
                                 }
                             }
-                            .gesture(
-                                DragGesture(minimumDistance: 1)
-                                    .onChanged { value in
-                                        let base = dragStartWidth ?? effectiveSidebarWidth
-                                        if dragStartWidth == nil {
-                                            dragStartWidth = effectiveSidebarWidth
-                                        }
-                                        sidebarWidth = min(
-                                            WorkspaceLayoutMetrics.sidebarMaxUserWidth,
-                                            max(WorkspaceLayoutMetrics.sidebarMinUserWidth, base + value.translation.width)
-                                        )
-                                    }
-                                    .onEnded { _ in
-                                        dragStartWidth = nil
-                                    }
-                            )
-                            .padding(.horizontal, -3)
-                            .zIndex(5)
+                        )
+                        .padding(.horizontal, -5)
+                        .zIndex(5)
                     }
 
                     VStack(spacing: 0) {
@@ -157,6 +152,7 @@ struct MainView: View {
                     .clipped()
                 }
                 .frame(width: totalWidth, height: totalHeight, alignment: .leading)
+                .coordinateSpace(name: sidebarSplitSpaceId)
             }
             .ignoresSafeArea(edges: .top)
 
