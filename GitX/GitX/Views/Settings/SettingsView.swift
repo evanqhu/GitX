@@ -461,7 +461,7 @@ struct SettingsView: View {
 
     private var aiContent: some View {
         @Bindable var bindableStore = store
-        let aiTint = Color(hex: 0x8A63F2)
+        let aiTint = GitXTheme.accentColor(for: 5)
         let request = AIModelRequest(store.settings.aiConfig, refresh: modelRefresh)
 
         return VStack(alignment: .leading, spacing: 14) {
@@ -532,38 +532,11 @@ struct SettingsView: View {
                         .font(.system(size: 12, design: .monospaced))
                     }
 
-                    SettingsInputRow(label: lang.t("模型", "Model")) {
-                        HStack(spacing: 8) {
-                            Picker(lang.t("模型", "Model"), selection: Binding(
-                                get: { modelList.models.contains(store.settings.aiConfig.model) ? store.settings.aiConfig.model : "" },
-                                set: { store.settings.aiConfig.model = $0 }
-                            )) {
-                                Text(lang.t("请选择模型", "Select a model")).tag("")
-                                ForEach(modelList.models, id: \.self) { model in
-                                    Text(verbatim: model).tag(model)
-                                }
-                            }
-                            .labelsHidden()
-                            .pickerStyle(.menu)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .disabled(modelList.loading || modelList.models.isEmpty)
-                            .onChange(of: store.settings.aiConfig.model) { _, _ in
-                                testResultText = nil
-                                store.saveSettings()
-                            }
-
-                            if modelList.loading {
-                                ProgressView().controlSize(.small)
-                            } else {
-                                Button {
-                                    modelRefresh += 1
-                                } label: {
-                                    Label(lang.t("刷新模型", "Refresh models"), systemImage: "arrow.clockwise")
-                                        .labelStyle(.iconOnly)
-                                }
-                                .help(lang.t("刷新模型", "Refresh models"))
-                            }
-                        }
+                    AIModelRow(selection: Binding(
+                        get: { store.settings.aiConfig.model },
+                        set: { store.settings.aiConfig.model = $0; store.saveSettings() }
+                    ), list: modelList) {
+                        modelRefresh += 1
                     }
                 }
 
@@ -592,7 +565,7 @@ struct SettingsView: View {
                         }
                     }
                     .buttonStyle(GlassPrimaryButtonStyle(accentIndex: 5, size: .regular))
-                    .disabled(isTestingAI || modelList.loading || !modelList.models.contains(store.settings.aiConfig.model))
+                    .disabled(isTestingAI || store.settings.aiConfig.model.isEmpty || store.settings.aiConfig.validEndpoint == nil)
 
                     if testSucceeded, let testResultText {
                         StatusBadgePill(
