@@ -260,6 +260,69 @@ try
         }
         catch (InvalidDataException) { Check(true, "reject tampered installer payload"); }
     }
+    var inspectRoot = Path.Combine(root, ".git", "inspect-repo");
+    Directory.CreateDirectory(inspectRoot);
+    async Task InspectGit(params string[] arguments)
+    {
+        var start = new ProcessStartInfo("git") { WorkingDirectory = inspectRoot, UseShellExecute = false };
+        foreach (var arg in arguments) start.ArgumentList.Add(arg);
+        using var process = Process.Start(start)!;
+        await process.WaitForExitAsync();
+        if (process.ExitCode != 0) throw new Exception("inspect git: " + string.Join(" ", arguments));
+    }
+    await InspectGit("init", "-q", "-b", "main");
+    await InspectGit("config", "user.name", "Inspect Tester");
+    await InspectGit("config", "user.email", "inspect@example.invalid");
+    await InspectGit("config", "commit.gpgsign", "false");
+    await InspectGit("config", "core.autocrlf", "false");
+    await InspectGit("config", "core.hooksPath", ".git/empty-hooks");
+    await File.WriteAllTextAsync(Path.Combine(inspectRoot, "alpha.txt"), "line1\nline2\nline3\nline4\nline5\n");
+    await File.WriteAllBytesAsync(Path.Combine(inspectRoot, "blob.bin"), [0x01, 0x00, 0x02, 0xFF]);
+    await File.WriteAllTextAsync(Path.Combine(inspectRoot, "big.txt"), string.Concat(Enumerable.Repeat("0123456789abcdef\n", 100)));
+    await InspectGit("add", "-A");
+    await InspectGit("commit", "-qm", "initial inspect commit");
+    var inspectFirst = (await Repository.Open(inspectRoot, token, bridge));
+    var c1 = (await inspectFirst.History(token)).Single().Hash;
+    await InspectGit("mv", "alpha.txt", "beta.txt");
+    await File.WriteAllTextAsync(Path.Combine(inspectRoot, "beta.txt"), "line1\nline2-edited\nline3\nline4\nline5\nline6\n");
+    await InspectGit("add", "-A");
+    await InspectGit("commit", "-qm", "rename alpha to beta and edit");
+    var c2 = (await inspectFirst.History(token)).First().Hash;
+    var fHistory = await inspectFirst.FileHistory("beta.txt", follow: true, token: token);
+    Check(fHistory.Length == 2 && fHistory[0].Status == "R" && fHistory[0].PreviousPath == "alpha.txt" && fHistory[1].Path == "alpha.txt",
+        "file history follows rename across commits");
+    await File.WriteAllTextAsync(Path.Combine(inspectRoot, "beta.txt"), "line1\nline2-edited\nline3\nline4\nline5\nline6\nwip-line\n");
+    var blameLines = await inspectFirst.Blame("beta.txt", token: token);
+    Check(blameLines.Length == 7
+        && blameLines[0].Hash == c1 && blameLines[0].BlockStart
+        && blameLines[1].Hash == c2 && blameLines[1].BlockStart && blameLines[1].PreviousHash == c1 && blameLines[1].PreviousPath == "alpha.txt"
+        && blameLines[2].Hash == c1 && blameLines[2].BlockStart
+        && blameLines[5].Hash == c2 && blameLines[5].BlockStart
+        && blameLines[6].Uncommitted && blameLines[6].ShortHash == "WIP" && blameLines[6].Content == "wip-line",
+        "blame parses committed, previous, block starts and WIP lines");
+    var treeEntries = await inspectFirst.Tree(c2, token);
+    Check(treeEntries.Any(e => e.Path == "beta.txt" && e.Size > 0) && treeEntries.All(e => e.Path != "alpha.txt"),
+        "historical tree lists blobs at commit");
+    var textBlob = await inspectFirst.ReadFileAt(c1, "alpha.txt", token: token);
+    var binBlob = await inspectFirst.ReadFileAt(c1, "blob.bin", token: token);
+    var truncBlob = await inspectFirst.ReadFileAt(c1, "big.txt", maxBytes: 128, token: token);
+    Check(!textBlob.IsBinary && !textBlob.IsTruncated && textBlob.Text == "line1\nline2\nline3\nline4\nline5\n"
+        && binBlob.IsBinary && truncBlob.IsTruncated && truncBlob.ByteSize > 128,
+        "read historical text, binary and truncated files");
+    var revDiff = await inspectFirst.FileDiff("beta.txt", c1, "alpha.txt", c2, token);
+    var workDiff = await inspectFirst.FileDiff("beta.txt", c2, token: token);
+    Check(revDiff.Any(l => l.Kind == "addition" && l.Text == "line2-edited")
+        && workDiff.Any(l => l.Kind == "addition" && l.Text == "wip-line"),
+        "file diff between revisions and vs working tree");
+    await inspectFirst.RestoreFile("beta.txt", c2, token: token);
+    Check(await File.ReadAllTextAsync(Path.Combine(inspectRoot, "beta.txt")) == "line1\nline2-edited\nline3\nline4\nline5\nline6\n",
+        "restore file from historical revision");
+    try
+    {
+        await inspectFirst.RestoreFile("beta.txt", c2, "../escape.txt", token);
+        throw new Exception("Expected path traversal rejection");
+    }
+    catch (InvalidOperationException) { Check(true, "reject path traversal in RestoreFile"); }
     using var cancelled = new CancellationTokenSource();
     cancelled.Cancel();
     try { await repo.History(cancelled.Token); throw new Exception("Expected cancellation"); }

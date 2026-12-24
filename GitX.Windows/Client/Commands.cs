@@ -79,4 +79,79 @@ internal static class Commands
             throw;
         }
     }
+
+    public static async Task<(byte[] Data, bool Truncated)> RunBytes(string executable, string directory,
+        IEnumerable<string> args, CancellationToken token, int maxBytes = 0)
+    {
+        token.ThrowIfCancellationRequested();
+        var start = new ProcessStartInfo(executable)
+        {
+            WorkingDirectory = directory,
+            UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardErrorEncoding = Utf8
+        };
+        foreach (var arg in args) start.ArgumentList.Add(arg);
+        start.Environment["GIT_TERMINAL_PROMPT"] = "0";
+        start.Environment["GIT_EDITOR"] = "true";
+        using var process = Process.Start(start) ?? throw new IOException(executable);
+        process.StandardInput.Close();
+        void Stop()
+        {
+            try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
+            catch (InvalidOperationException) { }
+            catch (System.ComponentModel.Win32Exception) { }
+        }
+        using var registration = token.Register(Stop);
+        var error = Task.Run(async () =>
+        {
+            var text = new StringBuilder();
+            var buf = new char[4096];
+            int n;
+            while ((n = await process.StandardError.ReadAsync(buf, token).ConfigureAwait(false)) > 0 && text.Length < 256_000)
+                text.Append(buf, 0, Math.Min(n, 256_000 - text.Length));
+            return text.ToString();
+        }, token);
+        using var memory = new MemoryStream();
+        bool truncated = false;
+        try
+        {
+            var stream = process.StandardOutput.BaseStream;
+            var buffer = new byte[16384];
+            int read;
+            while ((read = await stream.ReadAsync(buffer, token).ConfigureAwait(false)) > 0)
+            {
+                if (maxBytes > 0 && memory.Length + read > maxBytes)
+                {
+                    int take = (int)(maxBytes - memory.Length);
+                    if (take > 0) memory.Write(buffer, 0, take);
+                    truncated = true;
+                    Stop();
+                    break;
+                }
+                memory.Write(buffer, 0, read);
+            }
+            if (truncated)
+            {
+                try { await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false); }
+                catch (InvalidOperationException) { }
+                try { await error.ConfigureAwait(false); }
+                catch (Exception ex) when (ex is IOException or OperationCanceledException) { }
+                token.ThrowIfCancellationRequested();
+                return (memory.ToArray(), true);
+            }
+            await Task.WhenAll(error, process.WaitForExitAsync(token)).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            if (process.ExitCode != 0)
+                throw new IOException(string.IsNullOrWhiteSpace(error.Result)
+                    ? $"{Path.GetFileName(executable)} ({process.ExitCode})" : error.Result.Trim());
+            return (memory.ToArray(), false);
+        }
+        catch
+        {
+            Stop();
+            token.ThrowIfCancellationRequested();
+            throw;
+        }
+    }
 }
