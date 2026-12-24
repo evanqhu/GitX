@@ -7,6 +7,13 @@
             <ResourceDictionary.MergedDictionaries>
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
             </ResourceDictionary.MergedDictionaries>
+            <Color x:Key="SystemAccentColor">#FF3B82F6</Color>
+            <Color x:Key="SystemAccentColorLight1">#FF60A5FA</Color>
+            <Color x:Key="SystemAccentColorLight2">#FF93C5FD</Color>
+            <Color x:Key="SystemAccentColorLight3">#FFBFDBFE</Color>
+            <Color x:Key="SystemAccentColorDark1">#FF2563EB</Color>
+            <Color x:Key="SystemAccentColorDark2">#FF1D4ED8</Color>
+            <Color x:Key="SystemAccentColorDark3">#FF1E40AF</Color>
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Light">
                     <SolidColorBrush x:Key="GitXCanvasBrush" Color="#FFF4F6FA" />

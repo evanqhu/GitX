@@ -53,16 +53,16 @@ public sealed partial class MainWindow
             XamlRoot = Shell.XamlRoot,
             RequestedTheme = Shell.RequestedTheme
         };
-        dialog.Resources["ContentDialogMaxWidth"] = 720d;
-        dialog.Resources["ContentDialogMinWidth"] = 580d;
+        dialog.Resources["ContentDialogMaxWidth"] = 700d;
+        dialog.Resources["ContentDialogMinWidth"] = 560d;
 
-        var shell = new StackPanel { Spacing = 14, MinWidth = 540 };
+        var shell = new StackPanel { Spacing = 12, MinWidth = 520 };
         var scroller = new ScrollViewer
         {
-            MaxHeight = Math.Clamp(Shell.ActualHeight - 230, 260, 560),
+            MaxHeight = Math.Clamp(Shell.ActualHeight - 310, 220, 430),
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto
         };
-        var bodyHost = new StackPanel { Spacing = 12 };
+        var bodyHost = new StackPanel { Spacing = 10, Padding = new Thickness(0, 2, 14, 14) };
         scroller.Content = bodyHost;
         var tabBarHost = new Border { HorizontalAlignment = HorizontalAlignment.Left };
         shell.Children.Add(tabBarHost);
@@ -72,7 +72,7 @@ public sealed partial class MainWindow
         Border MakeCard(string title, string glyph, Color tint, IEnumerable<UIElement> rows)
         {
             var dark = IsDark;
-            var stack = new StackPanel { Spacing = 12 };
+            var stack = new StackPanel { Spacing = 10 };
             var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 9 };
             head.Children.Add(new Border
             {
@@ -112,7 +112,7 @@ public sealed partial class MainWindow
                 BorderBrush = GitXPalette.BorderBrush(dark),
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(12),
-                Padding = new Thickness(15, 13, 15, 13),
+                Padding = new Thickness(14, 11, 14, 11),
                 Child = stack
             };
         }
