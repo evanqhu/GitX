@@ -19,7 +19,8 @@ public sealed class WorkspaceState
     public List<string> Groups { get; init; } = [];
     public HashSet<string> CollapsedGroups { get; init; } = [];
     public Assistant Assistant { get; set; } = new();
-    public bool CheckUpdates { get; set; }
+    public bool CheckUpdates { get; set; } = true;
+    public bool AutoRefresh { get; set; } = true;
     public string SkippedVersion { get; set; } = "";
     public string Theme { get; set; } = "Default";
     public string Language { get; set; } = "";
@@ -210,6 +211,22 @@ public sealed partial class Repository
         catch (Exception e) when (e is IOException or FileNotFoundException or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
         {
             return new(root, false, "", 0, 0, 0, 0, "", 0);
+        }
+    }
+
+    public static async Task<(string Path, string Version)> GitEnvironment(CancellationToken token = default)
+    {
+        string git;
+        try { git = Commands.FindGit(); }
+        catch (FileNotFoundException) { return ("", ""); }
+        try
+        {
+            var version = (await Commands.Run(git, Environment.CurrentDirectory, ["--version"], token).ConfigureAwait(false)).Trim();
+            return (git, version);
+        }
+        catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception)
+        {
+            return (git, "");
         }
     }
 

@@ -6,9 +6,18 @@ namespace GitX.Client;
 
 public sealed class Assistant
 {
+    public const string DefaultPrompt = """
+        你是一个专业的 Git 提交信息助手。请根据给定的 git diff 生成一条简洁、规范的 Conventional Commits 提交信息。
+        要求：
+        1. 第一行格式为 `<type>(<scope>): <简明中文描述>`（如 feat(ui): 优化仓库卡片状态徽标）。
+        2. 总长度控制在 60 字以内，不要包含 Markdown 代码块、引号或多余解释。
+        3. 如改动涉及多个重要点，可空一行后用 `- ` 列出最多 3 条要点。
+        """;
+
     public string Endpoint { get; set; } = "http://localhost:11434/v1";
     public string Model { get; set; } = "qwen2.5-coder:7b";
-    public string Prompt { get; set; } = "Write a concise Conventional Commit message for this diff. Return only the message.";
+    public string ApiKey { get; set; } = "";
+    public string Prompt { get; set; } = DefaultPrompt;
 
     public Uri Destination()
     {
@@ -24,13 +33,29 @@ public sealed class Assistant
     {
         if (string.IsNullOrWhiteSpace(diff) || diff.Length > 12000 || string.IsNullOrWhiteSpace(Model))
             throw new ArgumentException("请检查模型和差异。 / Check the model and diff.");
-        using var request = new HttpRequestMessage(HttpMethod.Post, Destination());
-        if (!string.IsNullOrWhiteSpace(key)) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key.Trim());
-        request.Content = JsonContent.Create(new
+        return await SendChatRequest(http, key, new
         {
             model = Model, stream = false,
             messages = new[] { new { role = "system", content = Prompt }, new { role = "user", content = diff } }
-        });
+        }, token).ConfigureAwait(false);
+    }
+
+    public async Task<string> TestConnection(HttpClient http, string key, CancellationToken token)
+    {
+        if (string.IsNullOrWhiteSpace(Model))
+            throw new ArgumentException("请填写模型名称。 / Please enter a model name.");
+        return await SendChatRequest(http, key, new
+        {
+            model = Model, stream = false, max_tokens = 16,
+            messages = new[] { new { role = "user", content = "Reply with OK" } }
+        }, token).ConfigureAwait(false);
+    }
+
+    private async Task<string> SendChatRequest(HttpClient http, string key, object payload, CancellationToken token)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, Destination());
+        if (!string.IsNullOrWhiteSpace(key)) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key.Trim());
+        request.Content = JsonContent.Create(payload);
         using var response = await http.SendAsync(request, token).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         using var json = JsonDocument.Parse(await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false));

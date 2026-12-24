@@ -228,6 +228,30 @@ try
     Check(true, "reject missing or invalid release digest");
     var parsedRelease = Release.Parse(ReleaseJson("v0.1.5", false, false, $"{dmgAsset},{winAsset}"), installed)!;
     Check(parsedRelease.Version == new Version(0, 1, 5) && parsedRelease.Download.AbsoluteUri == winUrl, "select Windows installer alongside macOS asset");
+    var upToDateCheck = Release.ParseCheck(ReleaseJson("v0.1.4", false, false, winAsset), installed);
+    var noWinCheck = Release.ParseCheck(ReleaseJson("v0.1.5", false, false, dmgAsset), installed);
+    var availCheck = Release.ParseCheck(ReleaseJson("v0.1.5", false, false, $"{dmgAsset},{winAsset}"), installed);
+    Check(upToDateCheck.Status == ReleaseCheckStatus.UpToDate && upToDateCheck.Release == null
+        && noWinCheck.Status == ReleaseCheckStatus.NoWindowsAsset && noWinCheck.LatestVersion == new Version(0, 1, 5)
+        && availCheck.Status == ReleaseCheckStatus.Available && availCheck.Release != null,
+        "parse check distinguishes up-to-date, missing Windows asset and available update");
+    var mismatchRejected = false;
+    try { Release.ClassifySignatureStatus("mismatch"); } catch (InvalidDataException) { mismatchRejected = true; }
+    var emptyRejected = false;
+    try { Release.ClassifySignatureStatus(""); } catch (InvalidDataException) { emptyRejected = true; }
+    Check(Release.ClassifySignatureStatus("verified") == PublisherTrust.Verified
+        && Release.ClassifySignatureStatus("unsigned") == PublisherTrust.UnsignedBuild
+        && mismatchRejected && emptyRejected,
+        "classify signature status allows matching signed or both-unsigned and rejects mismatch");
+    var gitEnv = await Repository.GitEnvironment(token);
+    Check(File.Exists(gitEnv.Path) && gitEnv.Version.Contains("git version", StringComparison.OrdinalIgnoreCase),
+        "git environment returns executable path and version");
+    var connAi = new Assistant();
+    using (var testHttp = new HttpClient(new FakeAssistant()))
+        Check(await connAi.TestConnection(testHttp, "", token) == "feat: example", "assistant test connection succeeds with gateway response");
+    connAi.Endpoint = "http://example.invalid/v1";
+    try { using var badConnHttp = new HttpClient(new FakeAssistant()); await connAi.TestConnection(badConnHttp, "", token); throw new Exception("Expected HTTPS enforcement"); }
+    catch (InvalidOperationException) { Check(true, "assistant test connection rejects non-local HTTP endpoint"); }
     var progressValues = new List<int>();
     var progressDone = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
     using (var downloadHttp = new HttpClient(new FakeDownload(payload)))

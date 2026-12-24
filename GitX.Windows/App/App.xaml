@@ -46,6 +46,12 @@
                     <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillCheckedPointerOver" Color="#FF2563EB" />
                     <SolidColorBrush x:Key="CheckBoxCheckBorderBrushChecked" Color="#FF3B82F6" />
                     <SolidColorBrush x:Key="CheckBoxCheckBorderBrushCheckedPointerOver" Color="#FF2563EB" />
+                    <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#FF3B82F6" />
+                    <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver" Color="#FF2563EB" />
+                    <SolidColorBrush x:Key="ToggleSwitchFillOnPressed" Color="#FF1D4ED8" />
+                    <SolidColorBrush x:Key="ToggleSwitchStrokeOn" Color="#FF3B82F6" />
+                    <SolidColorBrush x:Key="ToggleSwitchStrokeOnPointerOver" Color="#FF2563EB" />
+                    <SolidColorBrush x:Key="ToggleSwitchStrokeOnPressed" Color="#FF1D4ED8" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
                     <SolidColorBrush x:Key="GitXCanvasBrush" Color="#FF0C0E14" />
@@ -85,6 +91,12 @@
                     <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillCheckedPointerOver" Color="#FF60A5FA" />
                     <SolidColorBrush x:Key="CheckBoxCheckBorderBrushChecked" Color="#FF4A8EF7" />
                     <SolidColorBrush x:Key="CheckBoxCheckBorderBrushCheckedPointerOver" Color="#FF60A5FA" />
+                    <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#FF4A8EF7" />
+                    <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver" Color="#FF60A5FA" />
+                    <SolidColorBrush x:Key="ToggleSwitchFillOnPressed" Color="#FF3B82F6" />
+                    <SolidColorBrush x:Key="ToggleSwitchStrokeOn" Color="#FF4A8EF7" />
+                    <SolidColorBrush x:Key="ToggleSwitchStrokeOnPointerOver" Color="#FF60A5FA" />
+                    <SolidColorBrush x:Key="ToggleSwitchStrokeOnPressed" Color="#FF3B82F6" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
         </ResourceDictionary>

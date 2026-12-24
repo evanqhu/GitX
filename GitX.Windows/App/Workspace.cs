@@ -49,7 +49,7 @@ public sealed partial class MainWindow
         };
         Activated += (_, e) =>
         {
-            if (repo != null && e.WindowActivationState != WindowActivationState.Deactivated) QueueRefresh();
+            if (repo != null && State.AutoRefresh && e.WindowActivationState != WindowActivationState.Deactivated) QueueRefresh();
         };
     }
 
@@ -204,22 +204,7 @@ public sealed partial class MainWindow
         return (await picker.PickSingleFolderAsync())?.Path;
     }
 
-    private async Task Appearance()
-    {
-        string[] themes = ["Default", "Light", "Dark"], languages = ["", "zh", "en"];
-        var theme = Choices(T("主题", "Theme"), [T("系统", "System"), T("浅色", "Light"), T("深色", "Dark")], Array.IndexOf(themes, State.Theme));
-        var language = Choices(T("语言", "Language"), [T("系统", "System"), "简体中文", "English"], Array.IndexOf(languages, State.Language));
-        var check = new CheckBox { Content = T("启动时检查更新", "Check updates at startup"), IsChecked = State.CheckUpdates };
-        if (!await Ask(T("偏好设置", "Preferences"), Form(theme, language, check))) return;
-        State.CheckUpdates = check.IsChecked == true;
-        State.Theme = themes[theme.SelectedIndex];
-        State.Language = languages[language.SelectedIndex];
-        Shell.RequestedTheme = Enum.Parse<ElementTheme>(State.Theme);
-        Save();
-        ApplyTitleBarColors();
-        Localize();
-        if (repo != null) { DrawTabs(); await Load(repo); }
-    }
+    private Task Appearance() => OpenSettings();
 
     private async Task Switch(string root) => await Load(await Repository.Open(root, lifetime.Token));
 
@@ -456,6 +441,7 @@ public sealed partial class MainWindow
     private async Task Watch(Repository candidate)
     {
         StopWatching();
+        if (!State.AutoRefresh) return;
         try
         {
             var queue = DispatcherQueue;
