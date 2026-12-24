@@ -105,6 +105,7 @@ public sealed partial class MainWindow
             OpenInExplorer(p.Root, selectFile: false);
             return Task.CompletedTask;
         });
+        AddExternalAppMenuItems(menu, p.Root);
         menu.Items.Add(new MenuFlyoutSeparator());
         Entry(menu, T("从列表移除", "Remove from sidebar"), () =>
         {
@@ -313,6 +314,48 @@ public sealed partial class MainWindow
             Notice.Text = T($"已复制：{c.Hash}", $"Copied: {c.Hash}");
             return Task.CompletedTask;
         });
+    }
+
+    private void AddExternalAppMenuItems(MenuFlyout menu, string directory)
+    {
+        if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory)) return;
+        var apps = ExternalApps.DetectInstalled();
+        var editors = apps.Where(a => !a.IsTerminal).ToArray();
+        var terminals = apps.Where(a => a.IsTerminal).ToArray();
+
+        if (editors.Length > 0)
+        {
+            var editorSub = new MenuFlyoutSubItem { Text = T("在编辑器中打开", "Open in Editor") };
+            foreach (var app in editors)
+            {
+                var target = app;
+                var item = new MenuFlyoutItem { Text = target.Name };
+                item.Click += (_, _) => ExternalApps.Launch(target, directory);
+                editorSub.Items.Add(item);
+            }
+            editorSub.Items.Add(new MenuFlyoutSeparator());
+            var refreshItem = new MenuFlyoutItem { Text = T("重新扫描本机应用", "Rescan Installed Apps") };
+            refreshItem.Click += (_, _) =>
+            {
+                ExternalApps.DetectInstalled(forceRefresh: true);
+                Notice.Text = T("已刷新本机编辑器与终端列表", "Refreshed installed editors and terminals");
+            };
+            editorSub.Items.Add(refreshItem);
+            menu.Items.Add(editorSub);
+        }
+
+        if (terminals.Length > 0)
+        {
+            var termSub = new MenuFlyoutSubItem { Text = T("在终端中打开", "Open in Terminal") };
+            foreach (var app in terminals)
+            {
+                var target = app;
+                var item = new MenuFlyoutItem { Text = target.Name };
+                item.Click += (_, _) => ExternalApps.Launch(target, directory);
+                termSub.Items.Add(item);
+            }
+            menu.Items.Add(termSub);
+        }
     }
 
     private static void OpenInExplorer(string path, bool selectFile)

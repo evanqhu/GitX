@@ -165,6 +165,7 @@ public sealed partial class MainWindow
                 var m = new MenuFlyout();
                 if (!current) Entry(m, T("打开工作树", "Open worktree"), () => Switch(tree.Path));
                 Entry(m, T("在资源管理器中打开", "Show in Explorer"), () => { OpenInExplorer(tree.Path, false); return Task.CompletedTask; });
+                AddExternalAppMenuItems(m, tree.Path);
                 if (!tree.Main)
                 {
                     Entry(m, tree.Locked ? T("解锁工作树", "Unlock") : T("锁定工作树", "Lock"),

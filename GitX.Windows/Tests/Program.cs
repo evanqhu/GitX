@@ -528,6 +528,16 @@ try
     Check((await File.ReadAllTextAsync(Path.Combine(root, "feature.txt"))).EndsWith("stash-opt"),
         "stash without message and without untracked flag");
     await Git("checkout", "--", "feature.txt");
+    var editorSpec = ExternalApps.BuildLaunchSpec(new ExternalApp("vscode", "VS Code", false, "C:\\Apps\\Code.exe"), root);
+    var wtSpec = ExternalApps.BuildLaunchSpec(new ExternalApp("wt", "Windows Terminal", true, "wt.exe"), root);
+    var bashSpec = ExternalApps.BuildLaunchSpec(new ExternalApp("git-bash", "Git Bash", true, "git-bash.exe"), root);
+    var pwshSpec = ExternalApps.BuildLaunchSpec(new ExternalApp("pwsh", "PowerShell 7", true, "pwsh.exe"), root);
+    var cleanRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+    Check(editorSpec.Arguments.SequenceEqual([cleanRoot])
+        && wtSpec.Arguments.SequenceEqual(["-d", cleanRoot])
+        && bashSpec.Arguments.SequenceEqual([$"--cd={cleanRoot}"])
+        && pwshSpec.Arguments.SequenceEqual(["-NoExit", "-WorkingDirectory", cleanRoot]),
+        "external app launch specs build safe arguments for editors and terminals");
     using var cancelled = new CancellationTokenSource();
     cancelled.Cancel();
     try { await repo.History(cancelled.Token); throw new Exception("Expected cancellation"); }

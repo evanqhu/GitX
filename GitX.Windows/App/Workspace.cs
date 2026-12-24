@@ -135,6 +135,7 @@ public sealed partial class MainWindow
             more.Items.Add(new MenuFlyoutSeparator());
             Entry(more, T("修改名称和分组", "Rename and group"), EditProject);
             Entry(more, T("在新窗口打开", "Open in new window"), () => NewWindow(repo.Root));
+            AddExternalAppMenuItems(more, repo.Root);
             more.Items.Add(new MenuFlyoutSeparator());
         }
         UpdateMenu(more);
@@ -277,6 +278,7 @@ public sealed partial class MainWindow
                 return Task.CompletedTask;
             });
             Entry(menu, T("在新窗口打开", "Open in new window"), () => NewWindow(p.Root));
+            AddExternalAppMenuItems(menu, p.Root);
             Entry(menu, T("关闭标签", "Close tab"), () => CloseTab(p));
             button.ContextFlyout = menu;
             Tabs.Children.Add(button);
